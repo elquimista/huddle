@@ -2794,6 +2794,7 @@ private struct MessageView: View {
         case .emote(let text):
             (Text("* \(message.senderName) ") + Text(styled(text)) + editedLabel)
                 .italic()
+                .linkActions(for: styled(text))
                 .textSelection(.enabled)
         case .image(let image):
             VStack(alignment: .leading, spacing: 4) {

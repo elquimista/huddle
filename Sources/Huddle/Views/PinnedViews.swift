@@ -355,6 +355,7 @@ private struct PinnedRow: View {
         Group {
             if let caption {
                 Text(styled(caption))
+                    .linkActions(for: styled(caption))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -365,10 +366,12 @@ private struct PinnedRow: View {
         switch message.body {
         case .text(let text):
             Text(styled(text))
+                .linkActions(for: styled(text))
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case .emote(let text):
             (Text("* \(message.senderName) ") + Text(styled(text)))
+                .linkActions(for: styled(text))
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case .image(let image):
