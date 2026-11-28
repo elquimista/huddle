@@ -62,4 +62,62 @@ final class MessageFormatterTests: XCTestCase {
         let body = "> <@bob:example.org> the original\n> second line\n\nmy answer"
         XCTAssertEqual(MessageFormatter.strippingReplyFallback(body), "my answer")
     }
+
+    func testUnderline() {
+        let text = render("a <u>b</u> c")
+        let underlined = text.runs.filter { $0.underlineStyle != nil }.map { String(text[$0.range].characters) }
+        XCTAssertEqual(underlined, ["b"])
+    }
+
+    /// A spoiler is hidden behind a pill until it's clicked, and plain text only says it's there.
+    func testASpoilerIsHiddenUntilShown() throws {
+        let html = "before <span data-mx-spoiler=\"the ending\">he was a <b>ghost</b></span> after"
+        let hidden = render(html)
+        XCTAssertFalse(String(hidden.characters).contains("ghost"))
+        XCTAssertTrue(String(hidden.characters).contains("Spoiler: the ending"))
+        XCTAssertEqual(links(in: hidden), [Spoiler.link(0)])
+        XCTAssertEqual(Spoiler.number(in: Spoiler.link(0)), 0)
+
+        let shown = MessageFormatter.render(text: "", html: html, mentionsRoom: false, ownUserID: "@me:example.org",
+                                            shownSpoilers: [0]) { _ in nil }
+        XCTAssertEqual(String(shown.characters), "before he was a ghost after")
+
+        let plain = MessageFormatter.plainText(text: "", formatted: FormattedBody(format: .html, body: html))
+        XCTAssertEqual(plain, "before Spoiler: the ending after")
+        XCTAssertEqual(MessageFormatter.plainText(text: "", formatted: FormattedBody(format: .html, body: "<span data-mx-spoiler>x</span>")),
+                       "Spoiler")
+    }
+
+    /// A table's cells are marked for the timeline to draw it as one; in plain text it reads by rows.
+    func testATableIsSplitIntoCells() throws {
+        let html = "<p>Scores</p><table><thead><tr><th>Name</th><th>Points</th></tr></thead>"
+            + "<tbody><tr><td>Bob</td><td><b>3</b></td></tr><tr><td><a href=\"https://matrix.to/#/@me:example.org\">x</a></td><td></td></tr></tbody></table><p>done</p>"
+        let text = render(html)
+        let segments = MessageSegments.split(text)
+        XCTAssertEqual(segments.count, 3)
+        guard case .text(let before) = segments[0], case .table(let table) = segments[1], case .text(let after) = segments[2] else {
+            return XCTFail("expected text, table, text")
+        }
+        XCTAssertEqual(String(before.characters), "Scores")
+        XCTAssertEqual(String(after.characters), "done")
+        XCTAssertEqual(table.columns, 2)
+        XCTAssertEqual(table.headerRows, [0])
+        XCTAssertEqual(table.rows.map { $0.map { String($0.characters) } },
+                       [["Name", "Points"], ["Bob", "3"], ["\u{202F}@me\u{202F}", ""]])
+        let plain = MessageFormatter.plainText(text: "", formatted: FormattedBody(format: .html, body: html))
+        XCTAssertEqual(plain, "Scores Name | Points Bob | 3 @x done")
+    }
+
+    /// A table too big to lay out reads as text.
+    func testAHugeTableIsText() {
+        let html = "<table><tr>" + String(repeating: "<td>a</td>", count: 5000) + "</tr></table>"
+        let segments = MessageSegments.split(render(html))
+        XCTAssertEqual(segments.count, 1)
+        guard case .text(let text) = segments.first else { return XCTFail("expected text") }
+        XCTAssertTrue(String(text.characters).hasPrefix("a | a | a"))
+    }
+
+    func testTextWithoutATableIsOnePiece() {
+        XCTAssertEqual(MessageSegments.split(render("<b>just</b> text")).count, 1)
+    }
 }

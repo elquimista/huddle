@@ -81,6 +81,32 @@ struct HuddleApp: App {
                         .disabled(!canSearch)
                 } }
             } }
+            // Format: Markdown in the message field, from its menu or its keys.
+            CommandGroup(replacing: .textFormatting) { WithPerceptionTracking {
+                let format = ComposerFormat.shared
+                let off = !format.isComposing
+                Button("Bold") { format.apply(.bold) }
+                    .keyboardShortcut("b", modifiers: .command)
+                    .disabled(off)
+                // ⌘I is Room Info's, except while writing. (An item of its own each way: one
+                // made without a shortcut isn't given one later.)
+                if off {
+                    Button("Italic") {}.disabled(true)
+                } else {
+                    Button("Italic") { format.apply(.italic) }
+                        .keyboardShortcut("i", modifiers: .command)
+                }
+                Button("Strikethrough") { format.apply(.strikethrough) }
+                    .keyboardShortcut("x", modifiers: [.command, .shift])
+                    .disabled(off)
+                Button("Code") { format.apply(.code) }
+                    .keyboardShortcut("e", modifiers: .command)
+                    .disabled(off)
+                Divider()
+                Button("Add Link") { format.apply(.link) }
+                    .keyboardShortcut("k", modifiers: [.command, .shift])
+                    .disabled(off)
+            } }
             // View ▸ Show/Hide Sidebar (⌃⌘S).
             SidebarCommands()
             // Window ▸ Huddle (⌘0): the window back after closing it.
@@ -157,13 +183,20 @@ struct HuddleApp: App {
             CommandMenu("Room") { WithPerceptionTracking {
                 let account = store.selected
                 let roomID = account?.selectedRoomID
-                Button("Room Info") {
+                let toggleInfo = {
                     if let account, let roomID {
                         account.sidePanels[roomID] = account.sidePanels[roomID] == .info ? nil : .info
                     }
                 }
-                .keyboardShortcut("i", modifiers: .command)
-                .disabled(roomID == nil || account?.browsingSpaceID != nil)
+                // While writing, ⌘I is Italic (Format).
+                if ComposerFormat.shared.isComposing {
+                    Button("Room Info", action: toggleInfo)
+                        .disabled(roomID == nil || account?.browsingSpaceID != nil)
+                } else {
+                    Button("Room Info", action: toggleInfo)
+                        .keyboardShortcut("i", modifiers: .command)
+                        .disabled(roomID == nil || account?.browsingSpaceID != nil)
+                }
                 Button("Media and Files") {
                     if let account, let roomID {
                         account.sidePanels[roomID] = account.sidePanels[roomID] == .media ? nil : .media
