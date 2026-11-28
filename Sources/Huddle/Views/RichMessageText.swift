@@ -8,6 +8,10 @@ struct RichMessageText: View {
     let trailing: Text?
 
     var body: some View {
+        content.linkActions(for: text)
+    }
+
+    @ViewBuilder private var content: some View {
         let segments = MessageSegments.split(text)
         if segments.count == 1, case .text(let only)? = segments.first {
             trailing.map { Text(only) + $0 } ?? Text(only)
@@ -145,5 +149,69 @@ struct MessageTableView: View {
         .overlay {
             RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.separator)
         }
+    }
+}
+
+extension View {
+    /// For VoiceOver, an action opening each link in `text` as a click on it does, by way of
+    /// `openURL` (LinkPolicy): VoiceOver's own press on a link in a Text does nothing at all.
+    func linkActions(for text: AttributedString) -> some View {
+        modifier(LinkActions(links: MessageLinks.links(in: text)))
+    }
+}
+
+private struct LinkActions: ViewModifier {
+    let links: [MessageLinks.Link]
+    @Environment(\.openURL) private var openURL
+
+    func body(content: Content) -> some View {
+        content.accessibilityActions {
+            // Last first: SwiftUI lists actions back to front, and VoiceOver should read them
+            // in the message's order.
+            ForEach(links.reversed()) { link in
+                Button("Open “\(link.text)”") { openURL(link.url) }
+            }
+        }
+    }
+}
+
+/// The links in a message's text, for `linkActions`.
+enum MessageLinks {
+    struct Link: Identifiable {
+        let id: Int
+        let text: String
+        let url: URL
+    }
+
+    /// No more actions than anyone would go through: a message could have thousands of links.
+    static let most = 20
+
+    /// Each link's text and where it goes, in order, a link in several runs (bold in part) taken
+    /// as one. Spoilers' pills are left to Show Spoilers.
+    static func links(in text: AttributedString) -> [Link] {
+        var links: [Link] = []
+        var current: (text: String, url: URL)?
+        func end() {
+            guard let found = current else { return }
+            current = nil
+            let shown = found.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "\u{202F}", with: "")
+            guard !shown.isEmpty, links.count < most else { return }
+            links.append(Link(id: links.count, text: shown.count > 60 ? shown.prefix(59) + "…" : shown, url: found.url))
+        }
+        for (url, range) in text.runs[\.link] {
+            guard let url, Spoiler.number(in: url) == nil else {
+                end()
+                continue
+            }
+            if current?.url == url {
+                current?.text += String(text[range].characters)
+            } else {
+                end()
+                current = (String(text[range].characters), url)
+            }
+        }
+        end()
+        return links
     }
 }
