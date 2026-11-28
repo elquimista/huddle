@@ -420,6 +420,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     func open(accountID: String, roomID: String, thread: String?) {
         // At the newest message, which is what the notification was about.
         guard show(accountID: accountID, roomID: roomID, thread: thread, atNewest: true) else { return }
+        // Ready to answer: the thread's composer, for a reply in one.
+        store?.accounts.first { $0.id == accountID }?.wantsComposerFocus =
+            thread.flatMap { $0.isEmpty ? nil : "\(roomID)|\($0)" } ?? roomID
         NSApp.activate(ignoringOtherApps: true)
         if let window = NSApp.windows.first(where: { $0.canBecomeMain }) {
             if window.isMiniaturized { window.deminiaturize(nil) }

@@ -118,8 +118,9 @@ struct GoToRoomPanel: View {
         guard matches.indices.contains(index) else { return }
         let match = matches[index]
         close()
-        match.account.wantsComposerFocus = true
         Notifier.shared.show(accountID: match.account.id, roomID: match.room.id, thread: nil)
+        // Its composer takes the keyboard, though the room came by a key (Return).
+        match.account.wantsComposerFocus = match.room.id
     }
 
     private func close() {

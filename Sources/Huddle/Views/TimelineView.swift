@@ -116,6 +116,13 @@ struct TimelineView: View {
     /// The names' width while it is being dragged; saved for the room when the drag ends.
     @State private var draggedNameWidth: CGFloat?
     @FocusState private var composerFocused: Bool
+    /// What's selected in the composer, as its editor last had it (an empty range: where the
+    /// cursor is). Where a mention or an emoji's name is looked for as it's typed. Nil until the
+    /// composer has had the keyboard, or once its text changes without it.
+    @State private var composerSelection: NSRange?
+    /// The composer's own field. The window has one editor that all its fields share, so this
+    /// tells the composer's selection apart from another field's.
+    @State private var composerField = ComposerFieldRef()
     /// The recording bar, or the recording waiting to be sent, while there's a voice message.
     @FocusState private var voiceFocused: Bool
     @State private var asksToDeleteVoice = false
@@ -655,22 +662,30 @@ struct TimelineView: View {
             // Ready to type in. Not when the room was reached with the arrow keys or a click in the
             // room list, though: the keyboard stays in the list, as a Mac sidebar keeps it, so its
             // row stays highlighted and the arrows carry on through it (typing and ⌘V still land
-            // here, by way of `typeToCompose`).
-            let chosenToWriteIn = account?.wantsComposerFocus == true && timeline.threadRoot == nil
-            if chosenToWriteIn { account?.wantsComposerFocus = false }
+            // here, by way of `typeToCompose`). Coming back to the account, or a room chosen in Go
+            // to Room, goes to the one composer meant (`wantsComposerFocus`), key or click.
+            let wanted = account?.composerToFocus
             let event = NSApp.currentEvent
-            if (event?.type != .keyDown && !Self.isClickInRoomList(event)) || chosenToWriteIn {
+            let takesKeyboard = wanted.map { $0 == draftKey }
+                ?? (event?.type != .keyDown && !Self.isClickInRoomList(event))
+            if takesKeyboard {
                 composerFocused = true
                 // A click elsewhere can leave the keyboard where it was for a moment.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { composerFocused = true }
-                // A draft put back is carried on with, not typed over: a field taking the keyboard
-                // selects all it holds.
+                // A draft put back is carried on with where it was left, not typed over: a field
+                // taking the keyboard selects all it holds.
                 if !draft.isEmpty {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { cursorToEnd() }
+                    let left = account?.composerSelections[draftKey]
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { putCursorBack(left) }
                 }
             }
             if timeline.threadRoot == nil {
                 typeToCompose.focus = { composerFocused = true }
+                typeToCompose.placeCursor = { [account, draftKey] editor in
+                    // Where it was, but after anything that was selected rather than over it.
+                    let left = account?.composerSelections[draftKey].map { NSRange(location: NSMaxRange($0), length: 0) }
+                    Self.placeCursor(left, in: editor)
+                }
                 typeToCompose.takeAttachments = { [pasteInterceptor] in pasteInterceptor.takeAttachments() }
                 typeToCompose.start()
             }
@@ -685,7 +700,19 @@ struct TimelineView: View {
                 attach(DevHooks.stagedImagePaths.map { URL(fileURLWithPath: $0) })
             }
         }
-        .onChange(of: composerFocused, initial: true) { pasteInterceptor.isActive = composerFocused }
+        .onChange(of: composerFocused, initial: true) {
+            pasteInterceptor.isActive = composerFocused
+            guard composerFocused else { return }
+            account?.lastComposer = draftKey
+            // The field has the keyboard by now, unless it's still coming: its editor is learned
+            // here too, as the first selection in it can come before the focus does.
+            DispatchQueue.main.async {
+                if let editor = place.scrollView?.window?.firstResponder as? NSTextView { followSelection(in: editor) }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { note in
+            if let editor = note.object as? NSTextView { followSelection(in: editor) }
+        }
         .alert(pendingDeletion?.isOwn == false ? "Remove this message?" : "Delete this message?",
                isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }),
                presenting: pendingDeletion) { message in
@@ -1159,6 +1186,8 @@ struct TimelineView: View {
                             return .handled
                         }
                         .onChange(of: draft) { old, new in
+                            // Changed while the composer hasn't the keyboard: its cursor no longer fits.
+                            if composerEditor == nil { composerSelection = nil }
                             completeShortcode(from: old, to: new)
                             keepDraft()
                             suggestionIndex = 0
@@ -1610,11 +1639,49 @@ struct TimelineView: View {
         return list.visibleRect.contains(list.convert(event.locationInWindow, from: nil))
     }
 
-    /// The cursor at the end of what's in the composer, with nothing selected.
-    private func cursorToEnd() {
-        guard let editor = (NSApp.keyWindow ?? MainWindow.window)?.firstResponder as? NSTextView,
-              editor.isEditable, editor.string == draft else { return }
-        editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+    /// The cursor back where it was left in the composer (`left`), or at the end of what's there,
+    /// once the composer has the keyboard: a thread's comes a moment after its room's, as the
+    /// panel fades in, so this checks back a few times.
+    private func putCursorBack(_ left: NSRange?, attempt: Int = 0) {
+        if let editor = composerEditor ?? (NSApp.keyWindow ?? MainWindow.window)?.firstResponder as? NSTextView,
+           editor.isEditable, editor.string == draft {
+            Self.placeCursor(left, in: editor)
+            return
+        }
+        guard attempt < 16 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { putCursorBack(left, attempt: attempt + 1) }
+    }
+
+    /// Puts back what was selected in a composer as it was left, or else the cursor at the end.
+    /// Never everything selected, as a field taking the keyboard leaves it, to be typed over.
+    static func placeCursor(_ left: NSRange?, in editor: NSTextView) {
+        let length = (editor.string as NSString).length
+        var range = NSRange(location: length, length: 0)
+        if let left, NSMaxRange(left) <= length, left.length < length { range = left }
+        editor.setSelectedRange(range)
+        editor.scrollRangeToVisible(range)
+    }
+
+    /// The composer's editor, while the composer has the keyboard.
+    private var composerEditor: NSTextView? {
+        composerField.field?.currentEditor() as? NSTextView
+    }
+
+    /// Follows the cursor in the composer: for the suggestions, and to put it back on coming back.
+    private func followSelection(in editor: NSTextView) {
+        guard editor.isFieldEditor, let field = editor.delegate as? NSTextField else { return }
+        // Told apart by its text the first time it's seen, as it takes the keyboard (all of it
+        // selected); by the field after that, as its text runs a moment ahead of `draft`.
+        if field !== composerField.field {
+            guard composerFocused, editor.string == draft, editor === editor.window?.firstResponder else { return }
+            composerField.field = field
+        }
+        let range = editor.selectedRange()
+        if composerSelection != range { composerSelection = range }
+        // Not everything selected as the field took the keyboard: that's not where the cursor was.
+        if range.length == 0 || range.length < (editor.string as NSString).length {
+            account?.composerSelections[draftKey] = range
+        }
     }
 
     /// Keeps what is being written here (while editing, what was set aside for it).
@@ -1730,12 +1797,26 @@ struct TimelineView: View {
 
     // MARK: Mentions
 
-    /// What follows an "@" at the end of the draft, while a mention is being typed.
+    /// The draft up to the cursor, where a mention or an emoji's name is typed: anywhere in it,
+    /// not only at the end. All of it until the cursor is known (the composer hasn't had the
+    /// keyboard); nothing while text is selected.
+    private var typedBeforeCursor: Substring? {
+        guard let selection = composerSelection else { return draft[...] }
+        guard selection.length == 0,
+              let cursor = Range(selection, in: draft)?.lowerBound else { return nil }
+        return draft[..<cursor]
+    }
+
+    /// What follows an "@" just before the cursor, while a mention is being typed.
     private var mentionQuery: String? {
-        guard let at = draft.lastIndex(of: "@") else { return nil }
-        if at > draft.startIndex, !draft[draft.index(before: at)].isWhitespace { return nil }
-        let query = draft[draft.index(after: at)...]
-        return query.contains(where: \.isWhitespace) ? nil : String(query)
+        mentionStart.flatMap { at in typedBeforeCursor.map { String($0[$0.index(after: at)...]) } }
+    }
+
+    /// Where the "@" of a mention being typed is.
+    private var mentionStart: String.Index? {
+        guard let typed = typedBeforeCursor, let at = typed.lastIndex(of: "@") else { return nil }
+        if at > typed.startIndex, !typed[typed.index(before: at)].isWhitespace { return nil }
+        return typed[typed.index(after: at)...].contains(where: \.isWhitespace) ? nil : at
     }
 
     private var suggestions: [MentionCandidate] {
@@ -1786,23 +1867,31 @@ struct TimelineView: View {
     }
 
     private func pick(_ candidate: MentionCandidate) {
-        guard let at = draft.lastIndex(of: "@") else { return }
+        guard let at = mentionStart, let typed = typedBeforeCursor else { return }
         let mention = ComposedMention(candidate, contactName: candidate.isRoom ? nil : timeline.contactName(candidate.id))
-        draft.replaceSubrange(at..., with: mention.label + " ")
+        // Followed by a space, unless one is already there: then the cursor goes past it.
+        let spaced = typed.endIndex < draft.endIndex && draft[typed.endIndex] == " "
+        replaceInDraft(NSRange(at..<typed.endIndex, in: draft), with: mention.label + (spaced ? "" : " "))
+        if spaced { composerEditor?.moveForward(nil) }
         if !composedMentions.contains(mention) { composedMentions.append(mention) }
         composerFocused = true
     }
 
     // MARK: Emoji by name
 
-    /// What follows a ":" at the end of the draft while an emoji is being typed by name (":thu"):
+    /// What follows a ":" just before the cursor while an emoji is being typed by name (":thu"):
     /// two characters at least, the colon at the start or after something other than a letter or
     /// digit, so a time ("10:30") or a link ("https://") isn't taken for one.
     private var emojiQuery: String? {
-        guard let colon = draft.lastIndex(of: ":"), Self.opensShortcode(draft, at: colon) else { return nil }
-        let query = draft[draft.index(after: colon)...]
-        guard query.count >= 2, query.allSatisfy(Self.isShortcodeCharacter) else { return nil }
-        return String(query)
+        emojiStart.flatMap { colon in typedBeforeCursor.map { String($0[$0.index(after: colon)...]) } }
+    }
+
+    /// Where the ":" of an emoji's name being typed is.
+    private var emojiStart: String.Index? {
+        guard let typed = typedBeforeCursor, let colon = typed.lastIndex(of: ":"),
+              Self.opensShortcode(typed, at: colon) else { return nil }
+        let query = typed[typed.index(after: colon)...]
+        return query.count >= 2 && query.allSatisfy(Self.isShortcodeCharacter) ? colon : nil
     }
 
     private static func isShortcodeCharacter(_ character: Character) -> Bool {
@@ -1834,24 +1923,45 @@ struct TimelineView: View {
     }
 
     private func pick(emoji entry: EmojiCatalog.Entry) {
-        guard let colon = draft.lastIndex(of: ":") else { return }
-        draft.replaceSubrange(colon..., with: entry.emoji)
+        guard let colon = emojiStart, let typed = typedBeforeCursor else { return }
+        replaceInDraft(NSRange(colon..<typed.endIndex, in: draft), with: entry.emoji)
         EmojiCatalog.noteUse(of: entry.emoji)
         composerFocused = true
     }
 
     /// A shortcode closed with its colon as it's typed (":tada:", ":fire:") becomes its emoji,
-    /// as in Slack. Only as the closing colon is typed at the end: a message being edited, or
-    /// text pasted, keeps what it says.
+    /// as in Slack, wherever in the message it's typed. Only as the closing colon is typed: a
+    /// message put in to be edited, or text pasted, keeps what it says.
     private func completeShortcode(from old: String, to new: String) {
-        guard new.count == old.count + 1, new.hasPrefix(old), new.hasSuffix(":") else { return }
-        let body = new.dropLast()
+        guard new.count == old.count + 1 else { return }
+        // The one character typed: where the two first differ.
+        let typedAt = zip(old, new).prefix { $0 == $1 }.count
+        let closing = new.index(new.startIndex, offsetBy: typedAt)
+        guard new[closing] == ":",
+              new[new.index(after: closing)...] == old[old.index(old.startIndex, offsetBy: typedAt)...] else { return }
+        let body = new[..<closing]
         guard let colon = body.lastIndex(of: ":"), Self.opensShortcode(body, at: colon) else { return }
         let code = body[body.index(after: colon)...]
         guard !code.isEmpty, code.allSatisfy(Self.isShortcodeCharacter),
               let emoji = EmojiCatalog.emoji(forShortcode: String(code)) else { return }
-        draft = String(body[..<colon]) + emoji
+        let range = NSRange(colon...closing, in: new)
         EmojiCatalog.noteUse(of: emoji)
+        // Once the field has finished with the colon typed, and only if nothing came after it.
+        DispatchQueue.main.async {
+            guard draft == new else { return }
+            replaceInDraft(range, with: emoji)
+        }
+    }
+
+    /// Puts `replacement` in place of part of the draft: through the field's own editor while it
+    /// has the keyboard, as if typed there, so the cursor ends up just after it and Undo can
+    /// take it back; otherwise in the draft itself.
+    private func replaceInDraft(_ range: NSRange, with replacement: String) {
+        if let editor = composerEditor, editor.string == draft {
+            editor.insertText(replacement, replacementRange: range)
+        } else if let range = Range(range, in: draft) {
+            draft.replaceSubrange(range, with: replacement)
+        }
     }
 }
 
@@ -3616,6 +3726,12 @@ struct EditTarget: Equatable {
     let text: String
     /// The message as it was, for the bar above the composer.
     let original: ReplyPreview
+}
+
+/// The composer's AppKit field, held without keeping it.
+@MainActor
+final class ComposerFieldRef {
+    weak var field: NSTextField?
 }
 
 /// What the composer held when an edit began.
