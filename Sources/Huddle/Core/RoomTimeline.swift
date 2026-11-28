@@ -1229,7 +1229,7 @@ final class RoomTimeline {
         case .text:
             content = .roomMessage(content: MentionComposer.content(for: text, mentions: mentions))
         case .emote:
-            content = .roomMessage(content: messageEventContentFromMarkdownAsEmote(md: text))
+            content = .roomMessage(content: MentionComposer.emoteContent(for: text, mentions: mentions))
         case .caption:
             let parts = MentionComposer.parts(for: text, mentions: mentions)
             content = .mediaCaption(caption: parts.plain.isEmpty ? nil : parts.plain,

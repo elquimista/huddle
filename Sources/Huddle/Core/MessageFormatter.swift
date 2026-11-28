@@ -11,11 +11,14 @@ enum MessageFormatter {
     ///   - mentionsRoom: whether the message is flagged as mentioning the whole room.
     ///   - name: the display name for a user ID, if known.
     ///   - keepsLinkText: for plain text, where mentions read as the sender wrote them.
+    ///   - shownSpoilers: the spoilers clicked to show, by number in the message (`Spoiler`).
     static func render(text: String, html: String?, mentionsRoom: Bool, ownUserID: String,
-                       keepsLinkText: Bool = false, name: @escaping (String) -> String?) -> AttributedString {
+                       keepsLinkText: Bool = false, shownSpoilers: Set<Int> = [],
+                       name: @escaping (String) -> String?) -> AttributedString {
         var result: AttributedString
         if let html {
-            var parser = HTMLParser(html: html, ownUserID: ownUserID, keepsLinkText: keepsLinkText, name: name)
+            var parser = HTMLParser(html: html, ownUserID: ownUserID, keepsLinkText: keepsLinkText,
+                                    shownSpoilers: shownSpoilers, name: name)
             result = parser.parse()
             if result.characters.isEmpty { result = AttributedString(text) }
         } else {
@@ -32,10 +35,13 @@ enum MessageFormatter {
     /// - Parameter names: changes whenever the names `name` knows change, so text that named
     ///   someone by their ID is drawn again once their name is known.
     static func renderCached(text: String, html: String?, mentionsRoom: Bool, ownUserID: String,
-                             names: Int, name: @escaping (String) -> String?) -> AttributedString {
-        let key = "\(names)\u{1}\(ownUserID)\u{1}\(mentionsRoom)\u{1}\(html ?? "")\u{1}\(text)" as NSString
+                             names: Int, shownSpoilers: Set<Int> = [],
+                             name: @escaping (String) -> String?) -> AttributedString {
+        let spoilers = shownSpoilers.sorted().map(String.init).joined(separator: ",")
+        let key = "\(names)\u{1}\(ownUserID)\u{1}\(mentionsRoom)\u{1}\(spoilers)\u{1}\(html ?? "")\u{1}\(text)" as NSString
         if let cached = renderCache.object(forKey: key) { return cached.value }
-        let rendered = render(text: text, html: html, mentionsRoom: mentionsRoom, ownUserID: ownUserID, name: name)
+        let rendered = render(text: text, html: html, mentionsRoom: mentionsRoom, ownUserID: ownUserID,
+                              shownSpoilers: shownSpoilers, name: name)
         renderCache.setObject(RenderedText(rendered), forKey: key)
         return rendered
     }
@@ -63,7 +69,12 @@ enum MessageFormatter {
         let styled = withoutActuallyEscaping(contactName) { name in
             render(text: text, html: html, mentionsRoom: false, ownUserID: "", keepsLinkText: true, name: name)
         }
-        return String(styled.characters)
+        var plain = String(styled.characters)
+        if styled.runs[TableCellAttribute.self].contains(where: { $0.0 != nil }) {
+            // A table row's empty cells at its end say nothing.
+            plain = plain.replacingOccurrences(of: #"(?: \| ?)+(?=\n|$)"#, with: "", options: .regularExpression)
+        }
+        return plain
             .replacingOccurrences(of: "\u{202F}", with: "")
             .replacingOccurrences(of: "\n", with: " ")
     }
@@ -144,7 +155,10 @@ enum MessageFormatter {
             let slice = text[lower..<upper]
             if slice.runs.contains(where: { $0[MentionAttribute.self] == true || $0.link != nil
                 || $0.inlinePresentationIntent?.contains(.code) == true }) { continue }
-            text.replaceSubrange(lower..<upper, with: replacement(String(plain[range])))
+            var replaced = replacement(String(plain[range]))
+            // In a table, it stays in its cell.
+            if let cell = slice.runs.first?[TableCellAttribute.self] { replaced[TableCellAttribute.self] = cell }
+            text.replaceSubrange(lower..<upper, with: replaced)
         }
     }
 
@@ -184,16 +198,57 @@ enum MentionAttribute: AttributedStringKey {
     static let name = "huddle.mention"
 }
 
+/// Where in a table a run of text is: its cell, or (column -1) what stands between cells, for
+/// the timeline to draw the table as one (MessageSegments). In plain text, its cells read in
+/// rows, " | " between them.
+struct TableCell: Hashable {
+    var table: Int
+    var row: Int
+    var column: Int
+    var isHeader: Bool
+}
+
+enum TableCellAttribute: AttributedStringKey {
+    typealias Value = TableCell
+    static let name = "huddle.tableCell"
+}
+
+/// A spoiler (`<span data-mx-spoiler>`): hidden behind a pill until it's clicked. The pill links
+/// to its number in the message, which the timeline takes as the click (not a link to open).
+enum Spoiler {
+    static let scheme = "x-huddle-spoiler"
+
+    static func link(_ number: Int) -> URL { URL(string: "\(scheme):\(number)")! }
+
+    /// The spoiler a click on its pill is for.
+    static func number(in url: URL) -> Int? {
+        guard url.scheme == scheme else { return nil }
+        return Int(url.absoluteString.dropFirst(scheme.count + 1))
+    }
+}
+
 /// A small, forgiving reader for the subset of HTML that Matrix messages use.
 private struct HTMLParser {
     let html: String
     let ownUserID: String
     /// Mentions read as the sender wrote them (plain text), not as the person's name.
     let keepsLinkText: Bool
+    let shownSpoilers: Set<Int>
     let name: (String) -> String?
 
     private var output = AttributedString()
-    private var bold = 0, italic = 0, strike = 0, code = 0, pre = 0, quote = 0
+    private var bold = 0, italic = 0, strike = 0, code = 0, pre = 0, quote = 0, underline = 0
+    /// For each <span> open: whether it's a spoiler's.
+    private var spans: [Bool] = []
+    /// The spoiler being read, if any: its number, why it's hidden, and where its text began
+    /// in `output`, in characters. (Spoilers inside it are part of it.)
+    private var openSpoiler: (number: Int, reason: String, start: Int)?
+    private var spoilerCount = 0
+    /// The table being read (only the outermost, if one is inside another): its number and
+    /// where in it the text is. `cell` is nil between cells.
+    private var table: (number: Int, row: Int, column: Int, inHeader: Bool, cell: TableCell?)?
+    private var tableDepth = 0
+    private var tableCount = 0
     /// The link being read, if any: where it goes, and where its text began in `output`, in
     /// characters, to check the text against where the link goes once it ends.
     private var openLink: (target: URL?, start: Int)?
@@ -206,10 +261,12 @@ private struct HTMLParser {
     private static let quoteBar = "▎ "
     private static let deepestIndent = 6
 
-    init(html: String, ownUserID: String, keepsLinkText: Bool, name: @escaping (String) -> String?) {
+    init(html: String, ownUserID: String, keepsLinkText: Bool, shownSpoilers: Set<Int>,
+         name: @escaping (String) -> String?) {
         self.html = html
         self.ownUserID = ownUserID
         self.keepsLinkText = keepsLinkText
+        self.shownSpoilers = shownSpoilers
         self.name = name
     }
 
@@ -232,6 +289,8 @@ private struct HTMLParser {
                 index = next
             }
         }
+        endLink()
+        endSpoiler()
         // Drop trailing line breaks left by closing block tags.
         while let last = output.characters.last, last.isNewline {
             output.removeSubrange(output.index(beforeCharacter: output.endIndex)..<output.endIndex)
@@ -252,6 +311,8 @@ private struct HTMLParser {
             mention?.label += text
             return
         }
+        // Between a table's cells, only the HTML's own layout.
+        if table != nil, table?.cell == nil, text.allSatisfy(\.isWhitespace) { return }
         append(text)
     }
 
@@ -268,11 +329,21 @@ private struct HTMLParser {
         if strike > 0 { intent.insert(.strikethrough) }
         if code > 0 || pre > 0 { intent.insert(.code) }
         if !intent.isEmpty { piece.inlinePresentationIntent = intent }
+        if underline > 0 { piece.underlineStyle = .single }
         if quote > 0 { piece.foregroundColor = .secondary }
         if let target = openLink?.target { piece.link = target }
-        output.append(piece)
+        output.append(inTable(piece))
         atLineStart = text.last?.isNewline == true
         paragraphJustEnded = false
+    }
+
+    /// `piece`, marked with where it is in the table being read, if any.
+    private func inTable(_ piece: AttributedString) -> AttributedString {
+        guard let table else { return piece }
+        var marked = piece
+        marked[TableCellAttribute.self] = table.cell
+            ?? TableCell(table: table.number, row: max(0, table.row), column: -1, isHeader: false)
+        return marked
     }
 
     /// Makes sure the output ends with at least `count` line breaks, unless it is empty.
@@ -283,7 +354,7 @@ private struct HTMLParser {
             guard character == "\n" else { break }
             existing += 1
         }
-        if existing < count { output.append(AttributedString(String(repeating: "\n", count: count - existing))) }
+        if existing < count { output.append(inTable(AttributedString(String(repeating: "\n", count: count - existing)))) }
         atLineStart = true
     }
 
@@ -308,7 +379,61 @@ private struct HTMLParser {
             breakLine()
             pre = max(0, pre + (isClosing ? -1 : 1))
         case "br":
-            output.append(AttributedString("\n"))
+            output.append(inTable(AttributedString("\n")))
+            atLineStart = true
+        case "u", "ins": underline = max(0, underline + (isClosing ? -1 : 1))
+        case "span":
+            if isClosing {
+                if spans.popLast() == true, !spans.contains(true) { endSpoiler() }
+            } else {
+                let isSpoiler = Self.hasAttribute("data-mx-spoiler", in: body)
+                if isSpoiler, !spans.contains(true) {
+                    endLink()
+                    openSpoiler = (spoilerCount, Self.attribute("data-mx-spoiler", in: body).map(Self.decodeEntities) ?? "",
+                                   output.characters.count)
+                    spoilerCount += 1
+                }
+                // Not nested without end: a message of nothing but <span> would otherwise
+                // keep thousands of them.
+                if spans.count < 64 { spans.append(isSpoiler) }
+            }
+        case "table":
+            tableDepth = max(0, tableDepth + (isClosing ? -1 : 1))
+            if isClosing, tableDepth == 0 {
+                endCell()
+                table = nil
+                breakLine()
+            } else if !isClosing, tableDepth == 1 {
+                breakLine()
+                table = (tableCount, -1, -1, false, nil)
+                tableCount += 1
+            }
+        case "thead":
+            if tableDepth == 1 { table?.inHeader = !isClosing }
+        case "tr":
+            guard tableDepth == 1, table != nil else { break }
+            endCell()
+            guard !isClosing, var current = table else { break }
+            current.row += 1
+            current.column = -1
+            table = current
+            // Each row on a line of its own, in plain text.
+            if current.row > 0 { output.append(inTable(AttributedString("\n"))) }
+            atLineStart = true
+        case "th", "td":
+            guard tableDepth == 1, table != nil else {
+                // A table in a table's cell: its cells read along the line.
+                if !isClosing, tableDepth > 1 { append(" ") }
+                break
+            }
+            endCell()
+            guard !isClosing, var current = table else { break }
+            current.column += 1
+            table = current
+            if current.column > 0 { append(" | ") }
+            let header = tag == "th" || current.inHeader
+            table?.cell = TableCell(table: current.number, row: max(0, current.row), column: current.column, isHeader: header)
+            if header { bold += 1 }
             atLineStart = true
         case "p", "div":
             // A blank line between two paragraphs, but not between a paragraph and a list,
@@ -363,7 +488,7 @@ private struct HTMLParser {
         case "img":
             if let alt = Self.attribute("alt", in: body), !alt.isEmpty { handleText(alt) }
         default:
-            break   // span, font, u and anything unknown: keep the text, drop the tag
+            break   // font and anything unknown: keep the text, drop the tag
         }
     }
 
@@ -373,10 +498,16 @@ private struct HTMLParser {
     private mutating func endLink() {
         if let mention {
             self.mention = nil
-            output.append(MessageFormatter.pill(
+            var pill = MessageFormatter.pill(
                 MessageFormatter.mentionLabel(for: mention.userID, given: mention.label,
                                               keepsLinkText: keepsLinkText, name: name),
-                isOwn: mention.userID == ownUserID))
+                isOwn: mention.userID == ownUserID)
+            // Bold or italic round it, as the text round it is.
+            var intent = pill.inlinePresentationIntent ?? []
+            if bold > 0 { intent.insert(.stronglyEmphasized) }
+            if italic > 0 { intent.insert(.emphasized) }
+            if !intent.isEmpty { pill.inlinePresentationIntent = intent }
+            output.append(inTable(pill))
             atLineStart = false
         } else if let openLink {
             self.openLink = nil
@@ -385,6 +516,47 @@ private struct HTMLParser {
             let checked = LinkPolicy.link(to: target, shown: String(output.characters[lower...]))
             if checked != target { output[lower...].link = checked }
         }
+    }
+
+    /// Ends the table cell being read, if any, whether or not its closing tag said so.
+    private mutating func endCell() {
+        guard let cell = table?.cell else { return }
+        endLink()
+        if cell.isHeader { bold = max(0, bold - 1) }
+        table?.cell = nil
+    }
+
+    /// Ends the spoiler being read, if any. Unless it's been clicked to show, its text gives way
+    /// to a pill saying it's a spoiler (and why, if the sender said), which shows it on a click;
+    /// shown, it keeps a faint wash, to say it was one. Plain text says only that it's there.
+    private mutating func endSpoiler() {
+        guard let spoiler = openSpoiler else { return }
+        openSpoiler = nil
+        endLink()
+        let start = min(spoiler.start, output.characters.count)
+        let lower = output.characters.index(output.startIndex, offsetBy: start)
+        if shownSpoilers.contains(spoiler.number), !keepsLinkText {
+            output[lower...].backgroundColor = Color.secondary.opacity(0.15)
+            return
+        }
+        // The cell it began in, if it's in a table.
+        let cell = lower < output.endIndex ? output[lower...].runs.first?[TableCellAttribute.self] : nil
+        output.removeSubrange(lower...)
+        let reason = spoiler.reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = reason.isEmpty ? "Spoiler" : "Spoiler: \(reason)"
+        var pill = AttributedString(keepsLinkText ? label : "\u{202F}\(label)\u{202F}")
+        if !keepsLinkText {
+            pill.link = Spoiler.link(spoiler.number)
+            pill.backgroundColor = Color.secondary.opacity(0.2)
+            pill[MentionAttribute.self] = true
+        }
+        if let cell { pill[TableCellAttribute.self] = cell }
+        output.append(pill)
+        atLineStart = false
+    }
+
+    private static func hasAttribute(_ name: String, in tag: String) -> Bool {
+        tag.range(of: "\\b\(name)\\b", options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// The user ID in a matrix.to (or matrix:) link to a person, if that is what it is.
@@ -402,7 +574,7 @@ private struct HTMLParser {
 
     /// Made once each, rather than for every tag of every message.
     private static let attributePatterns: [String: NSRegularExpression] = Dictionary(uniqueKeysWithValues:
-        ["href", "alt"].compactMap { name in
+        ["href", "alt", "data-mx-spoiler"].compactMap { name in
             (try? NSRegularExpression(pattern: "\\b\(name)\\s*=\\s*(\"([^\"]*)\"|'([^']*)')", options: .caseInsensitive))
                 .map { (name, $0) }
         })

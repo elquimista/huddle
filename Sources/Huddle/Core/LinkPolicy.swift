@@ -14,8 +14,14 @@ enum LinkPolicy {
 
     /// For `.environment(\.openURL, ...)` over everything that shows other people's text.
     @MainActor
-    static let action = OpenURLAction { url in
+    static let action = OpenURLAction { url in open(url) }
+
+    /// What a click on a link does, as `action` has it.
+    @MainActor
+    static func open(_ url: URL) -> OpenURLAction.Result {
         if url.scheme == checkScheme { return confirmMisleading(url) }
+        // A spoiler's pill, where nothing shows spoilers (the timeline does): nothing to open.
+        if url.scheme == Spoiler.scheme { return .handled }
         guard isOpenable(url) else {
             refuse(url)
             return .discarded

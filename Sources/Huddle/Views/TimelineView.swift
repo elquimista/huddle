@@ -702,6 +702,7 @@ struct TimelineView: View {
         }
         .onChange(of: composerFocused, initial: true) {
             pasteInterceptor.isActive = composerFocused
+            ComposerFormat.shared.composer(draftKey, isFocused: composerFocused)
             guard composerFocused else { return }
             account?.lastComposer = draftKey
             // The field has the keyboard by now, unless it's still coming: its editor is learned
@@ -745,6 +746,7 @@ struct TimelineView: View {
         }
         .animation(.easeOut(duration: 0.12), value: isDropTarget)
         .onDisappear {
+            ComposerFormat.shared.composer(draftKey, isFocused: false)
             keepDraft()
             // The room's own conversation opens here again, if it was up its history.
             if room != nil { account?.keepReadingSpot(readingSpot, for: timeline.roomID) }
@@ -1675,6 +1677,7 @@ struct TimelineView: View {
         if field !== composerField.field {
             guard composerFocused, editor.string == draft, editor === editor.window?.firstResponder else { return }
             composerField.field = field
+            ComposerFormat.shared.register(field)
         }
         let range = editor.selectedRange()
         if composerSelection != range { composerSelection = range }
@@ -2073,6 +2076,8 @@ private struct MessageView: View {
     @State private var showsReactionPicker = false
     /// True while the "More" menu is open, which keeps the actions up under it.
     @State private var isMenuOpen = false
+    /// Its spoilers clicked to show, by number.
+    @State private var shownSpoilers: Set<Int> = []
     /// The bubble layout: where the bubble and what hangs under it sit in the row, how wide the
     /// row is, and how wide the hover actions are, to put the actions beside the bubble.
     @State private var bubbleFrame = CGRect.zero
@@ -2579,7 +2584,7 @@ private struct MessageView: View {
                     .padding(bubbleSide, Bubble.tailWidth)
                     .help(message.date.formatted(date: .abbreviated, time: .shortened))
                 if let caption = image.caption {
-                    bubbled { (Text(styled(caption)) + editedLabel).textSelection(.enabled) }
+                    bubbled { RichMessageText(text: styled(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled) }
                 }
             }
         case .file(let file):
@@ -2589,7 +2594,7 @@ private struct MessageView: View {
                     .padding(bubbleSide, Bubble.tailWidth)
                     .help(message.date.formatted(date: .abbreviated, time: .shortened))
                 if let caption = file.caption {
-                    bubbled { (Text(styled(caption)) + editedLabel).textSelection(.enabled) }
+                    bubbled { RichMessageText(text: styled(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled) }
                 }
             }
         case .audio(let audio):
@@ -2702,7 +2707,7 @@ private struct MessageView: View {
     private func styled(_ text: String) -> AttributedString {
         MessageFormatter.renderCached(text: text, html: message.html, mentionsRoom: message.mentionsRoom,
                                       ownUserID: timeline.ownUserID, names: timeline.nameVersion,
-                                      name: timeline.knownName(for:))
+                                      shownSpoilers: shownSpoilers, name: timeline.knownName(for:))
     }
 
     /// Whether this is a message of nothing but a few emoji, drawn large.
@@ -2716,7 +2721,29 @@ private struct MessageView: View {
         Text(message.isEdited ? " (edited)" : "").font(.caption).foregroundStyle(.secondary)
     }
 
-    @ViewBuilder private var bodyView: some View {
+    /// The message's content. A click on a spoiler shows it; other links open as LinkPolicy says.
+    /// For VoiceOver, whose press on a link doesn't come as a click, Show Spoilers shows them all.
+    private var bodyView: some View {
+        bodyContent
+            .environment(\.openURL, OpenURLAction { url in
+                guard let spoiler = Spoiler.number(in: url) else { return LinkPolicy.open(url) }
+                shownSpoilers.insert(spoiler)
+                return .handled
+            })
+            .accessibilityActions {
+                if spoilerCount > shownSpoilers.count {
+                    Button("Show Spoilers") { shownSpoilers = Set(0..<spoilerCount) }
+                }
+            }
+    }
+
+    /// How many spoilers the message has: at most, as many as its HTML names.
+    private var spoilerCount: Int {
+        guard let html = message.html, html.contains("data-mx-spoiler") else { return 0 }
+        return html.components(separatedBy: "data-mx-spoiler").count - 1
+    }
+
+    @ViewBuilder private var bodyContent: some View {
         switch message.body {
         case .text(let text) where isLargeEmoji:
             // Nothing but a few emoji: drawn large, as Settings asks.
@@ -2725,7 +2752,7 @@ private struct MessageView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 1)
         case .text(let text):
-            (Text(styled(text)) + editedLabel)
+            RichMessageText(text: styled(text), trailing: message.isEdited ? editedLabel : nil)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case .emote(let text):
@@ -2743,14 +2770,14 @@ private struct MessageView: View {
                                  })
                     .padding(.vertical, 3)
                 if let caption = image.caption {
-                    (Text(styled(caption)) + editedLabel).textSelection(.enabled)
+                    RichMessageText(text: styled(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled)
                 }
             }
         case .file(let file):
             VStack(alignment: .leading, spacing: 4) {
                 attachedFile(file)
                 if let caption = file.caption {
-                    (Text(styled(caption)) + editedLabel).textSelection(.enabled)
+                    RichMessageText(text: styled(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled)
                 }
             }
             .padding(.vertical, 3)

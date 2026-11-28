@@ -42,16 +42,36 @@ struct ComposedMention: Equatable {
 }
 
 enum MentionComposer {
-    /// The event to send: plain markdown when nobody is mentioned; otherwise a message whose
-    /// HTML links each mentioned person and which names them, so their client notifies them.
+    /// The event to send: its text as typed, with HTML too if it has formatting (Markdown) or
+    /// mentions, the HTML linking each mentioned person and the message naming them, so their
+    /// client notifies them.
     static func content(for text: String, mentions: [ComposedMention]) -> RoomMessageEventContentWithoutRelation {
-        guard mentions.contains(where: { text.contains($0.label) }) else {
-            return messageEventContentFromMarkdown(md: text)
-        }
         let parts = parts(for: text, mentions: mentions)
-        let html = parts.html ?? escape(parts.plain).replacingOccurrences(of: "\n", with: "<br>")
-        return messageEventContentFromHtml(body: parts.plain, htmlBody: html)
-            .withMentions(mentions: parts.mentions ?? Mentions(userIds: [], room: false))
+        let content: RoomMessageEventContentWithoutRelation
+        if let html = parts.html {
+            content = messageEventContentFromHtml(body: parts.plain, htmlBody: html)
+        } else if let plain = try? messageEventContentNew(msgtype: .text(content: TextMessageContent(body: parts.plain, formatted: nil))) {
+            content = plain
+        } else {
+            content = messageEventContentFromHtml(body: parts.plain, htmlBody: escape(parts.plain).replacingOccurrences(of: "\n", with: "<br>"))
+        }
+        guard let mentioned = parts.mentions else { return content }
+        return content.withMentions(mentions: mentioned)
+    }
+
+    /// The same for an emote ("/me" in other apps), which Huddle sends only by editing one.
+    static func emoteContent(for text: String, mentions: [ComposedMention]) -> RoomMessageEventContentWithoutRelation {
+        let parts = parts(for: text, mentions: mentions)
+        let content: RoomMessageEventContentWithoutRelation
+        if let html = parts.html {
+            content = messageEventContentFromHtmlAsEmote(body: parts.plain, htmlBody: html)
+        } else if let plain = try? messageEventContentNew(msgtype: .emote(content: EmoteMessageContent(body: parts.plain, formatted: nil))) {
+            content = plain
+        } else {
+            content = messageEventContentFromHtmlAsEmote(body: parts.plain, htmlBody: escape(parts.plain).replacingOccurrences(of: "\n", with: "<br>"))
+        }
+        guard let mentioned = parts.mentions else { return content }
+        return content.withMentions(mentions: mentioned)
     }
 
     /// A sent message as it would have been typed: each mention back as "@Name", with the
@@ -95,72 +115,46 @@ enum MentionComposer {
             .replacingOccurrences(of: "&amp;", with: "&")
     }
 
-    /// The same text as the pieces an attachment's caption needs: plain text, HTML if any
-    /// formatting or mention calls for it, and who is mentioned.
+    /// The pieces of a message (or a picture's caption): its plain text, as typed with each
+    /// mention by name; HTML if formatting (Markdown) or a mention calls for it; and who is
+    /// mentioned.
     static func parts(for text: String, mentions: [ComposedMention]) -> (plain: String, html: String?, mentions: Mentions?) {
         // Longest label first, so "@Ann" doesn't claim the start of "@Anna".
         let used = mentions.filter { text.contains($0.label) }.sorted { $0.label.count > $1.label.count }
         var plain = ""
-        var html = ""
-        var userIDs: [String] = []
-        var mentionsRoom = false
-        var pending = ""        // ordinary text since the last mention
-        func flush() {
-            plain += pending
-            html += inlineHTML(fromMarkdown: pending)
-            pending = ""
-        }
+        // The text to read as Markdown: each mention a token, which nothing in Markdown can split.
+        var markdown = ""
         var index = text.startIndex
         while index < text.endIndex {
-            if text[index] == "@", let mention = used.first(where: { text[index...].hasPrefix($0.label) }) {
-                flush()
-                if let userID = mention.userID {
-                    let name = mention.name ?? String(mention.label.dropFirst())
-                    plain += name
-                    html += "<a href=\"https://matrix.to/#/\(userID)\">\(escape(name))</a>"
-                    if !userIDs.contains(userID) { userIDs.append(userID) }
-                } else {
-                    plain += "@room"
-                    html += "@room"
-                    mentionsRoom = true
-                }
+            if text[index] == "@", let number = used.firstIndex(where: { text[index...].hasPrefix($0.label) }) {
+                let mention = used[number]
+                plain += mention.userID == nil ? "@room" : mention.name ?? String(mention.label.dropFirst())
+                markdown += MarkdownHTML.token(number)
                 index = text.index(index, offsetBy: mention.label.count)
             } else {
-                pending.append(text[index])
+                let character = text[index]
+                plain.append(character)
+                if character != MarkdownHTML.tokenStart && character != MarkdownHTML.tokenEnd { markdown.append(character) }
                 index = text.index(after: index)
             }
         }
-        flush()
-        // HTML that says nothing the plain text doesn't is left out.
-        let plainAsHTML = escape(plain).replacingOccurrences(of: "\n", with: "<br>")
+        var userIDs: [String] = []
+        var mentionsRoom = false
+        let html = MarkdownHTML.html(from: markdown) { number, literal in
+            let mention = used[number]
+            // In code, or a link's text, it's only what was typed.
+            guard !literal else { return escape(mention.label) }
+            guard let userID = mention.userID else {
+                mentionsRoom = true
+                return "@room"
+            }
+            if !userIDs.contains(userID) { userIDs.append(userID) }
+            let name = mention.name ?? String(mention.label.dropFirst())
+            return "<a href=\"https://matrix.to/#/\(userID)\">\(escape(name))</a>"
+        }
         let hasMentions = !userIDs.isEmpty || mentionsRoom
-        return (plain, html == plainAsHTML ? nil : html, hasMentions ? Mentions(userIds: userIDs, room: mentionsRoom) : nil)
+        return (plain, html, hasMentions ? Mentions(userIds: userIDs, room: mentionsRoom) : nil)
     }
 
-    /// Bold, italic, code, strikethrough and links from markdown, as HTML. Line breaks are kept.
-    private static func inlineHTML(fromMarkdown markdown: String) -> String {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        guard let parsed = try? AttributedString(markdown: markdown, options: options) else {
-            return escape(markdown).replacingOccurrences(of: "\n", with: "<br>")
-        }
-        var html = ""
-        for run in parsed.runs {
-            var piece = escape(String(parsed[run.range].characters)).replacingOccurrences(of: "\n", with: "<br>")
-            let intent = run.inlinePresentationIntent ?? []
-            if intent.contains(.code) { piece = "<code>\(piece)</code>" }
-            if intent.contains(.strikethrough) { piece = "<del>\(piece)</del>" }
-            if intent.contains(.emphasized) { piece = "<em>\(piece)</em>" }
-            if intent.contains(.stronglyEmphasized) { piece = "<strong>\(piece)</strong>" }
-            if let link = run.link { piece = "<a href=\"\(escape(link.absoluteString))\">\(piece)</a>" }
-            html += piece
-        }
-        return html
-    }
-
-    private static func escape(_ text: String) -> String {
-        text.replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-    }
+    private static func escape(_ text: String) -> String { MarkdownHTML.escape(text) }
 }
