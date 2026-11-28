@@ -13,6 +13,9 @@ final class AccountStore {
         didSet {
             UserDefaults.standard.set(selectedID, forKey: "selectedAccount")
             RoomHistory.shared.noteChange()
+            // Back in an account, its composer has the keyboard, whether the account was chosen
+            // with a click or a key.
+            if selectedID != oldValue { selected?.returnToComposer() }
         }
     }
     var isAddingAccount = false

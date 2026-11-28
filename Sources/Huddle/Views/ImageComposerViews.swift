@@ -230,6 +230,8 @@ struct WindowReader: NSViewRepresentable {
 final class TypeToCompose {
     /// Puts the keyboard in the composer.
     var focus: (() -> Void)?
+    /// Puts the cursor back where it was in the composer, once it has the keyboard.
+    var placeCursor: ((NSTextView) -> Void)?
     /// Puts pictures or files on the clipboard in the composer; false when it holds text.
     var takeAttachments: (() -> Bool)?
     /// The window the composer is in. Typing elsewhere (a sheet, a popover, Settings) is left alone.
@@ -294,8 +296,12 @@ final class TypeToCompose {
     /// SwiftUI a moment, so this checks back a few times.
     private func deliver(to window: NSWindow, attempt: Int) {
         if let editor = window.firstResponder as? NSTextView, editor.isEditable {
-            // Carry on from the end of anything already written, not over a selection of it.
-            editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+            // Carry on from where the cursor was left (or the end), not over all that's written.
+            if let placeCursor {
+                placeCursor(editor)
+            } else {
+                editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+            }
             let keys = pending
             pending = []
             // Paste as the Edit menu's Paste would, now the composer's field is there to take it.

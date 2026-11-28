@@ -183,6 +183,9 @@ final class AccountSession: Identifiable {
             }
             // Something else was chosen first (by hand, from a notification): that stands.
             roomToReopen = nil
+            if let wanted = wantsComposerFocus, Self.roomID(ofDraftKey: wanted) != selectedRoomID {
+                wantsComposerFocus = nil
+            }
             guard selectedRoomID != oldValue else { return }
             // The room left: its row says what was being written there.
             if let oldValue { refreshDraftPreview(forRoom: oldValue) }
@@ -217,9 +220,24 @@ final class AccountSession: Identifiable {
     /// whose composer shows it: its row catches up as it's left, so that typing there doesn't
     /// redraw the list at every key.
     private(set) var draftPreviews: [String: DraftPreview] = [:]
-    /// A room just chosen in Go to Room: its composer takes the keyboard, though the room came
-    /// by a key (Return) rather than a click.
-    @PerceptionIgnored var wantsComposerFocus = false
+    /// The composer to take the keyboard as it comes up, by draft key ("room", or "room|thread
+    /// root"), however its room was reached (a key, a click): on coming back to the account, the
+    /// composer that last had it; the room chosen in Go to Room; a notification's room or
+    /// thread. The other composers coming up with it leave the keyboard be. For a moment only
+    /// (`composerToFocus`), and another room chosen first drops it.
+    @PerceptionIgnored var wantsComposerFocus: String? {
+        didSet { if wantsComposerFocus != nil { composerFocusAsked = .now } }
+    }
+    @PerceptionIgnored private var composerFocusAsked = Date.distantPast
+    /// `wantsComposerFocus`, while the room it's for is still coming up.
+    var composerToFocus: String? {
+        Date.now.timeIntervalSince(composerFocusAsked) < 2 ? wantsComposerFocus : nil
+    }
+    /// The composer that last had the keyboard, by draft key, to give it back to on coming back.
+    @PerceptionIgnored var lastComposer: String?
+    /// Where the cursor was in each composer (or what was selected), by draft key, to put it
+    /// back there on coming back.
+    @PerceptionIgnored var composerSelections: [String: NSRange] = [:]
     @PerceptionIgnored private let ownPresence: OwnPresence
     /// For rooms opened this session: a reaction that came after the room's newest message.
     private(set) var reactionPreviews: [String: ReactionPreview] = [:]
@@ -1471,6 +1489,20 @@ final class AccountSession: Identifiable {
         }
         draftSave = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+    }
+
+    /// Coming back to this account: the composer that last had the keyboard takes it again
+    /// (the thread's beside the room, if that's still open), with the cursor where it was.
+    func returnToComposer() {
+        guard browsingSpaceID == nil, let roomID = selectedRoomID else {
+            wantsComposerFocus = nil
+            return
+        }
+        if let last = lastComposer, case .thread(let root)? = sidePanels[roomID], last == "\(roomID)|\(root)" {
+            wantsComposerFocus = last
+        } else {
+            wantsComposerFocus = roomID
+        }
     }
 
     /// A voice message was recorded, sent or deleted in a composer: the room list says so.
