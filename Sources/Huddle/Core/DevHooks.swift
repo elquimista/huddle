@@ -51,6 +51,12 @@ import Foundation
 ///                        (points per event, up toward older messages when positive). Scroll events posted
 ///                        from outside don't reach a window in the background; these are handed to the app
 ///                        from within, past its event monitors, as the reader's are.
+///   HUDDLE_DEV_CLICK     click when asked from outside: the "app.huddle.dev.click" distributed
+///                        notification, its object "left,x,y" or "right,x,y" in points from the main window's
+///                        top left. Clicks posted from outside don't reach a window in the background either;
+///                        these go to the window as a real click does. A right one writes the view it lands
+///                        on to the log first ("DEV_RIGHT_CLICK …"); its menu is left for the test to read
+///                        and close, through Accessibility.
 ///   HUDDLE_DEV_POINTER   where the room list takes the pointer to be, when asked from outside: the
 ///                        "app.huddle.dev.pointer" distributed notification, its object "x,y" in points from the
 ///                        main window's top left, or "none" for the real pointer again (which is left alone)
@@ -268,6 +274,40 @@ enum DevHooks {
         post(0, phase: 4, after: gap * Double(max(events, 1) + 1))
     }
 
+    private static func listenForClicks() {
+        DistributedNotificationCenter.default().addObserver(forName: .init("app.huddle.dev.click"), object: nil,
+                                                            queue: .main) { note in
+            let parts = (note.object as? String ?? "").split(separator: ",")
+            guard parts.count == 3, let x = Double(parts[1]), let y = Double(parts[2]) else { return }
+            MainActor.assumeIsolated { click(right: parts[0] == "right", x: x, y: y) }
+        }
+    }
+
+    /// A click at `x`, `y` (points from the main window's top left), sent to the window as the
+    /// system sends a real one. A right click first writes the view it lands on to the log
+    /// (DEV_RIGHT_CLICK); its menu, if any, is left open for the test to read and close.
+    private static func click(right: Bool, x: Double, y: Double) {
+        guard let window = MainWindow.window else { return }
+        let location = NSPoint(x: x, y: window.frame.height - y)
+        if right, let frame = window.contentView?.superview {
+            var chain: [String] = []
+            var view = frame.hitTest(frame.convert(location, from: nil))
+            while let current = view, chain.count < 4 {
+                chain.append(String(describing: type(of: current)))
+                view = current.superview
+            }
+            print("DEV_RIGHT_CLICK " + (chain.isEmpty ? "nothing" : chain.joined(separator: " < ")))
+            fflush(stdout)
+        }
+        for type in right ? [NSEvent.EventType.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                                                 timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil,
+                                                 eventNumber: 0, clickCount: 1, pressure: 1) else { return }
+            NSApp.sendEvent(event)
+        }
+    }
+
     private static func listenForPointer() {
         DistributedNotificationCenter.default().addObserver(forName: .init("app.huddle.dev.pointer"), object: nil,
                                                             queue: .main) { note in
@@ -336,6 +376,7 @@ enum DevHooks {
         let env = ProcessInfo.processInfo.environment
         if env["HUDDLE_DEV_WHEEL"] != nil { listenForWheel() }
         if env["HUDDLE_DEV_POINTER"] != nil { listenForPointer() }
+        if env["HUDDLE_DEV_CLICK"] != nil { listenForClicks() }
 
         if let server = env["HUDDLE_DEV_SERVER"], let password = env["HUDDLE_DEV_PASSWORD"] {
             let names = (env["HUDDLE_DEV_ACCOUNTS"] ?? "").split(separator: ",").map(String.init)
