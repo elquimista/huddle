@@ -112,4 +112,15 @@ extension AccountSession {
             setRoom(roomID, unread: false)
         }
     }
+
+    /// Sends a message to a room, whether or not it's open (/msg). The room's send queue takes
+    /// it from here, as for anything typed in the room itself.
+    func send(_ content: RoomMessageEventContentWithoutRelation, toRoom roomID: String) async throws {
+        guard let room = room(id: roomID) else { throw RoomError.unavailable }
+        let timeline = try await room.timeline()
+        // Only now: the timeline makes the room's queue, on the SDK's runtime. Switching it on
+        // before that makes it here, off the runtime, and crashes.
+        room.enableSendQueue(enable: true)
+        _ = try await timeline.send(msg: content)
+    }
 }

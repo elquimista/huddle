@@ -999,9 +999,13 @@ final class RoomTimeline {
 
     /// - Parameter replyTo: the event this message answers, to send it as a reply.
     func send(_ text: String, mentions: [ComposedMention] = [], replyTo: String? = nil) async {
+        await send(MentionComposer.content(for: text, mentions: mentions), replyTo: replyTo)
+    }
+
+    /// A message of any kind: text, an action (/me), a spoiler.
+    func send(_ content: RoomMessageEventContentWithoutRelation, replyTo: String? = nil) async {
         guard let timeline else { return }
         do {
-            let content = MentionComposer.content(for: text, mentions: mentions)
             if let replyTo {
                 // The SDK adds the relation, mentions the person replied to, and keeps a reply
                 // made inside a thread in that thread.
@@ -1741,6 +1745,11 @@ struct TimelinePermissions: Equatable {
     var canPin = false
     /// Whether it may take part in calls: post its call membership, which Element Call needs.
     var canJoinCalls = true
+    /// What it may change about the room, for the commands that change it (SlashCommands.swift).
+    var canRename = false
+    var canInvite = false
+    var canRemove = false
+    var canChangeRoles = false
 
     init() {}
 
@@ -1749,6 +1758,20 @@ struct TimelinePermissions: Equatable {
         canDeleteOthers = levels.canOwnUserRedactOther()
         canPin = levels.canOwnUserPinUnpin()
         canJoinCalls = levels.canOwnUserSendState(stateEvent: .callMember)
+        canRename = levels.canOwnUserSendState(stateEvent: .roomName)
+        canInvite = levels.canOwnUserInvite()
+        canRemove = levels.canOwnUserKick()
+        canChangeRoles = levels.canOwnUserSendState(stateEvent: .roomPowerLevels)
+    }
+
+    /// Whether a command's need is met.
+    func allows(_ need: SlashCommand.Need) -> Bool {
+        switch need {
+        case .name: canRename
+        case .invite: canInvite
+        case .remove: canRemove
+        case .roles: canChangeRoles
+        }
     }
 }
 

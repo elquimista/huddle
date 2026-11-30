@@ -1133,6 +1133,33 @@ final class AccountSession: Identifiable {
         _ = try await client.joinRoomByIdOrAlias(roomIdOrAlias: roomID, serverNames: via)
     }
 
+    /// Joins a room by its address ("#room:server") or ID (/join), unless this account is in it
+    /// already. Returns its ID.
+    func join(address: String) async throws -> String {
+        var roomID = address
+        var via: [String] = []
+        if address.hasPrefix("#") {
+            guard let resolved = try await client.resolveRoomAlias(roomAlias: address) else {
+                throw AddressError.noRoom(address)
+            }
+            roomID = resolved.roomId
+            via = resolved.servers
+        }
+        if room(id: roomID)?.membership() == .joined { return roomID }
+        return try await client.joinRoomByIdOrAlias(roomIdOrAlias: roomID, serverNames: via).id()
+    }
+
+    enum AddressError: LocalizedError {
+        case noRoom(String)
+        case nobody(String)
+        var errorDescription: String? {
+            switch self {
+            case .noRoom(let address): "There’s no room at \(address)."
+            case .nobody(let userID): "There’s nobody with the Matrix ID \(userID)."
+            }
+        }
+    }
+
     /// Who can join a room being created.
     enum RoomAccess: Hashable {
         /// Only people invited to it.
