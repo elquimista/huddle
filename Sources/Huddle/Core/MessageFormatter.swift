@@ -129,6 +129,26 @@ enum MessageFormatter {
     private static let userIDPattern = try! NSRegularExpression(
         pattern: #"(?<![\w/@.])@[A-Za-z0-9._=\-/+]+:[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)*(:\d+)?"#)
 
+    /// The people a message mentions, by user ID, in the order they first come: linked to, as
+    /// Matrix apps mention someone, or written out ("@alice:example.org"). Their pills show
+    /// their names.
+    static func mentionedUserIDs(text: String, html: String?) -> [String] {
+        var found: [String] = []
+        if let html, html.contains("matrix.to/#/") || html.contains("matrix:u/") {
+            for match in html.matches(of: #/href\s*=\s*["']([^"']*)["']/#.ignoresCase()) {
+                if let user = HTMLParser.mentionedUser(String(match.output.1)), !found.contains(user) { found.append(user) }
+            }
+        }
+        if text.contains("@") {
+            let nsText = text as NSString
+            for match in userIDPattern.matches(in: text, range: NSRange(location: 0, length: nsText.length)) {
+                let user = nsText.substring(with: match.range)
+                if !found.contains(user) { found.append(user) }
+            }
+        }
+        return found
+    }
+
     /// "@alice:example.org" typed or pasted into plain text.
     private static func pillBareUserIDs(in text: inout AttributedString, ownUserID: String, name: (String) -> String?) {
         replaceMatches(of: userIDPattern, in: &text) { id in
@@ -796,7 +816,7 @@ private struct HTMLParser {
     }
 
     /// The user ID in a matrix.to (or matrix:) link to a person, if that is what it is.
-    private static func mentionedUser(_ href: String) -> String? {
+    fileprivate static func mentionedUser(_ href: String) -> String? {
         let decoded = href.removingPercentEncoding ?? href
         if let range = decoded.range(of: "matrix.to/#/") {
             let target = decoded[range.upperBound...].prefix { $0 != "?" && $0 != "/" }
