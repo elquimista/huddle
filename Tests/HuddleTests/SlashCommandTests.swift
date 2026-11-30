@@ -60,7 +60,7 @@ final class SlashCommandTests: XCTestCase {
         XCTAssertEqual(succeeds("/roomname Lunch"), .setRoomName("Lunch"))
         XCTAssertTrue(fails("/roomname"))
         XCTAssertEqual(succeeds("/invite @alex:example.org"), .invite(userID: "@alex:example.org"))
-        XCTAssertTrue(fails("/invite alex"))
+        XCTAssertTrue(fails("/invite alex:example.org"))
         XCTAssertTrue(fails("/invite @alex:example.org @sam:example.org"))
         XCTAssertEqual(succeeds("/leave"), .leave)
         XCTAssertTrue(fails("/leave #elsewhere:example.org"))
@@ -81,7 +81,49 @@ final class SlashCommandTests: XCTestCase {
         XCTAssertEqual(succeeds("/unban @alex:example.org"), .unban(userID: "@alex:example.org"))
         XCTAssertTrue(fails("/unban @alex:example.org sorry"))
         XCTAssertEqual(succeeds("/whois @alex:example.org"), .whois(userID: "@alex:example.org"))
-        XCTAssertTrue(fails("/whois alex"))
+        XCTAssertTrue(fails("/whois al ex"))
+    }
+
+    /// Someone by their username alone, to be looked up before the command runs.
+    func testAUsernameStandsForSomeone() {
+        XCTAssertEqual(succeeds("/invite alex"), .invite(userID: "alex"))
+        XCTAssertEqual(succeeds("/op @alex 100"), .setPowerLevel(userID: "@alex", level: 100))
+        XCTAssertEqual(succeeds("/msg alex hi there"), .message(userID: "alex", text: "hi there"))
+        XCTAssertEqual(succeeds("/ban alex spamming")?.with(person: "@alex:example.org"),
+                       .ban(userID: "@alex:example.org", reason: "spamming"))
+        XCTAssertEqual(succeeds("/ban alex spamming")?.person, "alex")
+        XCTAssertNil(succeeds("/leave")?.person)
+        XCTAssertTrue(fails("/whois alex:example.org"))
+        XCTAssertTrue(fails("/whois a@b"))
+        XCTAssertEqual(SlashCommand.username("@Alex"), "alex")
+    }
+
+    /// A username is whoever in the room has it, whatever their server, and never a display name.
+    func testFindingWhoAUsernameIs() {
+        let room = ["@bob:a.org", "@bobby:a.org", "@carol:a.org"]
+        XCTAssertEqual(SlashCommand.match("bob", among: room), .one("@bob:a.org"))
+        XCTAssertEqual(SlashCommand.match("@Bob", among: room), .one("@bob:a.org"))
+        XCTAssertEqual(SlashCommand.match("dave", among: room), .nobody)
+        XCTAssertEqual(SlashCommand.match("bob", among: room + ["@bob:b.org"]), .several(["@bob:a.org", "@bob:b.org"]))
+        // Whom it's looked for among, and whether it may be someone on this server instead.
+        XCTAssertTrue(SlashCommand.remove.pool.includes(.invite))
+        XCTAssertFalse(SlashCommand.remove.pool.includes(.leave))
+        XCTAssertTrue(SlashCommand.invite.pool.includes(.leave))
+        XCTAssertTrue(SlashCommand.unban.pool.includes(.ban))
+        XCTAssertFalse(SlashCommand.unban.pool.includes(.join))
+        XCTAssertEqual(SlashCommand.allCases.filter(\.looksBeyondRoom), [.invite, .msg, .whois])
+    }
+
+    func testWhyAUsernameWontDo() {
+        XCTAssertEqual(SlashCommand.ban.problem(with: "bob", .several(["@bob:a.org", "@bob:b.org"])).message,
+                       "“bob” could be @bob:a.org or @bob:b.org. Type the one you mean in full.")
+        let many = (1...5).map { "@bob:s\($0).org" }
+        XCTAssertEqual(SlashCommand.ban.problem(with: "@bob", .several(many)).message,
+                       "“bob” could be @bob:s1.org, @bob:s2.org, @bob:s3.org or 2 others. Type the one you mean in full.")
+        XCTAssertEqual(SlashCommand.op.problem(with: "dave", .nobody).message,
+                       "Nobody in this room has the username “dave”. Type their full Matrix ID.")
+        XCTAssertEqual(SlashCommand.unban.problem(with: "dave", .nobody).message,
+                       "Nobody banned from this room has the username “dave”. Type their full Matrix ID.")
     }
 
     /// What /whois says: who, and where they stand in the room.

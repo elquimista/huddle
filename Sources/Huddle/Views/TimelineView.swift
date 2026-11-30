@@ -1409,7 +1409,7 @@ struct TimelineView: View {
                 case .failure(let problem):
                     commandNotice = CommandNotice(text: problem.message, draft: draft)
                     keepCommand()
-                case .success(let action): perform(action, proxy)
+                case .success(let action): perform(action, of: command, proxy)
                 }
                 return
             }
@@ -2045,6 +2045,48 @@ struct TimelineView: View {
         replaceInDraft(NSRange(draft.startIndex..<wordEnd, in: draft), with: "/\(command.rawValue)" + (spaced ? "" : " "))
         if spaced { composerEditor?.moveForward(nil) }
         composerFocused = true
+    }
+
+    /// Does what a command says, for someone typed by their username alone ("bob") once it's
+    /// known whose: the one person in the room with that username, or (for /invite, /msg and
+    /// /whois) someone on this account's server that the server says has it. Otherwise the
+    /// command stays, saying why.
+    private func perform(_ action: SlashCommand.Action, of command: SlashCommand, _ proxy: ScrollViewProxy) {
+        guard let typed = action.person, !SlashCommand.isUserID(typed) else { return perform(action, proxy) }
+        let room = timeline.room
+        let ownServer = timeline.ownUserID.matrixServer
+        let typedDraft = draft
+        Task {
+            do {
+                var userIDs: [String] = []
+                if let iterator = try? await room.members() {
+                    while let chunk = iterator.nextChunk(chunkSize: 500) {
+                        userIDs += chunk.filter { command.pool.includes($0.membership) }.map(\.userId)
+                    }
+                }
+                let userID: String
+                switch SlashCommand.match(typed, among: userIDs) {
+                case .one(let found):
+                    userID = found
+                case .nobody where command.looksBeyondRoom:
+                    let guess = "@\(SlashCommand.username(typed)):\(ownServer)"
+                    switch await account?.userExists(guess) {
+                    case true?: userID = guess
+                    case false?: throw AccountSession.AddressError.nobody(guess)
+                    case nil: throw SlashCommand.Problem(message: "Your server won’t say whether \(guess) exists. To go ahead, type it in full.")
+                    }
+                case let match:
+                    throw command.problem(with: typed, match)
+                }
+                // Typed over meanwhile: that's what's wanted now.
+                guard draft == typedDraft else { return }
+                perform(action.with(person: userID), proxy)
+            } catch {
+                guard draft == typedDraft else { return }
+                commandNotice = CommandNotice(text: error.actionMessage, draft: draft)
+                keepCommand()
+            }
+        }
     }
 
     /// Does what a command says. One that sends goes as a message does: as a reply, if one is
