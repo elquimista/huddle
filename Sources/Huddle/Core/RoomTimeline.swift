@@ -112,6 +112,9 @@ struct MessageRow: Equatable {
     /// The sender's HTML formatting for a text message, if their client sent any.
     var html: String?
     var mentionsRoom = false
+    /// The names of the people it mentions, as known when the row was made (blank where not
+    /// yet): a name learned makes the row a different one, so its pills are drawn again with it.
+    var mentionedNames: [String] = []
     /// The message this one answers, if it is a reply.
     var replyTo: ReplyPreview?
     /// While an attachment is being sent: how much has been uploaded, from 0 to 1, if known.
@@ -327,6 +330,8 @@ final class RoomTimeline {
     /// Names and avatars for read receipts, learned from messages and fetched for the rest.
     @PerceptionIgnored private var profiles: [String: (name: String, avatarURL: String?)] = [:]
     @PerceptionIgnored private var requestedProfiles: Set<String> = []
+    /// People mentioned whose names have been asked of the room (`requestMentionedName`).
+    @PerceptionIgnored private var requestedMentionNames: Set<String> = []
     @PerceptionIgnored private var infoHandle: TaskHandle?
     @PerceptionIgnored private var infoTask: Task<Void, Never>?
     /// Room timeline only: members whose identity changed, as the room's identity stream says.
@@ -653,8 +658,13 @@ final class RoomTimeline {
         /// The row an event makes, made again only if what it depends on has changed.
         func kind(at index: Int, _ event: EventTimelineItem) -> TimelineRow.Kind? {
             if readings[index].madeUnder != context {
-                readings[index].kind = TimelineRow.Kind(event: event, ownUserID: ownUserID, name: displayName(for:),
-                                                        contactName: contactName, thisMacIsVerified: context.thisMacIsVerified)
+                var kind = TimelineRow.Kind(event: event, ownUserID: ownUserID, name: displayName(for:),
+                                            contactName: contactName, thisMacIsVerified: context.thisMacIsVerified)
+                if case .message(var message)? = kind {
+                    message.mentionedNames = mentionedNames(in: message)
+                    kind = .message(message)
+                }
+                readings[index].kind = kind
                 readings[index].madeUnder = context
                 converted += 1
             }
@@ -809,6 +819,32 @@ final class RoomTimeline {
 
     /// A person's display name, if this timeline has come across it.
     func knownName(for userID: String) -> String? { contactName(userID) ?? profiles[userID]?.name }
+
+    /// The names of the people a message mentions, as its pills show them. Names are otherwise
+    /// learned from who wrote the messages loaded, so someone only mentioned was shown by their
+    /// username for good (after a relaunch, say): those not known are asked of the room.
+    private func mentionedNames(in message: MessageRow) -> [String] {
+        MessageFormatter.mentionedUserIDs(text: message.editableText, html: message.html).map { userID in
+            if let name = knownName(for: userID) { return name }
+            requestMentionedName(userID)
+            return ""
+        }
+    }
+
+    /// Asks the room for the name of someone mentioned, once, the rows made again when it comes.
+    private func requestMentionedName(_ userID: String) {
+        guard profiles[userID] == nil, requestedMentionNames.insert(userID).inserted else { return }
+        Task { [weak self, room] in
+            // Only a name: someone with none here keeps their username, rather than their whole ID.
+            guard let member = try? await room.member(userId: userID), ShownName.clean(member.displayName) != nil,
+                  let self, self.profiles[userID] == nil else { return }
+            self.profiles[userID] = (ShownName.person(member.displayName, userID: userID,
+                                                      isAmbiguous: member.isNameAmbiguous),
+                                     member.avatarUrl)
+            self.nameVersion += 1
+            self.rebuildRows()
+        }
+    }
 
     /// The user's own name for someone (ContactNames.swift), set by the account.
     @PerceptionIgnored var contactName: (String) -> String? = { _ in nil }

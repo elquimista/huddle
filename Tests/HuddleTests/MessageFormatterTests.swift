@@ -251,4 +251,13 @@ final class MessageFormatterTests: XCTestCase {
         XCTAssertNil(SenderColor.parse("#12345"))
         XCTAssertNil(SenderColor.parse("#+12345"))
     }
+
+    /// The people a message mentions, whose names its pills show: linked to, or written out.
+    func testMentionedUserIDs() {
+        let html = "<a href=\"https://matrix.to/#/@bob:localhost\">Bob</a>, ping "
+            + "<a href='https://matrix.to/#/%40dave%3Alocalhost'>Dave</a> and <a href=\"https://example.com\">this</a>"
+        XCTAssertEqual(MessageFormatter.mentionedUserIDs(text: "Bob, ping Dave and @carol:localhost, @carol:localhost", html: html),
+                       ["@bob:localhost", "@dave:localhost", "@carol:localhost"])
+        XCTAssertEqual(MessageFormatter.mentionedUserIDs(text: "mail a@b.example, or see https://matrix.to/#/#room:x", html: nil), [])
+    }
 }
