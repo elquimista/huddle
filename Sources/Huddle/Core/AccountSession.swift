@@ -1749,9 +1749,11 @@ final class AccountSession: Identifiable {
     /// Sends a message's content, as it is, to another room.
     func forward(_ content: RoomMessageEventContentWithoutRelation, to roomID: String) async throws {
         guard let room = room(id: roomID) else { throw RoomError.unavailable }
-        // The room's send queue takes it from here, as for anything typed in the room itself.
-        room.enableSendQueue(enable: true)
         let timeline = try await room.timeline()
+        // The room's send queue takes it from here, as for anything typed in the room itself.
+        // Only once there's a timeline, which makes the queue on the SDK's runtime: switching on
+        // a room's queue before it's made makes it here, off the runtime, and crashes.
+        room.enableSendQueue(enable: true)
         _ = try await timeline.send(msg: content)
     }
 

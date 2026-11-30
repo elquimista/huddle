@@ -193,13 +193,18 @@ extension AccountSession {
     /// anything done in the room itself.
     private func answeringTimeline(roomID: String, threadRoot: String?) async throws -> Timeline {
         guard let room = room(id: roomID) else { throw RoomError.unavailable }
-        room.enableSendQueue(enable: true)
+        let timeline: Timeline
         if let threadRoot {
-            return try await room.timelineWithConfiguration(configuration: TimelineConfiguration(
+            timeline = try await room.timelineWithConfiguration(configuration: TimelineConfiguration(
                 focus: .thread(rootEventId: threadRoot), filter: .all, internalIdPrefix: nil,
                 dateDividerMode: .daily, trackReadReceipts: .messageLikeEvents, reportUtds: false))
+        } else {
+            timeline = try await room.timeline()
         }
-        return try await room.timeline()
+        // Only now: the timeline makes the room's queue, on the SDK's runtime. Switching it on
+        // before that makes it here, off the runtime, and crashes.
+        room.enableSendQueue(enable: true)
+        return timeline
     }
 
     /// The room read, once a message in it has been answered; for a thread, only the thread:
