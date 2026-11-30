@@ -287,6 +287,7 @@ struct TimelineView: View {
                     Self.placeCursor(left, in: editor)
                 }
                 typeToCompose.takeAttachments = { [pasteInterceptor] in pasteInterceptor.takeAttachments() }
+                typeToCompose.pasteText = { pasteFormatted(into: $0) }
                 typeToCompose.start()
             }
             input.onInput = { viewWillMove(for: 0.15) }
@@ -294,6 +295,7 @@ struct TimelineView: View {
             input.start()
             pasteInterceptor.onImages = { stage($0) }
             pasteInterceptor.onFiles = { attach($0) }
+            pasteInterceptor.onText = { composerEditor.map { pasteFormatted(into: $0) } ?? false }
             pasteInterceptor.start()
             _ = media.uploadLimit       // learn the server's size limit before it is needed
             if timeline.threadRoot == nil, DevHooks.stagesFiles(inRoomNamed: timeline.room.displayName()) {
@@ -1755,6 +1757,20 @@ struct TimelineView: View {
     /// The composer's editor, while the composer has the keyboard.
     private var composerEditor: NSTextView? {
         composerField.field?.currentEditor() as? NSTextView
+    }
+
+    /// Pastes text copied with its formatting into the composer, as Markdown, the people it
+    /// mentions as mentions; false to paste it as text.
+    private func pasteFormatted(into editor: NSTextView) -> Bool {
+        let pasted = ComposerPaste.paste(into: editor) { userID, name in
+            "@" + (timeline.contactName(userID) ?? name)
+        }
+        guard let pasted else { return false }
+        for each in pasted {
+            let mention = ComposedMention(label: each.label, userID: each.userID, name: each.name)
+            if !composedMentions.contains(mention) { composedMentions.append(mention) }
+        }
+        return true
     }
 
     /// Follows the cursor in the composer: for the suggestions, and to put it back on coming back.
