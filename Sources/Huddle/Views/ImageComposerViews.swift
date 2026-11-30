@@ -120,9 +120,17 @@ extension NSEvent {
         type == .keyDown && modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
             && charactersIgnoringModifiers == "v"
     }
+
+    /// Paste and Match Style: ⇧⌘V, or ⌥⇧⌘V as other Mac apps have it.
+    var isPlainPaste: Bool {
+        let modifiers = modifierFlags.intersection(.deviceIndependentFlagsMask)
+        return type == .keyDown && (modifiers == [.command, .shift] || modifiers == [.command, .option, .shift])
+            && charactersIgnoringModifiers?.lowercased() == "v"
+    }
 }
 
-/// Catches ⌘V in a composer when the clipboard holds a picture, which a text field would ignore.
+/// Catches ⌘V in a composer: when the clipboard holds a picture, which a text field would ignore,
+/// or text with its formatting, which it would paste without.
 @MainActor
 final class PasteInterceptor {
     /// Whether this composer's text field has the keyboard.
@@ -130,26 +138,35 @@ final class PasteInterceptor {
     var onImages: (([ImageSource]) -> Void)?
     /// Files copied in the Finder, which aren't pictures.
     var onFiles: (([URL]) -> Void)?
+    /// Pastes formatted text into the field (ComposerPaste); false to let the field paste it.
+    var onText: (() -> Bool)?
     private var monitor: Any?
 
     func start() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.isActive, event.isPaste else { return event }
-            return self.takeAttachments() ? nil : event      // text: let the field paste it
+            guard let self, self.isActive else { return event }
+            // Paste and Match Style here as in the Edit menu, should that be a moment behind.
+            if event.isPlainPaste, let editor = event.window?.firstResponder as? NSTextView {
+                return PasteAndMatchStyle.paste(into: editor) ? nil : event
+            }
+            guard event.isPaste else { return event }
+            if self.takeAttachments() || self.onText?() == true { return nil }
+            return event        // plain text: the field pastes it
         }
     }
 
     /// Pictures or files on the clipboard, put in the composer; false when it holds text.
     func takeAttachments() -> Bool {
-        let images = ImagePasteboard.images(on: .general)
+        let pasteboard = ComposerPaste.pasteboard
+        let images = ImagePasteboard.images(on: pasteboard)
         if !images.isEmpty {
             onImages?(images)
             return true
         }
         // Files copied in the Finder: attach them, rather than paste their names.
-        let files = (NSPasteboard.general.readObjects(forClasses: [NSURL.self],
-                                                      options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        let files = (pasteboard.readObjects(forClasses: [NSURL.self],
+                                            options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
         guard !files.isEmpty else { return false }
         onFiles?(files)
         return true
@@ -233,6 +250,8 @@ final class TypeToCompose {
     var placeCursor: ((NSTextView) -> Void)?
     /// Puts pictures or files on the clipboard in the composer; false when it holds text.
     var takeAttachments: (() -> Bool)?
+    /// Pastes formatted text into the composer's field (ComposerPaste); false to paste it as text.
+    var pasteText: ((NSTextView) -> Bool)?
     /// The window the composer is in. Typing elsewhere (a sheet, a popover, Settings) is left alone.
     weak var window: NSWindow?
     private var monitor: Any?
@@ -247,11 +266,11 @@ final class TypeToCompose {
                 self.pending.append(event)
                 return nil
             }
-            if event.isPaste {
+            if event.isPaste || event.isPlainPaste {
                 guard self.takesKeys(in: window) else { return event }
                 self.focus?()
                 // Pictures and files are staged as they are; text waits for the field, as typing does.
-                if self.takeAttachments?() == true { return nil }
+                if event.isPaste, self.takeAttachments?() == true { return nil }
             } else {
                 guard self.shouldRoute(event, in: window) else { return event }
                 self.focus?()
@@ -303,8 +322,16 @@ final class TypeToCompose {
             }
             let keys = pending
             pending = []
-            // Paste as the Edit menu's Paste would, now the composer's field is there to take it.
-            for key in keys { if key.isPaste { editor.paste(nil) } else { window.sendEvent(key) } }
+            // Paste as ⌘V in the field would, now the composer's field is there to take it.
+            for key in keys {
+                if key.isPlainPaste {
+                    _ = PasteAndMatchStyle.paste(into: editor)
+                } else if key.isPaste {
+                    if pasteText?(editor) != true { editor.paste(nil) }
+                } else {
+                    window.sendEvent(key)
+                }
+            }
             return
         }
         guard attempt < 12 else {
