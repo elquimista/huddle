@@ -311,6 +311,10 @@ final class AccountSession: Identifiable {
     /// Section changes under way here: the server's answers may not have them yet.
     @PerceptionIgnored var sectionWrites = 0
     @PerceptionIgnored private var restartTask: Task<Void, Never>?
+    /// The ignored list as the SDK last told it, to know a change from the list loading.
+    @PerceptionIgnored private var heardIgnoredUserIDs: [String] = []
+    /// Starting sync afresh after the ignored list changed (`syncAfreshAfterIgnoring`).
+    @PerceptionIgnored private var afreshTask: Task<Void, Never>?
     @PerceptionIgnored private var restartAttempts = 0
     @PerceptionIgnored private var pendingClears: Set<String> = []
     @PerceptionIgnored private var roomHandles: [String: Room] = [:]
@@ -540,6 +544,8 @@ final class AccountSession: Identifiable {
     func stop() async {
         restartTask?.cancel()
         restartTask = nil
+        afreshTask?.cancel()
+        afreshTask = nil
         sectionsTask?.cancel()
         allRoomsTask?.cancel()
         handles.forEach { $0.cancel() }
@@ -872,13 +878,40 @@ final class AccountSession: Identifiable {
     }
 
     /// The list of people ignored, as it is and as it changes. A change empties the rooms' kept
-    /// history (the SDK does that itself), which the server then sends again: without the
-    /// messages of whoever is now ignored, or with those of whoever no longer is.
+    /// history (the SDK does that itself), which the server then sends again, sync started
+    /// afresh for it: without the messages of whoever is now ignored, or with those of whoever
+    /// no longer is.
     private func followIgnoredPeople() async {
-        if let userIDs = try? await client.ignoredUsers() { ignoredUserIDs = userIDs.sorted() }
+        if let userIDs = try? await client.ignoredUsers() {
+            ignoredUserIDs = userIDs.sorted()
+            heardIgnoredUserIDs = ignoredUserIDs
+        }
         handles.append(client.subscribeToIgnoredUsers(listener: IgnoredPeopleListener { [weak self] userIDs in
-            Task { @MainActor in self?.ignoredUserIDs = userIDs.sorted() }
+            Task { @MainActor in self?.ignoredListChanged(to: userIDs.sorted()) }
         }))
+    }
+
+    private func ignoredListChanged(to userIDs: [String]) {
+        ignoredUserIDs = userIDs
+        guard userIDs != heardIgnoredUserIDs else { return }
+        heardIgnoredUserIDs = userIDs
+        syncAfreshAfterIgnoring()
+    }
+
+    /// The SDK empties every room's kept history when the ignored list changes, and sync carries
+    /// on from where it was, sending only what's new: rooms lost their newest message, and with
+    /// it their place and preview in the list, until Huddle was next opened. Sync started afresh
+    /// sends every room's newest messages again, as it does then. A moment after the change, so
+    /// the SDK has done its emptying first.
+    private func syncAfreshAfterIgnoring() {
+        afreshTask?.cancel()
+        afreshTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard let self, !Task.isCancelled, let syncService = self.syncService else { return }
+            await syncService.expireSessions()
+            guard !Task.isCancelled else { return }
+            await syncService.start()
+        }
     }
 
     private func startSpaces() async {
