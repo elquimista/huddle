@@ -234,6 +234,19 @@ enum CodeStyle {
     static let wash = Color.primary.opacity(0.07)
 }
 
+/// Headings: bold, and the first three levels a size up each, as the Mac's own title styles
+/// are, so a heading reads as one rather than as a bold line.
+enum HeadingStyle {
+    static func font(level: Int) -> Font? {
+        switch level {
+        case 1: .title
+        case 2: .title2
+        case 3: .title3
+        default: nil
+        }
+    }
+}
+
 /// A spoiler (`<span data-mx-spoiler>`): hidden behind a pill until it's clicked. The pill links
 /// to its number in the message, which the timeline takes as the click (not a link to open).
 enum Spoiler {
@@ -252,13 +265,16 @@ enum Spoiler {
 private struct HTMLParser {
     let html: String
     let ownUserID: String
-    /// Mentions read as the sender wrote them (plain text), not as the person's name.
+    /// Plain text (previews and alerts): mentions read as the sender wrote them, not as the
+    /// person's name, and quotes have no bars.
     let keepsLinkText: Bool
     let shownSpoilers: Set<Int>
     let name: (String) -> String?
 
     private var output = AttributedString()
     private var bold = 0, italic = 0, strike = 0, code = 0, pre = 0, quote = 0, underline = 0
+    /// The level of the heading being read, if any (1 for <h1>).
+    private var heading = 0
     /// For each <span> open: whether it's a spoiler's.
     private var spans: [Bool] = []
     /// The spoiler being read, if any: its number, why it's hidden, and where its text began
@@ -355,7 +371,7 @@ private struct HTMLParser {
     }
 
     private mutating func appendLine(_ text: String) {
-        if quote > 0, atLineStart {
+        if quote > 0, atLineStart, !keepsLinkText {
             // The bar as it is, whatever the line is in: code, a link.
             var bar = AttributedString(Self.quoteBar)
             bar.foregroundColor = .secondary
@@ -367,9 +383,12 @@ private struct HTMLParser {
         if bold > 0 { intent.insert(.stronglyEmphasized) }
         if italic > 0 { intent.insert(.emphasized) }
         if strike > 0 { intent.insert(.strikethrough) }
+        let headingFont = HeadingStyle.font(level: heading)
+        if let headingFont { piece.font = headingFont }
         if code > 0 || pre > 0 {
             intent.insert(.code)
-            piece.font = CodeStyle.font
+            // In a heading, as big as the heading.
+            piece.font = headingFont?.monospaced() ?? CodeStyle.font
             // A block has its box; elsewhere code is on a wash of its own.
             if pre == 0 { piece.backgroundColor = CodeStyle.wash }
         }
@@ -504,8 +523,10 @@ private struct HTMLParser {
             }
             breakLine(paragraphJustEnded ? 2 : 1)
         case "h1", "h2", "h3", "h4", "h5", "h6":
-            breakLine(2)
+            // A blank line before a heading; what it heads follows straight after.
+            breakLine(isClosing ? 1 : 2)
             bold = max(0, bold + (isClosing ? -1 : 1))
+            heading = isClosing ? 0 : Int(tag.dropFirst()) ?? 0
         case "blockquote":
             breakLine()
             quote = max(0, quote + (isClosing ? -1 : 1))
@@ -572,6 +593,7 @@ private struct HTMLParser {
             if bold > 0 { intent.insert(.stronglyEmphasized) }
             if italic > 0 { intent.insert(.emphasized) }
             if !intent.isEmpty { pill.inlinePresentationIntent = intent }
+            if let font = HeadingStyle.font(level: heading) { pill.font = font }
             output.append(placed(pill))
             atLineStart = false
         } else if let openLink {

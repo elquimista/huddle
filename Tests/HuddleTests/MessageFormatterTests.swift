@@ -1,4 +1,5 @@
 import MatrixRustSDK
+import SwiftUI
 import XCTest
 @testable import Huddle
 
@@ -161,6 +162,28 @@ final class MessageFormatterTests: XCTestCase {
         XCTAssertEqual(String(quoted.characters), "▎ a\n▎ b")
         let tabled = render("<table><tr><td><pre><code>a</code></pre></td></tr></table>")
         XCTAssertFalse(MessageSegments.split(tabled).contains { if case .code = $0 { true } else { false } })
+    }
+
+    /// The first three levels of heading are a size up each; the rest are bold, as all are. Code
+    /// and mentions in one are as big as it.
+    func testHeadings() throws {
+        typealias FontKey = AttributeScopes.SwiftUIAttributes.FontAttribute
+        let text = render("<h1>Big</h1><h2>Use <code>x</code></h2><h3>Small</h3><h4>Bold</h4><p>text</p>")
+        func run(_ shown: String) throws -> AttributedSubstring { text[try XCTUnwrap(text.range(of: shown))] }
+        XCTAssertEqual(try run("Big")[FontKey.self], .title)
+        XCTAssertEqual(try run("Use")[FontKey.self], .title2)
+        XCTAssertEqual(try run("x")[FontKey.self], Font.title2.monospaced())
+        XCTAssertEqual(try run("Small")[FontKey.self], .title3)
+        XCTAssertNil(try run("Bold")[FontKey.self])
+        XCTAssertEqual(try run("Bold").inlinePresentationIntent, .stronglyEmphasized)
+        XCTAssertNil(try run("text")[FontKey.self])
+    }
+
+    /// In a preview or an alert, a quote reads as its words, without bars.
+    func testPlainTextHasNoQuoteBars() {
+        let html = "<blockquote><p>quoted</p><pre><code>x = 1\n</code></pre></blockquote><p>and after</p>"
+        XCTAssertEqual(MessageFormatter.plainText(text: "", formatted: FormattedBody(format: .html, body: html)),
+                       "quoted x = 1 and after")
     }
 
     func testTextWithoutATableIsOnePiece() {

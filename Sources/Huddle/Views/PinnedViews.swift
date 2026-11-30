@@ -354,8 +354,7 @@ private struct PinnedRow: View {
     private func caption(_ caption: String?) -> some View {
         Group {
             if let caption {
-                Text(styled(caption))
-                    .linkActions(for: styled(caption))
+                RichMessageText(text: styled(caption), trailing: nil)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -365,8 +364,7 @@ private struct PinnedRow: View {
     @ViewBuilder private var content: some View {
         switch message.body {
         case .text(let text):
-            Text(styled(text))
-                .linkActions(for: styled(text))
+            RichMessageText(text: styled(text), trailing: nil)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case .emote(let text):
