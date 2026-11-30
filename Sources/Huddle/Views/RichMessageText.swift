@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// A message's text as the timeline shows it: one Text, or, for a message holding a table, its
-/// pieces in turn, each table drawn as a grid. `trailing` (" (edited)"), if any, follows the last
-/// of them.
+/// A message's text as the timeline shows it: one Text, or, for a message holding a table or a
+/// block of code, its pieces in turn, each table drawn as a grid and each block of code in a box.
+/// `trailing` (" (edited)"), if any, follows the last of them.
 struct RichMessageText: View {
     let text: AttributedString
     let trailing: Text?
@@ -26,6 +26,9 @@ struct RichMessageText: View {
                     case .table(let table):
                         MessageTableView(table: table)
                         if isLast, let trailing { trailing }
+                    case .code(let code, let indent):
+                        MessageCodeView(code: code, indent: indent)
+                        if isLast, let trailing { trailing }
                     }
                 }
             }
@@ -33,11 +36,14 @@ struct RichMessageText: View {
     }
 }
 
-/// A message's text, cut where its tables begin and end (MessageFormatter marks their cells).
+/// A message's text, cut where its tables and blocks of code begin and end (MessageFormatter
+/// marks them).
 enum MessageSegments {
     enum Segment {
         case text(AttributedString)
         case table(Table)
+        /// A block of code, and the list item's bullet or number it lines up after, if any.
+        case code(AttributedString, indent: String)
     }
 
     struct Table {
@@ -52,11 +58,12 @@ enum MessageSegments {
     static let largestTable = (columns: 24, rows: 300)
 
     static func split(_ text: AttributedString) -> [Segment] {
-        let marked = text.runs[TableCellAttribute.self]
-        guard marked.contains(where: { $0.0 != nil }) else { return [.text(text)] }
+        let marked = text.runs[TableCellAttribute.self, CodeBlockAttribute.self]
+        guard marked.contains(where: { $0.0 != nil || $0.1 != nil }) else { return [.text(text)] }
         var segments: [Segment] = []
         var pending = AttributedString()
         var table: (number: Int, cells: [Int: [Int: AttributedString]], headerRows: Set<Int>, asText: AttributedString)?
+        var code: (block: CodeBlock, text: AttributedString)?
 
         func endText() {
             let trimmed = trimmingNewlines(pending)
@@ -79,10 +86,19 @@ enum MessageSegments {
             segments.append(.table(Table(rows: rows, headerRows: found.headerRows, columns: columns)))
         }
 
-        for (cell, range) in marked {
+        func endCode() {
+            guard let found = code else { return }
+            code = nil
+            // Its last line's break, and any blank lines round it; not its indentation.
+            let trimmed = trimmingNewlines(found.text)
+            if !trimmed.characters.isEmpty { segments.append(.code(trimmed, indent: found.block.indent)) }
+        }
+
+        for (cell, block, range) in marked {
             if let cell {
                 if table?.number != cell.table {
                     endTable()
+                    endCode()
                     endText()
                     table = (cell.table, [:], [], AttributedString())
                 }
@@ -91,12 +107,22 @@ enum MessageSegments {
                 guard cell.column >= 0 else { continue }
                 table?.cells[cell.row, default: [:]][cell.column, default: AttributedString()].append(text[range])
                 if cell.isHeader { table?.headerRows.insert(cell.row) }
+            } else if let block {
+                endTable()
+                if code?.block != block {
+                    endCode()
+                    endText()
+                    code = (block, AttributedString())
+                }
+                code?.text.append(text[range])
             } else {
                 endTable()
+                endCode()
                 pending.append(text[range])
             }
         }
         endTable()
+        endCode()
         endText()
         return segments
     }
@@ -148,6 +174,36 @@ struct MessageTableView: View {
         .padding(.vertical, 7)
         .overlay {
             RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.separator)
+        }
+    }
+}
+
+/// A block of code in a message: in its monospaced font, on a faint wash in a rounded frame, as
+/// wide as its longest line (its lines wrapping where there isn't the room). In a list, it lines
+/// up with its item's text.
+struct MessageCodeView: View {
+    let code: AttributedString
+    let indent: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            if !indent.isEmpty {
+                // As wide as the item's bullet or number, in the text's own font. (The word
+                // joiner keeps its spaces from being trailing ones, which a line's width can
+                // leave out.)
+                Text(indent + "\u{2060}")
+                    .hidden()
+                    .accessibilityHidden(true)
+            }
+            Text(code)
+                .font(CodeStyle.font)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.separator)
+                }
         }
     }
 }

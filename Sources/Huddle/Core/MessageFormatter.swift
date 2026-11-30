@@ -213,6 +213,26 @@ enum TableCellAttribute: AttributedStringKey {
     static let name = "huddle.tableCell"
 }
 
+/// A block of code (`<pre>`), for the timeline to draw in a box of its own (MessageSegments):
+/// its number in the message, and, in a list, the bullet or number of the item it's in, to line
+/// up with that item's text. In a quote or a table, code keeps to their lines, unmarked.
+struct CodeBlock: Hashable {
+    var number: Int
+    var indent: String
+}
+
+enum CodeBlockAttribute: AttributedStringKey {
+    typealias Value = CodeBlock
+    static let name = "huddle.codeBlock"
+}
+
+/// How code looks: in a monospaced font a little smaller than the text round it, as it reads
+/// at the same size; in a line of text, on a faint wash of its own.
+enum CodeStyle {
+    static let font = Font.callout.monospaced()
+    static let wash = Color.primary.opacity(0.07)
+}
+
 /// A spoiler (`<span data-mx-spoiler>`): hidden behind a pill until it's clicked. The pill links
 /// to its number in the message, which the timeline takes as the click (not a link to open).
 enum Spoiler {
@@ -249,12 +269,17 @@ private struct HTMLParser {
     private var table: (number: Int, row: Int, column: Int, inHeader: Bool, cell: TableCell?)?
     private var tableDepth = 0
     private var tableCount = 0
+    /// The code block being read, if it's one drawn in a box.
+    private var codeBlock: CodeBlock?
+    private var codeBlockCount = 0
     /// The link being read, if any: where it goes, and where its text began in `output`, in
     /// characters, to check the text against where the link goes once it ends.
     private var openLink: (target: URL?, start: Int)?
     /// Collects a mention link's text until its closing tag.
     private var mention: (userID: String, label: String)?
     private var lists: [Int?] = []          // nil for bullets, a counter for numbered lists
+    /// For each list open, its latest item's bullet or number, as written, indent and all.
+    private var itemPrefixes: [String] = []
     private var skipDepth = 0               // inside <mx-reply>
     private var atLineStart = true
     private var paragraphJustEnded = false
@@ -317,32 +342,54 @@ private struct HTMLParser {
     }
 
     private mutating func append(_ text: String) {
-        // Every quoted line starts with a bar.
-        if quote > 0, atLineStart, text != Self.quoteBar {
+        // Every quoted line starts with a bar: each of a block of code's too, which come in one.
+        if quote > 0, text.dropLast().contains(where: \.isNewline) {
+            let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            for (index, line) in lines.enumerated() where index < lines.count - 1 || !line.isEmpty {
+                appendLine(index < lines.count - 1 ? line + "\n" : String(line))
+            }
+            return
+        }
+        appendLine(text)
+    }
+
+    private mutating func appendLine(_ text: String) {
+        if quote > 0, atLineStart {
+            // The bar as it is, whatever the line is in: code, a link.
+            var bar = AttributedString(Self.quoteBar)
+            bar.foregroundColor = .secondary
+            output.append(placed(bar))
             atLineStart = false
-            append(Self.quoteBar)
         }
         var piece = AttributedString(text)
         var intent: InlinePresentationIntent = []
         if bold > 0 { intent.insert(.stronglyEmphasized) }
         if italic > 0 { intent.insert(.emphasized) }
         if strike > 0 { intent.insert(.strikethrough) }
-        if code > 0 || pre > 0 { intent.insert(.code) }
+        if code > 0 || pre > 0 {
+            intent.insert(.code)
+            piece.font = CodeStyle.font
+            // A block has its box; elsewhere code is on a wash of its own.
+            if pre == 0 { piece.backgroundColor = CodeStyle.wash }
+        }
         if !intent.isEmpty { piece.inlinePresentationIntent = intent }
         if underline > 0 { piece.underlineStyle = .single }
         if quote > 0 { piece.foregroundColor = .secondary }
         if let target = openLink?.target { piece.link = target }
-        output.append(inTable(piece))
+        output.append(placed(piece))
         atLineStart = text.last?.isNewline == true
         paragraphJustEnded = false
     }
 
-    /// `piece`, marked with where it is in the table being read, if any.
-    private func inTable(_ piece: AttributedString) -> AttributedString {
-        guard let table else { return piece }
+    /// `piece`, marked with where it is: in the table being read, or the code block, if any.
+    private func placed(_ piece: AttributedString) -> AttributedString {
+        guard table != nil || codeBlock != nil else { return piece }
         var marked = piece
-        marked[TableCellAttribute.self] = table.cell
-            ?? TableCell(table: table.number, row: max(0, table.row), column: -1, isHeader: false)
+        if let table {
+            marked[TableCellAttribute.self] = table.cell
+                ?? TableCell(table: table.number, row: max(0, table.row), column: -1, isHeader: false)
+        }
+        if let codeBlock { marked[CodeBlockAttribute.self] = codeBlock }
         return marked
     }
 
@@ -354,7 +401,7 @@ private struct HTMLParser {
             guard character == "\n" else { break }
             existing += 1
         }
-        if existing < count { output.append(inTable(AttributedString(String(repeating: "\n", count: count - existing)))) }
+        if existing < count { output.append(placed(AttributedString(String(repeating: "\n", count: count - existing)))) }
         atLineStart = true
     }
 
@@ -376,10 +423,21 @@ private struct HTMLParser {
         case "del", "s", "strike": strike = max(0, strike + (isClosing ? -1 : 1))
         case "code": code = max(0, code + (isClosing ? -1 : 1))
         case "pre":
-            breakLine()
-            pre = max(0, pre + (isClosing ? -1 : 1))
+            if isClosing {
+                pre = max(0, pre - 1)
+                if pre == 0 { codeBlock = nil }
+                breakLine()
+            } else {
+                breakLine()
+                pre += 1
+                // In a box, unless it's in a quote or a table, whose lines it keeps to.
+                if pre == 1, quote == 0, table == nil {
+                    codeBlock = CodeBlock(number: codeBlockCount, indent: itemPrefixes.last ?? "")
+                    codeBlockCount += 1
+                }
+            }
         case "br":
-            output.append(inTable(AttributedString("\n")))
+            output.append(placed(AttributedString("\n")))
             atLineStart = true
         case "u", "ins": underline = max(0, underline + (isClosing ? -1 : 1))
         case "span":
@@ -418,7 +476,7 @@ private struct HTMLParser {
             current.column = -1
             table = current
             // Each row on a line of its own, in plain text.
-            if current.row > 0 { output.append(inTable(AttributedString("\n"))) }
+            if current.row > 0 { output.append(placed(AttributedString("\n"))) }
             atLineStart = true
         case "th", "td":
             guard tableDepth == 1, table != nil else {
@@ -450,24 +508,30 @@ private struct HTMLParser {
         case "blockquote":
             breakLine()
             quote = max(0, quote + (isClosing ? -1 : 1))
-        case "ul":
+        case "ul", "ol":
             breakLine()
-            if isClosing { _ = lists.popLast() } else { lists.append(nil) }
-        case "ol":
-            breakLine()
-            if isClosing { _ = lists.popLast() } else { lists.append(1) }
+            if isClosing {
+                _ = lists.popLast()
+                _ = itemPrefixes.popLast()
+            } else {
+                lists.append(tag == "ol" ? 1 : nil)
+                itemPrefixes.append("")
+            }
         case "li":
             breakLine()
             guard !isClosing else { return }
             // Indented no deeper than a few levels: a message nesting thousands of lists would
             // otherwise grow to hundreds of millions of characters.
             let indent = String(repeating: "    ", count: min(max(0, lists.count - 1), Self.deepestIndent))
+            let prefix: String
             if let last = lists.indices.last, let number = lists[last] {
-                append("\(indent)\(number). ")
+                prefix = "\(indent)\(number). "
                 lists[last] = number + 1
             } else {
-                append("\(indent)•  ")
+                prefix = "\(indent)•  "
             }
+            append(prefix)
+            if !itemPrefixes.isEmpty { itemPrefixes[itemPrefixes.count - 1] = prefix }
             atLineStart = true
         case "hr":
             breakLine()
@@ -507,7 +571,7 @@ private struct HTMLParser {
             if bold > 0 { intent.insert(.stronglyEmphasized) }
             if italic > 0 { intent.insert(.emphasized) }
             if !intent.isEmpty { pill.inlinePresentationIntent = intent }
-            output.append(inTable(pill))
+            output.append(placed(pill))
             atLineStart = false
         } else if let openLink {
             self.openLink = nil
