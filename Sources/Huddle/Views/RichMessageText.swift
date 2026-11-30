@@ -180,10 +180,18 @@ struct MessageTableView: View {
 
 /// A block of code in a message: in its monospaced font, on a faint wash in a rounded frame, as
 /// wide as its longest line (its lines wrapping where there isn't the room). In a list, it lines
-/// up with its item's text.
+/// up with its item's text. While the pointer is over the message, a button in its corner copies
+/// the code, in room of its own on the right, so it never covers the code.
 struct MessageCodeView: View {
     let code: AttributedString
     let indent: String
+    @Environment(\.messageIsHovered) private var messageIsHovered
+    @State private var isHovering = false
+    @State private var isOverButton = false
+    @State private var copied = false
+
+    private static let buttonSize: CGFloat = 20
+    private static let buttonInset: CGFloat = 4
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -198,14 +206,64 @@ struct MessageCodeView: View {
             Text(code)
                 .font(CodeStyle.font)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 10)
+                .padding(.leading, 10)
+                .padding(.trailing, 6 + Self.buttonSize + Self.buttonInset)
                 .padding(.vertical, 7)
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.separator)
                 }
+                .overlay(alignment: .topTrailing) { copyButton.padding(Self.buttonInset) }
+                .onHoverInFrontWindow { isHovering = $0 }
+                .accessibilityAction(named: "Copy Code", copy)
+        }
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            copied = false
         }
     }
+
+    private var showsButton: Bool { messageIsHovered || isHovering || copied }
+
+    private var copyButton: some View {
+        Button(action: copy) {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(isOverButton ? .primary : .secondary)
+                .frame(width: Self.buttonSize, height: Self.buttonSize)
+                .background(isOverButton ? Color.primary.opacity(0.1) : .clear,
+                            in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHoverInFrontWindow { isOverButton = $0 }
+        .help(copied ? "Copied" : "Copy Code")
+        .opacity(showsButton ? 1 : 0)
+        .allowsHitTesting(showsButton)
+        // VoiceOver has the code's own Copy Code action, there whether or not this shows.
+        .accessibilityHidden(true)
+    }
+
+    /// The code as it reads: a mention's name without the spaces padding its pill.
+    private var plain: String {
+        code.runs.map { run in
+            let text = String(code[run.range].characters)
+            return run[MentionAttribute.self] == true ? text.replacingOccurrences(of: "\u{202F}", with: "") : text
+        }.joined()
+    }
+
+    private func copy() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(plain, forType: .string)
+        copied = true
+    }
+}
+
+extension EnvironmentValues {
+    /// Whether the pointer is over the message this is part of (its row in the timeline, its
+    /// place in the pinned messages panel): its code blocks show their Copy buttons then.
+    @Entry var messageIsHovered = false
 }
 
 extension View {

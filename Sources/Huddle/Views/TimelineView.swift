@@ -2137,6 +2137,7 @@ private struct MessageView: View {
             }
         }
         .environment(\.messageContentWidth, contentWidth)
+        .environment(\.messageIsHovered, hover.row(rowID).isActive || isDevHovered)
         // A gutter on the right for read receipts, so they never sit on top of the text. Bubbles
         // keep theirs beside each bubble instead, so yours reach the margin as others' do.
         .padding(.trailing, layout == .bubbles ? 0 : ReceiptView.gutter)

@@ -287,6 +287,7 @@ private struct PinnedRow: View {
                 Spacer(minLength: 0)
             }
             content
+                .environment(\.messageIsHovered, isHovering)
         }
         .padding(Self.margin)
         .frame(maxWidth: .infinity, alignment: .leading)
