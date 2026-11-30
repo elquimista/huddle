@@ -3162,11 +3162,14 @@ private struct CommandSuggestions: View {
                         .accessibilityLabel("/\(command.rawValue) \(command.usage), \(command.summary)")
                     }
                 }
-                .padding(4)
+                .padding(.horizontal, 4)
             }
-            .frame(height: CGFloat(min(commands.count, Self.mostShown)) * Self.rowHeight + 8)
+            // Exactly so many rows tall, its margin outside it, so that scrolling to the one
+            // picked stops on a whole row, leaving no sliver of the one above or below.
+            .frame(height: CGFloat(min(commands.count, Self.mostShown)) * Self.rowHeight)
             .scrollIndicators(commands.count > Self.mostShown ? .automatic : .never)
             .onChanged(of: selected) { proxy.scrollTo(selected) }
+            .padding(.vertical, 4)
         }
         .background(.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
