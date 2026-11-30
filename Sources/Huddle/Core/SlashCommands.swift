@@ -173,6 +173,29 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         case setDisplayName(String)
         case message(userID: String, text: String?)
         case whois(userID: String)
+
+        /// The person it's for, as typed: a Matrix ID, or a username to look up first.
+        var person: String? {
+            switch self {
+            case .invite(let userID), .remove(let userID, _), .ban(let userID, _), .unban(let userID),
+                 .setPowerLevel(let userID, _), .message(let userID, _), .whois(let userID): userID
+            default: nil
+            }
+        }
+
+        /// The same, for this person.
+        func with(person userID: String) -> Action {
+            switch self {
+            case .invite: .invite(userID: userID)
+            case .remove(_, let reason): .remove(userID: userID, reason: reason)
+            case .ban(_, let reason): .ban(userID: userID, reason: reason)
+            case .unban: .unban(userID: userID)
+            case .setPowerLevel(_, let level): .setPowerLevel(userID: userID, level: level)
+            case .message(_, let text): .message(userID: userID, text: text)
+            case .whois: .whois(userID: userID)
+            default: self
+            }
+        }
     }
 
     /// Why what was typed after a command won't do, and how it's used.
@@ -217,8 +240,9 @@ enum SlashCommand: String, CaseIterable, Identifiable {
             }
             return .success(.join(address: address))
         case .invite, .deop, .unban, .whois:
-            guard words.count == 1, Self.isUserID(words[0]) else {
-                return problem("Type someone’s Matrix ID after /\(rawValue), like /\(rawValue) @someone:\(ownServer).")
+            guard words.count == 1, Self.isPerson(words[0]) else {
+                return problem("Type someone’s username or Matrix ID after /\(rawValue), like /\(rawValue) someone"
+                               + " or /\(rawValue) @someone:\(ownServer).")
             }
             let userID = words[0]
             let action: Action = switch self {
@@ -229,20 +253,20 @@ enum SlashCommand: String, CaseIterable, Identifiable {
             }
             return .success(action)
         case .remove, .ban:
-            guard let userID = words.first, Self.isUserID(userID) else {
-                return problem("Type someone’s Matrix ID after /\(rawValue), and a reason if you like.")
+            guard let userID = words.first, Self.isPerson(userID) else {
+                return problem("Type someone’s username or Matrix ID after /\(rawValue), and a reason if you like.")
             }
             return .success(self == .ban ? .ban(userID: userID, reason: rest) : .remove(userID: userID, reason: rest))
         case .op:
-            guard let userID = words.first, Self.isUserID(userID) else {
-                return problem("Type someone’s Matrix ID after /op, and a power level if not 50.")
+            guard let userID = words.first, Self.isPerson(userID) else {
+                return problem("Type someone’s username or Matrix ID after /op, and a power level if not 50.")
             }
             guard let rest else { return .success(.setPowerLevel(userID: userID, level: 50)) }
             guard let level = Int64(rest) else { return problem("A power level is a whole number, like 50 or 100.") }
             return .success(.setPowerLevel(userID: userID, level: level))
         case .msg:
-            guard let userID = words.first, Self.isUserID(userID) else {
-                return problem("Type someone’s Matrix ID after /msg, and a message if you like.")
+            guard let userID = words.first, Self.isPerson(userID) else {
+                return problem("Type someone’s username or Matrix ID after /msg, and a message if you like.")
             }
             return .success(.message(userID: userID, text: rest))
         }
@@ -280,6 +304,85 @@ enum SlashCommand: String, CaseIterable, Identifiable {
             let why = reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return "Banned from this room" + (why.isEmpty ? "" : ": \(why)")
         case .custom, nil: return "Not in this room"
+        }
+    }
+
+    // MARK: Usernames
+
+    /// Someone typed after a command: their Matrix ID, or only their username ("bob", "@bob").
+    static func isPerson(_ text: String) -> Bool { isUserID(text) || isUsername(text) }
+
+    /// A Matrix ID's username, without the server: what can be in one, an "@" before it if you
+    /// like.
+    static func isUsername(_ text: String) -> Bool {
+        text.wholeMatch(of: #/@?[A-Za-z0-9._=\-\/+]+/#) != nil
+    }
+
+    /// The username as Matrix IDs have it: no "@", in lower case.
+    static func username(_ typed: String) -> String {
+        String(typed.drop { $0 == "@" }).lowercased()
+    }
+
+    /// Whom a username is looked for among, in the room: those in it (joined, or invited) for
+    /// what acts on someone there; anyone it has had, for /invite (someone who left, say),
+    /// /ban, /msg and /whois; those banned from it, for /unban.
+    enum Pool {
+        case present, known, banned
+
+        func includes(_ membership: MembershipState) -> Bool {
+            switch self {
+            case .present: membership == .join || membership == .invite
+            case .known: true
+            case .banned: membership == .ban
+            }
+        }
+    }
+
+    var pool: Pool {
+        switch self {
+        case .remove, .op, .deop: .present
+        case .unban: .banned
+        default: .known
+        }
+    }
+
+    /// Whether a username nobody in the room has may be someone on this account's server, if
+    /// it says they exist: for asking someone in, or after them. Not for acting on someone: a
+    /// guess at who to remove, ban or give power to isn't worth the risk.
+    var looksBeyondRoom: Bool { [.invite, .msg, .whois].contains(self) }
+
+    /// Who a username is, among these people: the one whose Matrix ID it begins (whatever their
+    /// server), or those it could be, or nobody. Never by display name, which anyone can take.
+    enum Match: Equatable {
+        case one(String)
+        case several([String])
+        case nobody
+    }
+
+    static func match(_ typed: String, among userIDs: [String]) -> Match {
+        let prefix = "@" + username(typed) + ":"
+        var found: [String] = []
+        for userID in userIDs where userID.lowercased().hasPrefix(prefix) && !found.contains(userID) {
+            found.append(userID)
+        }
+        switch found.count {
+        case 0: return .nobody
+        case 1: return .one(found[0])
+        default: return .several(found.sorted())
+        }
+    }
+
+    /// Why a username won't do: whom it could be, or that nobody in the room has it.
+    func problem(with typed: String, _ match: Match) -> Problem {
+        let name = Self.username(typed)
+        switch match {
+        case .several(let userIDs):
+            let shown = userIDs.prefix(3) + (userIDs.count > 4 ? ["\(userIDs.count - 3) others"] : userIDs.dropFirst(3))
+            let list = shown.count > 1 ? shown.dropLast().joined(separator: ", ") + " or " + shown.last! : shown.joined()
+            return Problem(message: "“\(name)” could be \(list). Type the one you mean in full.")
+        default:
+            let place = pool == .banned ? "banned from this room" : "in this room"
+            return Problem(message: "Nobody \(place) has the username “\(name)”. Type their full Matrix ID.")
         }
     }
 
