@@ -310,6 +310,34 @@ final class ComposerFormat {
         return Edit(range: block, replacement: replacement, selection: selection)
     }
 
+    // MARK: Code as typed
+
+    /// Where macOS's "Add period with double-space" (Keyboard ▸ Text Input) has just put ". " in
+    /// place of a space, in code: the change from `old` to `new`, if that's all it was and it's in
+    /// a fenced block or between backticks, where it changes what the code says. Nil anywhere
+    /// else, where the setting is the user's to have. It's the input system's own doing, as the
+    /// second space is typed, and no switch of the field's turns it off: this is to undo it.
+    static func doubleSpacePeriodInCode(from old: String, to new: String) -> NSRange? {
+        let old = old as NSString, new = new as NSString
+        guard new.length == old.length + 1 else { return nil }
+        var index = 0
+        while index < old.length, old.character(at: index) == new.character(at: index) { index += 1 }
+        guard index > 0, index < old.length, old.character(at: index) == 0x20,
+              new.substring(with: NSRange(location: index, length: 2)) == ". ",
+              new.substring(from: index + 2) == old.substring(from: index + 1),
+              isInCode(index, in: new) else { return nil }
+        return NSRange(location: index, length: 2)
+    }
+
+    /// Whether `location` is in code: in a fenced block, or after an odd number of backticks on
+    /// its line.
+    static func isInCode(_ location: Int, in text: NSString) -> Bool {
+        let current = line(at: location, in: text)
+        if isInCodeBlock(current.location, in: text) { return true }
+        let before = text.substring(with: NSRange(location: current.location, length: location - current.location))
+        return before.filter { $0 == "`" }.count % 2 == 1
+    }
+
     /// Whether the line starting at `location` is inside a fenced block of code (```), whose
     /// lines are only what they say.
     private static func isInCodeBlock(_ location: Int, in text: NSString) -> Bool {

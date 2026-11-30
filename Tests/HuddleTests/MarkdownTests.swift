@@ -216,6 +216,22 @@ final class ComposerFormatTests: XCTestCase {
         XCTAssertEqual(lineBreak("```\nx\n```\n- after|"), "```\nx\n```\n- after\n- |")
     }
 
+    /// macOS's double-space period, undone in code only.
+    func testCodeKeepsItsSpaces() {
+        func undone(_ old: String, _ new: String) -> NSRange? { ComposerFormat.doubleSpacePeriodInCode(from: old, to: new) }
+        // In a fenced block, at the end or mid-line; between backticks.
+        XCTAssertEqual(undone("```\nx ", "```\nx. "), NSRange(location: 5, length: 2))
+        XCTAssertEqual(undone("```py\nab cd", "```py\nab. cd"), NSRange(location: 8, length: 2))
+        XCTAssertEqual(undone("run `a ", "run `a. "), NSRange(location: 6, length: 2))
+        // Plain text keeps it: outside any fence, after one that's closed, after closed backticks.
+        XCTAssertNil(undone("hello ", "hello. "))
+        XCTAssertNil(undone("```\nx\n```\nhi ", "```\nx\n```\nhi. "))
+        XCTAssertNil(undone("`a` b ", "`a` b. "))
+        // Anything else typed is what was typed: a full stop after the space, or text pasted.
+        XCTAssertNil(undone("```\nx ", "```\nx ."))
+        XCTAssertNil(undone("```\nx ", "```\nx. y"))
+    }
+
     /// An empty item ends the list, with a blank line after it: in Markdown, a line straight after
     /// a list item (or a quote) is part of it.
     func testAnEmptyItemEndsIt() {
