@@ -129,6 +129,40 @@ final class MessageFormatterTests: XCTestCase {
         XCTAssertEqual(MessageLinks.links(in: many).count, MessageLinks.most)
     }
 
+    /// A block of code is drawn in a box of its own, its indentation kept. Code in a line of text
+    /// stays in it, on a wash.
+    func testABlockOfCodeIsSplitOut() throws {
+        let text = render("<p>Run <code>ls</code>:</p><pre><code class=\"language-sh\">  ls -la\n\n  cd ..\n</code></pre><p>done</p>")
+        let segments = MessageSegments.split(text)
+        XCTAssertEqual(segments.count, 3)
+        guard case .text(let before) = segments[0], case .code(let code, let indent) = segments[1],
+              case .text(let after) = segments[2] else { return XCTFail("expected text, code, text") }
+        XCTAssertEqual(String(before.characters), "Run ls:")
+        XCTAssertEqual(String(code.characters), "  ls -la\n\n  cd ..")
+        XCTAssertEqual(indent, "")
+        XCTAssertEqual(String(after.characters), "done")
+        typealias Wash = AttributeScopes.SwiftUIAttributes.BackgroundColorAttribute
+        let inline = try XCTUnwrap(before.range(of: "ls"))
+        XCTAssertEqual(before[inline][Wash.self], CodeStyle.wash)
+        XCTAssertTrue(code.runs.allSatisfy { $0[Wash.self] == nil })
+    }
+
+    /// In a list, a block of code lines up with its item's text. In a quote or a table, it keeps
+    /// to their lines.
+    func testWhereABlockOfCodeIsDrawn() {
+        let listed = MessageSegments.split(render("<ol><li>Install:<pre><code>brew install x\n</code></pre></li>"
+                                                  + "<li>Then<ul><li>run:<pre><code>x\n</code></pre></li></ul></li></ol>"))
+        let indents = listed.compactMap { segment -> String? in
+            if case .code(_, let indent) = segment { indent } else { nil }
+        }
+        XCTAssertEqual(indents, ["1. ", "    •  "])
+        let quoted = render("<blockquote><pre><code>a\nb\n</code></pre></blockquote>")
+        XCTAssertEqual(MessageSegments.split(quoted).count, 1)
+        XCTAssertEqual(String(quoted.characters), "▎ a\n▎ b")
+        let tabled = render("<table><tr><td><pre><code>a</code></pre></td></tr></table>")
+        XCTAssertFalse(MessageSegments.split(tabled).contains { if case .code = $0 { true } else { false } })
+    }
+
     func testTextWithoutATableIsOnePiece() {
         XCTAssertEqual(MessageSegments.split(render("<b>just</b> text")).count, 1)
     }
