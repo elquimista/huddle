@@ -172,7 +172,7 @@ final class IRCNameWidths {
 /// tall as what it holds, and the window takes the height of the tab showing.
 struct SettingsView: View {
     enum Tab: String {
-        case notifications, appearance, privacy, accounts, updates
+        case notifications, appearance, privacy, ignored, accounts, updates
     }
 
     /// The tab showing, kept across launches; set it to open Settings at a tab.
@@ -198,6 +198,9 @@ struct SettingsView: View {
             PrivacySettingsTab()
                 .tabItem { Label("Privacy", systemImage: "hand.raised") }
                 .tag(Tab.privacy)
+            IgnoredSettingsTab()
+                .tabItem { Label("Ignored", systemImage: "person.slash") }
+                .tag(Tab.ignored)
             AccountsSettingsTab()
                 .tabItem { Label("Accounts", systemImage: "at") }
                 .tag(Tab.accounts)
@@ -685,6 +688,111 @@ private struct PrivacySettingsTab: View {
             for account in store.accounts {
                 if on { account.historyIndexer.start(for: account) } else { account.historyIndexer.stop() }
             }
+        }
+    } }
+}
+
+/// Everyone the accounts ignore, in a pane of their own: a list that can grow long. A few show at
+/// their own height, as other panes do; more scroll, in a pane that grows no taller.
+private struct IgnoredSettingsTab: View {
+    @Environment(AccountStore.self) private var store
+    @Environment(\.settingsFormHeight) private var reportHeight
+
+    /// As many as show at their own height (shorter than the pane's height for more).
+    private static let mostUnscrolled = 6
+    private static let scrollingHeight: CGFloat = 470
+
+    var body: some View { WithPerceptionTracking {
+        let count = store.accounts.reduce(0) { $0 + $1.ignoredUserIDs.count }
+        if count <= Self.mostUnscrolled {
+            SettingsForm { IgnoredPeopleSection(accounts: store.accounts) }
+        } else {
+            Form { IgnoredPeopleSection(accounts: store.accounts) }
+                .formStyle(.grouped)
+                .frame(width: 500, height: Self.scrollingHeight)
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { reportHeight($0) }
+        }
+    } }
+}
+
+/// Everyone each account ignores, with a button to stop: the one place they're all listed, their
+/// messages being gone from the rooms. The lists are kept with the accounts on the server, so
+/// they're the ones Element shows too.
+private struct IgnoredPeopleSection: View {
+    let accounts: [AccountSession]
+
+    private struct Entry: Identifiable {
+        let account: AccountSession
+        let userID: String
+        var id: String { account.userID + " " + userID }
+    }
+
+    private var entries: [Entry] {
+        accounts.flatMap { account in account.ignoredUserIDs.map { Entry(account: account, userID: $0) } }
+    }
+
+    var body: some View { WithPerceptionTracking {
+        Section {
+            if entries.isEmpty {
+                Text("You’re not ignoring anyone.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(entries) { entry in
+                    IgnoredPersonRow(account: entry.account, userID: entry.userID, showsAccount: accounts.count > 1)
+                }
+            }
+        } header: {
+            Text("Ignored People")
+        } footer: {
+            SectionNote(text: "You don’t see their messages or invitations, in any room. To ignore someone, choose "
+                        + "Ignore in the menu of one of their messages, or type /ignore and their name.")
+        }
+    } }
+}
+
+/// Someone ignored: their picture, name and Matrix ID, read from their profile (or the user's own
+/// name for them), and Stop Ignoring.
+private struct IgnoredPersonRow: View {
+    let account: AccountSession
+    let userID: String
+    /// With more than one account, which of them ignores this person.
+    let showsAccount: Bool
+    @State private var profileName: String?
+    @State private var avatarURL: String?
+    @State private var isStopping = false
+
+    private var name: String { account.contactNames[userID] ?? profileName ?? userID.matrixLocalpart }
+
+    var body: some View { WithPerceptionTracking {
+        HStack(spacing: 10) {
+            AvatarView(media: account.media, url: avatarURL, name: name, seed: userID, size: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name)
+                    .lineLimit(1)
+                Text(showsAccount ? "\(userID) · ignored by \(account.displayName ?? account.userID)" : userID)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 8)
+            Button("Stop Ignoring") {
+                isStopping = true
+                let account = account
+                let userID = userID
+                FailureAlert.run("Couldn’t stop ignoring \(name).") {
+                    defer { Task { @MainActor in isStopping = false } }
+                    try await account.unignore(userID)
+                }
+            }
+            .disabled(isStopping)
+        }
+        .accessibilityElement(children: .combine)
+        .task(id: userID) {
+            guard let profile = try? await account.profile(of: userID) else { return }
+            profileName = profile.displayName.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+            avatarURL = profile.avatarUrl
         }
     } }
 }

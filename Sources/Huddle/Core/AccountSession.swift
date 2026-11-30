@@ -286,6 +286,7 @@ final class AccountSession: Identifiable {
     var search: MessageSearch {
         if let searchModel { return searchModel }
         let search = MessageSearch(client: client)
+        search.ignoredSenders = Set(ignoredUserIDs)
         searchModel = search
         return search
     }
@@ -351,6 +352,11 @@ final class AccountSession: Identifiable {
     @PerceptionIgnored var labelSaved: (value: String?, date: Date)?
     /// The user's own names for people, by user ID (ContactNames.swift).
     var contactNames: [String: String] = [:]
+    /// The people this account ignores, by Matrix ID: kept with the account on the server, and
+    /// followed here as it changes, here or elsewhere (IgnoredPeople.swift).
+    var ignoredUserIDs: [String] = [] {
+        didSet { searchModel?.ignoredSenders = Set(ignoredUserIDs) }
+    }
     @PerceptionIgnored var contactNamesSaved: (value: [String: String], date: Date)?
     /// Every timeline this account has made that's still about, to draw names again.
     @PerceptionIgnored private var madeTimelines = NSHashTable<RoomTimeline>.weakObjects()
@@ -437,6 +443,7 @@ final class AccountSession: Identifiable {
             self.roomList = roomList
             observeAllRooms(in: roomList)
             await startSpaces()
+            await followIgnoredPeople()
             sectionsTask = Task { [weak self] in await self?.followSections() }
             Task { [weak self] in await self?.loadNotificationModes() }
             let loading = try roomList.loadingState(listener: RoomListLoadingListener { [weak self] state in
@@ -862,6 +869,16 @@ final class AccountSession: Identifiable {
         let counted = allRooms.filter { !$0.isSpace || $0.isInvite }
         badgeCount = counted.reduce(0) { $0 + ($1.isHighlighted ? 1 : 0) }
         urgentCount = counted.reduce(0) { $0 + ($1.isUrgent ? 1 : 0) }
+    }
+
+    /// The list of people ignored, as it is and as it changes. A change empties the rooms' kept
+    /// history (the SDK does that itself), which the server then sends again: without the
+    /// messages of whoever is now ignored, or with those of whoever no longer is.
+    private func followIgnoredPeople() async {
+        if let userIDs = try? await client.ignoredUsers() { ignoredUserIDs = userIDs.sorted() }
+        handles.append(client.subscribeToIgnoredUsers(listener: IgnoredPeopleListener { [weak self] userIDs in
+            Task { @MainActor in self?.ignoredUserIDs = userIDs.sorted() }
+        }))
     }
 
     private func startSpaces() async {

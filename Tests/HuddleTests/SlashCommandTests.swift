@@ -111,7 +111,10 @@ final class SlashCommandTests: XCTestCase {
         XCTAssertTrue(SlashCommand.invite.pool.includes(.leave))
         XCTAssertTrue(SlashCommand.unban.pool.includes(.ban))
         XCTAssertFalse(SlashCommand.unban.pool.includes(.join))
-        XCTAssertEqual(SlashCommand.allCases.filter(\.looksBeyondRoom), [.invite, .msg, .whois])
+        XCTAssertEqual(SlashCommand.allCases.filter(\.looksBeyondRoom), [.invite, .msg, .whois, .ignore])
+        // /unignore looks among those ignored, not the room.
+        XCTAssertEqual(SlashCommand.unignore.pool, .ignored)
+        XCTAssertFalse(SlashCommand.unignore.pool.includes(.join))
     }
 
     func testWhyAUsernameWontDo() {
@@ -124,6 +127,18 @@ final class SlashCommandTests: XCTestCase {
                        "Nobody in this room has the username “dave”. Type their full Matrix ID.")
         XCTAssertEqual(SlashCommand.unban.problem(with: "dave", .nobody).message,
                        "Nobody banned from this room has the username “dave”. Type their full Matrix ID.")
+        XCTAssertEqual(SlashCommand.unignore.problem(with: "dave", .nobody).message,
+                       "Nobody you’re ignoring has the username “dave”. Type their full Matrix ID.")
+    }
+
+    func testIgnoring() {
+        XCTAssertEqual(succeeds("/ignore @alex:example.org"), .ignore(userID: "@alex:example.org"))
+        XCTAssertEqual(succeeds("/unignore alex"), .unignore(userID: "alex"))
+        XCTAssertEqual(succeeds("/ignore alex")?.with(person: "@alex:example.org"), .ignore(userID: "@alex:example.org"))
+        XCTAssertTrue(fails("/ignore"))
+        XCTAssertTrue(fails("/ignore @alex:example.org now"))
+        XCTAssertEqual(SlashCommand.matching("ig"), [.ignore])
+        XCTAssertEqual(SlashCommand.matching("un"), [.unflip, .unban, .unignore])
     }
 
     /// What /whois says: who, and where they stand in the room.
@@ -179,8 +194,8 @@ final class SlashCommandTests: XCTestCase {
         // Those this account may not use are left out.
         XCTAssertEqual(SlashCommand.matching("o", allowed: { $0 != .roles }), [])
         XCTAssertEqual(SlashCommand.matching("o"), [.op])
-        XCTAssertEqual(SlashCommand.matching("u"), [.unflip, .unban])
-        XCTAssertEqual(SlashCommand.matching("u", allowed: { $0 != .ban }), [.unflip])
+        XCTAssertEqual(SlashCommand.matching("u"), [.unflip, .unban, .unignore])
+        XCTAssertEqual(SlashCommand.matching("u", allowed: { $0 != .ban }), [.unflip, .unignore])
         XCTAssertEqual(SlashCommand.matching("w"), [.whois])
     }
 

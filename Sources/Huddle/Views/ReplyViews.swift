@@ -17,6 +17,8 @@ struct MessageActions {
     var delete: (MessageRow) -> Void
     /// Offers to send a message on to other rooms.
     var forward: (MessageRow) -> Void
+    /// Asks whether to ignore whoever sent a message, and does.
+    var ignore: (MessageRow) -> Void
 }
 
 /// The message being answered, shown above a reply: a bar in the sender's colour, their name,
