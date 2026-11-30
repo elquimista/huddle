@@ -48,7 +48,7 @@ final class ImageViewerPresenter {
         // The SwiftUI view sits inside a plain one. Added to the window's frame directly, a
         // hosting view is taken for window content, and the sidebar loses its place under the
         // toolbar.
-        let container = NSView(frame: frame.bounds)
+        let container = ViewerContainer(frame: frame.bounds)
         container.autoresizingMask = [.width, .height]
         container.alphaValue = 0
         view.frame = container.bounds
@@ -72,6 +72,17 @@ final class ImageViewerPresenter {
             Task { @MainActor in view.removeFromSuperview() }
         })
     }
+}
+
+/// What the viewer sits in. A right click the viewer has no menu for comes here, the next in line
+/// after it, and goes no further: passed on, it reached the conversation underneath, and the
+/// message under the pointer (or a video's player) showed its menu, over the viewer.
+private final class ViewerContainer: NSView {
+    override func rightMouseDown(with event: NSEvent) {}
+    override func rightMouseUp(with event: NSEvent) {}
+    override func otherMouseDown(with event: NSEvent) {}
+    override func otherMouseUp(with event: NSEvent) {}
+    override func menu(for event: NSEvent) -> NSMenu? { nil }
 }
 
 /// An image at full size over the whole window: zoom, rotate, drag around, copy, save.
@@ -205,6 +216,16 @@ struct ImageViewer: View {
                 .rotationEffect(.degrees(Double(turns) * 90))
                 .offset(offset)
                 .contentShape(Rectangle())
+                // The picture's own menu: what the bar at the foot does with it.
+                .contextMenu {
+                    Button("Copy Image", action: copy)
+                    Button("Save Image As…") { AttachmentSaver.save(item.image, media: item.media) }
+                    Divider()
+                    Button("Rotate Left") { turn(-1) }
+                        .disabled(tooLarge != nil)
+                    Button("Rotate Right") { turn(1) }
+                        .disabled(tooLarge != nil)
+                }
                 // A click zooms in on where it was, at once; zoomed in, it goes back to fit.
                 // (So it isn't a click outside the picture, either.)
                 .onTapGesture(coordinateSpace: .global) { location in
