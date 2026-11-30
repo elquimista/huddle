@@ -64,6 +64,10 @@ struct TimelineView: View {
     @State private var stagedFiles: [StagedFile] = []
     /// Something about attaching or opening an image that the user should know.
     @State private var imageNotice: String?
+    /// What a command typed in the composer came to: what went wrong, or what it shows (/topic).
+    @State private var commandNotice: CommandNotice?
+    /// A command that asks first, while it asks: leaving, or a change of role that can't be undone.
+    @State private var pendingCommand: PendingCommand?
     @State private var isDropTarget = false
     @State private var pasteInterceptor = PasteInterceptor()
     @State private var typeToCompose = TypeToCompose()
@@ -1094,6 +1098,14 @@ struct TimelineView: View {
                     .foregroundStyle(.red)
                     .padding(.leading, 36)
             }
+            if let commandNotice {
+                Text(commandNotice.text)
+                    .font(.caption)
+                    .foregroundStyle(commandNotice.isProblem ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 36)
+            }
             if !stagedImages.isEmpty || !stagedFiles.isEmpty {
                 StagedImagesRow(images: stagedImages, files: stagedFiles) { image in
                     stagedImages.removeAll { $0.id == image.id }
@@ -1191,6 +1203,8 @@ struct TimelineView: View {
                             // Changed while the composer hasn't the keyboard: its cursor no longer fits.
                             if composerEditor == nil { composerSelection = nil }
                             completeShortcode(from: old, to: new)
+                            // Typing on, the command's notice has had its say.
+                            if let notice = commandNotice, new != notice.draft { commandNotice = nil }
                             keepDraft()
                             suggestionIndex = 0
                             if activeQuery != dismissedQuery { dismissedQuery = nil }
@@ -1214,6 +1228,13 @@ struct TimelineView: View {
         .onChange(of: hasVoiceMessage) {
             // The keys follow what's in the composer: Return sends the recording, Escape deletes it.
             if hasVoiceMessage { voiceFocused = true } else { composerFocused = true }
+        }
+        .confirmationDialog(pendingCommand?.question ?? "", isPresented: Binding(
+            get: { pendingCommand != nil }, set: { if !$0 { pendingCommand = nil } }
+        ), presenting: pendingCommand) { pending in
+            Button(pending.confirmation, role: .destructive) { confirm(pending) }
+        } message: { pending in
+            Text(pending.explanation)
         }
         .confirmationDialog("Delete this voice message?", isPresented: $asksToDeleteVoice) {
             Button("Delete", role: .destructive) { voice.discard(draftKey) }
@@ -1245,6 +1266,10 @@ struct TimelineView: View {
                         .padding(.bottom, 4)
                 } else if !emojiSuggestions.isEmpty {
                     EmojiSuggestions(entries: emojiSuggestions, selected: suggestionIndex) { pick(emoji: $0) }
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 4)
+                } else if !commandSuggestions.isEmpty {
+                    CommandSuggestions(commands: commandSuggestions, selected: suggestionIndex) { pick(command: $0) }
                         .padding(.horizontal, 14)
                         .padding(.bottom, 4)
                 }
@@ -1362,11 +1387,33 @@ struct TimelineView: View {
             saveEdit(edit)
             return
         }
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         // Pictures first, then other files, each in the order it was added.
         let attachments = stagedImages.map(RoomTimeline.StagedAttachment.image)
             + stagedFiles.map(RoomTimeline.StagedAttachment.file)
         guard !text.isEmpty || !attachments.isEmpty else { return }
+        commandNotice = nil
+        // A command, unless it's a caption: a picture's or a file's.
+        if attachments.isEmpty {
+            switch SlashCommand.read(text) {
+            case .message(let message):
+                text = message
+            case .unknown(let name):
+                commandNotice = CommandNotice(text: "There’s no /\(name) command. To send a message starting with “/”, start it with “//”.", draft: draft)
+                keepCommand()
+                return
+            case .command(let command, let arguments):
+                let arguments = command.takesUserID
+                    ? SlashCommand.replacingLeadingMention(in: arguments, composedMentions) : arguments
+                switch command.action(arguments: arguments, ownServer: timeline.ownUserID.matrixServer) {
+                case .failure(let problem):
+                    commandNotice = CommandNotice(text: problem.message, draft: draft)
+                    keepCommand()
+                case .success(let action): perform(action, proxy)
+                }
+                return
+            }
+        }
         let mentions = composedMentions
         let replyTo = replyTarget?.eventID
         draft = ""
@@ -1864,8 +1911,13 @@ struct TimelineView: View {
             return .handled
         }
         let emoji = emojiSuggestions
-        guard !emoji.isEmpty else { return .ignored }
-        pick(emoji: emoji[min(suggestionIndex, emoji.count - 1)])
+        if !emoji.isEmpty {
+            pick(emoji: emoji[min(suggestionIndex, emoji.count - 1)])
+            return .handled
+        }
+        let commands = commandSuggestions
+        guard !commands.isEmpty else { return .ignored }
+        pick(command: commands[min(suggestionIndex, commands.count - 1)])
         return .handled
     }
 
@@ -1911,7 +1963,7 @@ struct TimelineView: View {
 
     /// The suggestions being typed for, as `dismissedQuery` keeps them: "@name" or ":name".
     private var activeQuery: String? {
-        mentionQuery.map { "@" + $0 } ?? emojiQuery.map { ":" + $0 }
+        mentionQuery.map { "@" + $0 } ?? emojiQuery.map { ":" + $0 } ?? commandQuery.map { "/" + $0 }
     }
 
     private var emojiSuggestions: [EmojiCatalog.Entry] {
@@ -1919,10 +1971,13 @@ struct TimelineView: View {
         return EmojiCatalog.search(query, limit: 6)
     }
 
-    /// How many suggestions are showing: people for an "@", or emoji for a ":".
+    /// How many suggestions are showing: people for an "@", emoji for a ":", or commands for a
+    /// "/" at the start.
     private var suggestionCount: Int {
         let people = suggestions.count
-        return people > 0 ? people : emojiSuggestions.count
+        if people > 0 { return people }
+        let emoji = emojiSuggestions.count
+        return emoji > 0 ? emoji : commandSuggestions.count
     }
 
     private func pick(emoji entry: EmojiCatalog.Entry) {
@@ -1959,6 +2014,184 @@ struct TimelineView: View {
     /// Puts `replacement` in place of part of the draft: through the field's own editor while it
     /// has the keyboard, as if typed there, so the cursor ends up just after it and Undo can
     /// take it back; otherwise in the draft itself.
+    // MARK: Commands
+
+    /// The name of a command being typed: what follows a "/" at the very start of the message,
+    /// while the cursor is in it. Not in a caption, nor while editing a message.
+    private var commandQuery: String? {
+        guard editTarget == nil, stagedImages.isEmpty, stagedFiles.isEmpty, let typed = typedBeforeCursor,
+              typed.hasPrefix("/"), !typed.hasPrefix("//"), !typed.contains(where: \.isWhitespace) else { return nil }
+        return String(typed.dropFirst())
+    }
+
+    /// The commands whose names start with what's typed, those this account may use.
+    private var commandSuggestions: [SlashCommand] {
+        guard mentionQuery == nil, emojiQuery == nil, let query = commandQuery,
+              "/" + query != dismissedQuery else { return [] }
+        return SlashCommand.matching(query, allowed: timeline.permissions.allows)
+    }
+
+    /// A command picked from the suggestions, in place of its name as typed, with a space after
+    /// it for what it takes.
+    private func pick(command: SlashCommand) {
+        guard let typed = typedBeforeCursor else { return }
+        let wordEnd = draft[typed.endIndex...].firstIndex(where: \.isWhitespace) ?? draft.endIndex
+        let spaced = wordEnd < draft.endIndex && draft[wordEnd] == " "
+        replaceInDraft(NSRange(draft.startIndex..<wordEnd, in: draft), with: "/\(command.rawValue)" + (spaced ? "" : " "))
+        if spaced { composerEditor?.moveForward(nil) }
+        composerFocused = true
+    }
+
+    /// Does what a command says. One that sends goes as a message does: as a reply, if one is
+    /// being written. One that changes the room, or this account, shows in the room's history
+    /// as the change is made; one that goes wrong is put back, saying why.
+    private func perform(_ action: SlashCommand.Action, _ proxy: ScrollViewProxy) {
+        let mentions = composedMentions
+        let content: RoomMessageEventContentWithoutRelation
+        switch action {
+        case .emote(let text): content = MentionComposer.emoteContent(for: text, mentions: mentions)
+        case .spoiler(let text): content = MentionComposer.spoilerContent(for: text, mentions: mentions)
+        case .plain(let text): content = MentionComposer.plainContent(for: text, mentions: mentions)
+        case .html(let html): content = MentionComposer.htmlContent(html)
+        case .showTopic:
+            let topic = timeline.room.topic()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            clearDraftForCommand()
+            commandNotice = CommandNotice(text: topic.isEmpty ? "This room has no topic." : "Topic: \(topic)",
+                                          isProblem: false, draft: "")
+            return
+        case .setTopic(let topic):
+            runCommand("Couldn’t change the topic.") { try await timeline.room.setTopic(topic: topic) }
+            return
+        case .setRoomName(let name):
+            runCommand("Couldn’t rename the room.") { try await timeline.room.setName(name: name) }
+            return
+        case .invite(let userID):
+            runCommand("Couldn’t invite \(userID).") {
+                if let failure = await account?.invite([userID], to: timeline.roomID).first { throw failure.error }
+            }
+            return
+        case .join(let address):
+            runCommand("Couldn’t join the room.") {
+                guard let account else { return }
+                let roomID = try await account.join(address: address)
+                // Its composer takes the keyboard, as with Go to Room: you were writing.
+                account.wantsComposerFocus = roomID
+                account.showRoom(roomID, atNewest: true)
+            }
+            return
+        case .leave:
+            pendingCommand = .leave(name: timeline.room.displayName() ?? "this room")
+            keepCommand()
+            return
+        case .remove(let userID, let reason):
+            runCommand("Couldn’t remove \(userID).") { try await timeline.room.kickUser(userId: userID, reason: reason) }
+            return
+        case .setPowerLevel(let userID, let level):
+            keepCommand()
+            askOrSetPowerLevel(level, for: userID)
+            return
+        case .setDisplayName(let name):
+            runCommand("Couldn’t change your display name.") { try await account?.setDisplayName(name) }
+            return
+        case .message(let userID, let text):
+            runCommand("Couldn’t open a chat with \(userID).") {
+                guard let account else { return }
+                if await account.userExists(userID) == false { throw AccountSession.AddressError.nobody(userID) }
+                let roomID = try await account.directChat(with: userID)
+                if let text { try await account.send(MentionComposer.content(for: text, mentions: mentions), toRoom: roomID) }
+                account.wantsComposerFocus = roomID
+                account.showRoom(roomID, atNewest: true)
+            }
+            return
+        }
+        // Sent, as a message is.
+        let replyTo = replyTarget?.eventID
+        draft = ""
+        composedMentions = []
+        replyTarget = nil
+        scrollToBottom(proxy)
+        Task { await timeline.send(content, replyTo: replyTo) }
+        if timeline.focusedEvent != nil { room?.returnToLive() }
+    }
+
+    /// A command staying in the composer, to be put right or until it's confirmed: the cursor at
+    /// its end. (Return leaves a field's text all selected, for the next key to replace.)
+    private func keepCommand() {
+        DispatchQueue.main.async {
+            guard let editor = composerEditor else { return }
+            editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+        }
+    }
+
+    /// The command done with: out of the composer.
+    private func clearDraftForCommand() {
+        draft = ""
+        composedMentions = []
+    }
+
+    /// Takes a command out of the composer and does it; if it goes wrong, puts it back (unless
+    /// something else has been typed since) and says why.
+    private func runCommand(_ failure: String, _ work: @escaping () async throws -> Void) {
+        let typed = draft
+        let mentions = composedMentions
+        clearDraftForCommand()
+        Task {
+            do {
+                try await work()
+            } catch {
+                if draft.isEmpty {
+                    restoredDraft = typed
+                    draft = typed
+                    composedMentions = mentions
+                }
+                commandNotice = CommandNotice(text: "\(failure) \(error.actionMessage)", draft: draft)
+            }
+        }
+    }
+
+    /// /op and /deop: first asking about a change that can't be undone, as Room Info does:
+    /// lowering this account's own level, or raising someone to the same level as it.
+    private func askOrSetPowerLevel(_ wanted: Int64?, for userID: String) {
+        let room = timeline.room
+        let ownUserID = timeline.ownUserID
+        Task {
+            do {
+                let levels = try await room.getPowerLevels()
+                let level = wanted ?? levels.values().usersDefault
+                let own: Int64 = switch try await room.member(userId: ownUserID).powerLevel {
+                case .infinite: .max
+                case .value(let value): value
+                }
+                if userID == ownUserID, level < own {
+                    pendingCommand = .role(userID: userID, level: level, isOwnAccount: true)
+                } else if userID != ownUserID, level == own {
+                    pendingCommand = .role(userID: userID, level: level, isOwnAccount: false)
+                } else {
+                    setPowerLevel(level, for: userID)
+                }
+            } catch {
+                commandNotice = CommandNotice(text: "Couldn’t change \(userID)’s power level. \(error.actionMessage)", draft: draft)
+            }
+        }
+    }
+
+    private func setPowerLevel(_ level: Int64, for userID: String) {
+        let room = timeline.room
+        runCommand("Couldn’t change \(userID)’s power level.") {
+            try await room.updatePowerLevelsForUsers(updates: [UserPowerLevelUpdate(userId: userID, powerLevel: level)])
+        }
+    }
+
+    private func confirm(_ pending: PendingCommand) {
+        switch pending {
+        case .leave:
+            let roomID = timeline.roomID
+            runCommand("Couldn’t leave the room.") { try await account?.leave(roomID: roomID) }
+        case .role(let userID, let level, _):
+            setPowerLevel(level, for: userID)
+        }
+    }
+
     private func replaceInDraft(_ range: NSRange, with replacement: String) {
         if let editor = composerEditor, editor.string == draft {
             editor.insertText(replacement, replacementRange: range)
@@ -2814,6 +3047,98 @@ private struct MessageView: View {
 /// People matching the "@…" being typed, listed above the composer.
 /// Emoji for a name typed after a colon, above the composer as people are for an "@": each with
 /// its name, and its shortcode where it has a well-known one.
+/// What a command typed in the composer came to, under it: what went wrong, in red, or what it
+/// shows (/topic).
+private struct CommandNotice: Equatable {
+    let text: String
+    var isProblem = true
+    /// What was in the composer as it was said: it goes once that changes.
+    let draft: String
+}
+
+/// A command that asks first.
+private enum PendingCommand: Equatable {
+    case leave(name: String)
+    case role(userID: String, level: Int64, isOwnAccount: Bool)
+
+    var question: String {
+        switch self {
+        case .leave(let name): "Leave “\(name)”?"
+        case .role(let userID, let level, let isOwnAccount):
+            isOwnAccount ? "Lower Your Own Power Level to \(level)?" : "Give \(userID) Your Power Level (\(level))?"
+        }
+    }
+
+    var confirmation: String {
+        switch self {
+        case .leave: "Leave"
+        case .role(_, _, let isOwnAccount): isOwnAccount ? "Lower It" : "Give It"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .leave: "You’ll stop getting its messages, and may need an invitation to come back."
+        case .role(_, _, let isOwnAccount):
+            isOwnAccount ? "You won’t be able to raise it again yourself."
+                : "You won’t be able to lower it again: nobody can change the power level of someone at their own."
+        }
+    }
+}
+
+/// The commands for what's typed after a "/" at the start of a message: each one's name, what it
+/// takes, and what it does. A few at a time, scrolling to the one picked with the arrows.
+private struct CommandSuggestions: View {
+    let commands: [SlashCommand]
+    let selected: Int
+    let onPick: (SlashCommand) -> Void
+
+    private static let rowHeight: CGFloat = 28
+    private static let mostShown = 8
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(Array(commands.enumerated()), id: \.element.id) { index, command in
+                        Button { onPick(command) } label: {
+                            HStack(spacing: 8) {
+                                Text("/" + command.rawValue)
+                                    .fontWeight(.medium)
+                                Text(command.usage)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 12)
+                                Text(command.summary)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 8)
+                            .frame(height: Self.rowHeight)
+                            .background(index == selected ? Color.accentColor.opacity(0.22) : .clear,
+                                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .id(index)
+                        .accessibilityLabel("/\(command.rawValue) \(command.usage), \(command.summary)")
+                    }
+                }
+                .padding(4)
+            }
+            .frame(height: CGFloat(min(commands.count, Self.mostShown)) * Self.rowHeight + 8)
+            .scrollIndicators(commands.count > Self.mostShown ? .automatic : .never)
+            .onChange(of: selected) { proxy.scrollTo(selected) }
+        }
+        .background(.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator) }
+        .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
+    }
+}
+
 private struct EmojiSuggestions: View {
     let entries: [EmojiCatalog.Entry]
     let selected: Int

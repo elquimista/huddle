@@ -183,6 +183,11 @@ extension AccountSession {
         await markAnswered(roomID: roomID, threadRoot: threadRoot, timeline: timeline)
     }
 
+    /// Sends a message to a room, whether or not it's open (/msg).
+    func send(_ content: RoomMessageEventContentWithoutRelation, toRoom roomID: String) async throws {
+        _ = try await answeringTimeline(roomID: roomID, threadRoot: nil).send(msg: content)
+    }
+
     /// The timeline to answer in from a notification: the room's, or a thread's own, which puts
     /// what's sent into the thread. The room's send queue takes what's sent from there, as for
     /// anything done in the room itself.

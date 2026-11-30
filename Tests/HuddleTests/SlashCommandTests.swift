@@ -1,0 +1,146 @@
+import MatrixRustSDK
+import XCTest
+@testable import Huddle
+
+/// Commands typed in a message field (SlashCommands.swift), and the messages they send
+/// (MentionComposer.swift).
+final class SlashCommandTests: XCTestCase {
+    private func action(_ typed: String) -> Result<SlashCommand.Action, SlashCommand.Problem>? {
+        guard case .command(let command, let arguments) = SlashCommand.read(typed) else { return nil }
+        return command.action(arguments: arguments, ownServer: "example.org")
+    }
+
+    private func succeeds(_ typed: String) -> SlashCommand.Action? {
+        guard case .success(let action)? = action(typed) else { return nil }
+        return action
+    }
+
+    private func fails(_ typed: String) -> Bool {
+        if case .failure? = action(typed) { return true }
+        return false
+    }
+
+    func testReadingWhatsTyped() {
+        XCTAssertEqual(SlashCommand.read("hello"), .message("hello"))
+        XCTAssertEqual(SlashCommand.read("/me waves\nhello"), .command(.me, arguments: "waves\nhello"))
+        XCTAssertEqual(SlashCommand.read("/KICK @a:b.org"), .command(.remove, arguments: "@a:b.org"))
+        XCTAssertEqual(SlashCommand.read("/j #room"), .command(.join, arguments: "#room"))
+        // "//" sends a message starting with "/"; a "/" and a word that's no command, nothing.
+        XCTAssertEqual(SlashCommand.read("//usr/bin is where"), .message("/usr/bin is where"))
+        XCTAssertEqual(SlashCommand.read("/usr/bin is where"), .unknown("usr/bin"))
+        XCTAssertEqual(SlashCommand.read("/"), .message("/"))
+    }
+
+    func testSending() {
+        XCTAssertEqual(succeeds("/me waves"), .emote("waves"))
+        XCTAssertEqual(succeeds("/spoiler **he** did it"), .spoiler("**he** did it"))
+        XCTAssertEqual(succeeds("/plain *as typed*"), .plain("*as typed*"))
+        XCTAssertEqual(succeeds("/html <b>hi</b>"), .html("<b>hi</b>"))
+        XCTAssertTrue(fails("/me"))
+        XCTAssertEqual(succeeds("/shrug"), .plain("¯\\_(ツ)_/¯"))
+        XCTAssertEqual(succeeds("/shrug oh well"), .plain("¯\\_(ツ)_/¯ oh well"))
+    }
+
+    /// Character for character as Element sends them, which other people's apps may know.
+    func testEmoticonsAreElements() {
+        let scalars: [SlashCommand: [UInt32]] = [
+            .shrug: [0xaf, 0x5c, 0x5f, 0x28, 0x30c4, 0x29, 0x5f, 0x2f, 0xaf],
+            .tableflip: [0x28, 0x256f, 0xb0, 0x25a1, 0xb0, 0xff09, 0x256f, 0xfe35, 0x20, 0x253b, 0x2501, 0x253b],
+            .unflip: [0x252c, 0x2500, 0x2500, 0x252c, 0x20, 0x30ce, 0x28, 0x20, 0x309c, 0x2d, 0x309c, 0x30ce, 0x29],
+            .lenny: [0x28, 0x20, 0x361, 0xb0, 0x20, 0x35c, 0x296, 0x20, 0x361, 0xb0, 0x29],
+        ]
+        for (command, expected) in scalars {
+            XCTAssertEqual(command.emoticon?.unicodeScalars.map(\.value), expected, command.rawValue)
+        }
+    }
+
+    func testChangingTheRoom() {
+        XCTAssertEqual(succeeds("/topic"), .showTopic)
+        XCTAssertEqual(succeeds("/topic Lunch plans"), .setTopic("Lunch plans"))
+        XCTAssertEqual(succeeds("/roomname Lunch"), .setRoomName("Lunch"))
+        XCTAssertTrue(fails("/roomname"))
+        XCTAssertEqual(succeeds("/invite @alex:example.org"), .invite(userID: "@alex:example.org"))
+        XCTAssertTrue(fails("/invite alex"))
+        XCTAssertTrue(fails("/invite @alex:example.org @sam:example.org"))
+        XCTAssertEqual(succeeds("/leave"), .leave)
+        XCTAssertTrue(fails("/leave #elsewhere:example.org"))
+        XCTAssertEqual(succeeds("/remove @alex:example.org"), .remove(userID: "@alex:example.org", reason: nil))
+        XCTAssertEqual(succeeds("/kick @alex:example.org being rude"),
+                       .remove(userID: "@alex:example.org", reason: "being rude"))
+        XCTAssertEqual(succeeds("/op @alex:example.org"), .setPowerLevel(userID: "@alex:example.org", level: 50))
+        XCTAssertEqual(succeeds("/op @alex:example.org 100"), .setPowerLevel(userID: "@alex:example.org", level: 100))
+        XCTAssertTrue(fails("/op @alex:example.org lots"))
+        XCTAssertEqual(succeeds("/deop @alex:example.org"), .setPowerLevel(userID: "@alex:example.org", level: nil))
+        XCTAssertEqual(succeeds("/nick Alex"), .setDisplayName("Alex"))
+        XCTAssertEqual(succeeds("/msg @alex:example.org"), .message(userID: "@alex:example.org", text: nil))
+        XCTAssertEqual(succeeds("/msg @alex:example.org hi there"), .message(userID: "@alex:example.org", text: "hi there"))
+    }
+
+    func testRoomAddresses() {
+        XCTAssertEqual(succeeds("/join #lunch:example.com"), .join(address: "#lunch:example.com"))
+        // Without a server, this account's.
+        XCTAssertEqual(succeeds("/join #lunch"), .join(address: "#lunch:example.org"))
+        XCTAssertEqual(succeeds("/join !abc:example.com"), .join(address: "!abc:example.com"))
+        // A room ID of version 12 and on has no server.
+        XCTAssertEqual(succeeds("/join !PfIka4PKiMdRVTV2"), .join(address: "!PfIka4PKiMdRVTV2"))
+        XCTAssertEqual(succeeds("/join https://matrix.to/#/%23lunch:example.com?via=example.com"),
+                       .join(address: "#lunch:example.com"))
+        XCTAssertTrue(fails("/join lunch"))
+        XCTAssertTrue(fails("/join #"))
+    }
+
+    /// A mention picked from the suggestions stands for the person's Matrix ID at the start of
+    /// what follows a command; later ones stay mentions.
+    func testAMentionStandsForItsMatrixID() {
+        let bob = ComposedMention(label: "@Bob Lee", userID: "@bob:example.org", name: "Bob Lee")
+        let b = ComposedMention(label: "@Bob", userID: "@b:example.org", name: "Bob")
+        XCTAssertEqual(SlashCommand.replacingLeadingMention(in: "@Bob Lee spamming", [b, bob]), "@bob:example.org spamming")
+        XCTAssertEqual(SlashCommand.replacingLeadingMention(in: "@Bob hi @Bob Lee", [b, bob]), "@b:example.org hi @Bob Lee")
+        XCTAssertEqual(SlashCommand.replacingLeadingMention(in: "@Bobby", [b]), "@Bobby")
+    }
+
+    func testSuggestions() {
+        XCTAssertEqual(SlashCommand.matching("").count, SlashCommand.allCases.count)
+        XCTAssertEqual(SlashCommand.matching("to"), [.topic, .tableflip].filter { $0.rawValue.hasPrefix("to") })
+        // By another name, after those by their own.
+        XCTAssertEqual(SlashCommand.matching("k"), [.remove])
+        XCTAssertEqual(SlashCommand.matching("p"), [.plain, .leave])
+        // Those this account may not use are left out.
+        XCTAssertEqual(SlashCommand.matching("o", allowed: { $0 != .roles }), [])
+        XCTAssertEqual(SlashCommand.matching("o"), [.op])
+    }
+
+    // MARK: What's sent
+
+    private let bob = ComposedMention(label: "@Bob", userID: "@bob:example.org", name: "Bob")
+
+    func testPlainIsSentAsTyped() {
+        let parts = MentionComposer.plainParts(for: "*not* <b>bold</b>", mentions: [])
+        XCTAssertEqual(parts.plain, "*not* <b>bold</b>")
+        XCTAssertNil(parts.html)
+        let mentioning = MentionComposer.plainParts(for: "*hi* @Bob\nbye", mentions: [bob])
+        XCTAssertEqual(mentioning.plain, "*hi* Bob\nbye")
+        XCTAssertEqual(mentioning.html, "*hi* <a href=\"https://matrix.to/#/@bob:example.org\">Bob</a><br>bye")
+        XCTAssertEqual(mentioning.mentions?.userIds, ["@bob:example.org"])
+    }
+
+    /// The spoiler's words aren't in the plain text, which notifications show.
+    func testASpoilerHidesItsWords() {
+        let parts = MentionComposer.spoilerParts(for: "**@Bob** did it", mentions: [bob])
+        XCTAssertEqual(parts.plain, "[Spoiler]")
+        XCTAssertEqual(parts.html, "<span data-mx-spoiler><strong><a href=\"https://matrix.to/#/@bob:example.org\">Bob</a></strong> did it</span>")
+        XCTAssertEqual(parts.mentions?.userIds, ["@bob:example.org"])
+        XCTAssertEqual(MentionComposer.spoilerParts(for: "plain words", mentions: []).html,
+                       "<span data-mx-spoiler>plain words</span>")
+        let shown = MessageFormatter.plainText(text: parts.plain, formatted: FormattedBody(format: .html, body: parts.html!))
+        XCTAssertEqual(shown, "Spoiler")
+    }
+
+    func testHTMLIsSentAsWritten() {
+        let parts = MentionComposer.htmlParts("<b>bold</b> and <i>so</i>")
+        XCTAssertEqual(parts.html, "<b>bold</b> and <i>so</i>")
+        XCTAssertEqual(parts.plain, "bold and so")
+        XCTAssertEqual(MentionComposer.htmlParts("<hr>").plain, "———")
+        XCTAssertEqual(MentionComposer.htmlParts("<br>").plain, "<br>")
+    }
+}
