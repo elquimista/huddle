@@ -1238,6 +1238,7 @@ struct TimelineView: View {
                             // Changed while the composer hasn't the keyboard: its cursor no longer fits.
                             if composerEditor == nil { composerSelection = nil }
                             completeShortcode(from: old, to: new)
+                            keepCodeAsTyped(from: old, to: new)
                             // Typing on, the command's notice has had its say.
                             if let notice = commandNotice, new != notice.draft { commandNotice = nil }
                             keepDraft()
@@ -2030,6 +2031,27 @@ struct TimelineView: View {
         replaceInDraft(NSRange(colon..<typed.endIndex, in: draft), with: entry.emoji)
         EmojiCatalog.noteUse(of: entry.emoji)
         composerFocused = true
+    }
+
+    /// Code stays as typed: where macOS's double-space period has just gone into code
+    /// (ComposerFormat.doubleSpacePeriodInCode), the two spaces typed go back, once the field has
+    /// finished with the second. Plain text keeps it, if the Mac is set to. The next keys can come
+    /// first: so long as all before the period is as it was, the two spaces go back in its place
+    /// (as long as it), the cursor staying where those keys left it.
+    private func keepCodeAsTyped(from old: String, to new: String) {
+        guard let range = ComposerFormat.doubleSpacePeriodInCode(from: old, to: new) else { return }
+        let upToIt = (new as NSString).substring(to: NSMaxRange(range))
+        DispatchQueue.main.async {
+            let current = draft as NSString
+            guard NSMaxRange(range) <= current.length, current.substring(to: NSMaxRange(range)) == upToIt else { return }
+            if let editor = composerEditor, editor.string == draft {
+                let selection = editor.selectedRange()
+                editor.insertText("  ", replacementRange: range)
+                editor.setSelectedRange(selection)
+            } else if let swiftRange = Range(range, in: draft) {
+                draft.replaceSubrange(swiftRange, with: "  ")
+            }
+        }
     }
 
     /// A shortcode closed with its colon as it's typed (":tada:", ":fire:") becomes its emoji,
