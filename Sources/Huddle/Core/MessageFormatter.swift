@@ -261,6 +261,79 @@ enum Spoiler {
     }
 }
 
+/// Colours a sender gave their text (`data-mx-color` and `data-mx-bg-color`, or the older
+/// `<font color>`): as sent, but darkened or lightened as little as it takes to read, the contrast
+/// WCAG asks of text (4.5 to 1), so that navy still reads in the dark and yellow in the light.
+enum SenderColor {
+    static let contrast: CGFloat = 4.5
+
+    /// The lightest background text is on in each appearance: others' bubbles, white in the
+    /// light, and a grey over the window in the dark. Text that reads on it reads on the rest.
+    static let lightBackground = NSColor.white
+    static let darkBackground = NSColor(srgbRed: 0.21, green: 0.21, blue: 0.22, alpha: 1)
+
+    /// "#rrggbb", as Matrix has it, or "#rgb". Nothing else: no colour names.
+    static func parse(_ value: String) -> NSColor? {
+        var hex = value.trimmingCharacters(in: .whitespaces)
+        guard hex.hasPrefix("#") else { return nil }
+        hex.removeFirst()
+        if hex.count == 3 { hex = hex.map { "\($0)\($0)" }.joined() }
+        guard hex.count == 6, hex.allSatisfy(\.isHexDigit), let rgb = UInt32(hex, radix: 16) else { return nil }
+        return NSColor(srgbRed: CGFloat(rgb >> 16 & 0xff) / 255, green: CGFloat(rgb >> 8 & 0xff) / 255,
+                       blue: CGFloat(rgb & 0xff) / 255, alpha: 1)
+    }
+
+    /// Text in `color` on the timeline's own background, as the appearance has it.
+    static func readable(_ color: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            adjusted(color, on: appearance.isDark ? darkBackground : lightBackground)
+        })
+    }
+
+    /// Text on a background the sender gave it: in their colour, if they gave one, or else in
+    /// black or white, whichever reads on it.
+    static func readable(_ color: NSColor?, on background: NSColor) -> Color {
+        Color(nsColor: adjusted(color ?? farthest(from: background), on: background))
+    }
+
+    /// `color`, taken toward black or white (whichever is farther from `background`) as little as
+    /// it takes to read on it.
+    static func adjusted(_ color: NSColor, on background: NSColor) -> NSColor {
+        guard ratio(color, background) < contrast else { return color }
+        let target = farthest(from: background)
+        var enough: CGFloat = 1, short: CGFloat = 0
+        for _ in 0..<12 {
+            let middle = (enough + short) / 2
+            if ratio(mix(color, target, middle), background) >= contrast { enough = middle } else { short = middle }
+        }
+        return mix(color, target, enough)
+    }
+
+    /// The contrast between two colours, as WCAG measures it: 1 to 21.
+    static func ratio(_ first: NSColor, _ second: NSColor) -> CGFloat {
+        let (a, b) = (luminance(first), luminance(second))
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    private static func farthest(from background: NSColor) -> NSColor {
+        ratio(.black, background) >= ratio(.white, background) ? .black : .white
+    }
+
+    private static func luminance(_ color: NSColor) -> CGFloat {
+        guard let srgb = color.usingColorSpace(.sRGB) else { return 0 }
+        func linear(_ value: CGFloat) -> CGFloat {
+            value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(srgb.redComponent) + 0.7152 * linear(srgb.greenComponent)
+            + 0.0722 * linear(srgb.blueComponent)
+    }
+
+    private static func mix(_ color: NSColor, _ other: NSColor, _ fraction: CGFloat) -> NSColor {
+        guard let from = color.usingColorSpace(.sRGB), let to = other.usingColorSpace(.sRGB) else { return color }
+        return from.blended(withFraction: fraction, of: to) ?? color
+    }
+}
+
 /// A small, forgiving reader for the subset of HTML that Matrix messages use.
 private struct HTMLParser {
     let html: String
@@ -273,10 +346,19 @@ private struct HTMLParser {
 
     private var output = AttributedString()
     private var bold = 0, italic = 0, strike = 0, code = 0, pre = 0, quote = 0, underline = 0
+    private var raised = 0, lowered = 0   // <sup>, <sub>
     /// The level of the heading being read, if any (1 for <h1>).
     private var heading = 0
-    /// For each <span> open: whether it's a spoiler's.
-    private var spans: [Bool] = []
+    /// For each <span> and <font> open, in order: which it is, whether it's a spoiler's, and the
+    /// colours it gives its text, if any.
+    private var spans: [OpenSpan] = []
+
+    private struct OpenSpan {
+        let tag: String
+        let isSpoiler: Bool
+        let color: NSColor?
+        let background: NSColor?
+    }
     /// The spoiler being read, if any: its number, why it's hidden, and where its text began
     /// in `output`, in characters. (Spoilers inside it are part of it.)
     private var openSpoiler: (number: Int, reason: String, start: Int)?
@@ -371,7 +453,9 @@ private struct HTMLParser {
     }
 
     private mutating func appendLine(_ text: String) {
-        if quote > 0, atLineStart, !keepsLinkText {
+        // Where a line really begins: after a list item's number, or in a table's cell, the text
+        // is taken to begin a line too (for the spaces it drops), but the line has its bar.
+        if quote > 0, !keepsLinkText, output.characters.last?.isNewline ?? true {
             // The bar as it is, whatever the line is in: code, a link.
             var bar = AttributedString(Self.quoteBar)
             bar.foregroundColor = .secondary
@@ -394,11 +478,28 @@ private struct HTMLParser {
         }
         if !intent.isEmpty { piece.inlinePresentationIntent = intent }
         if underline > 0 { piece.underlineStyle = .single }
+        if raised > 0 || lowered > 0 {
+            piece.font = code > 0 || pre > 0 ? Font.footnote.monospaced() : .footnote
+            piece.swiftUI.baselineOffset = raised > 0 ? 4 : -2
+        }
         if quote > 0 { piece.foregroundColor = .secondary }
+        if !keepsLinkText { colored(&piece) }
         if let target = openLink?.target { piece.link = target }
         output.append(placed(piece))
         atLineStart = text.last?.isNewline == true
         paragraphJustEnded = false
+    }
+
+    /// `piece` in the colours the sender gave it, if any (the innermost <span> or <font> that
+    /// says), each made to read on what it's on (SenderColor).
+    private func colored(_ piece: inout AttributedString) {
+        let color = spans.last { $0.color != nil }?.color
+        if let background = spans.last(where: { $0.background != nil })?.background {
+            piece.backgroundColor = Color(nsColor: background)
+            piece.foregroundColor = SenderColor.readable(color, on: background)
+        } else if let color {
+            piece.foregroundColor = SenderColor.readable(color)
+        }
     }
 
     /// `piece`, marked with where it is: in the table being read, or the code block, if any.
@@ -460,20 +561,30 @@ private struct HTMLParser {
             output.append(placed(AttributedString("\n")))
             atLineStart = true
         case "u", "ins": underline = max(0, underline + (isClosing ? -1 : 1))
-        case "span":
+        case "sup": raised = max(0, raised + (isClosing ? -1 : 1))
+        case "sub": lowered = max(0, lowered + (isClosing ? -1 : 1))
+        case "span", "font":
             if isClosing {
-                if spans.popLast() == true, !spans.contains(true) { endSpoiler() }
+                guard let index = spans.lastIndex(where: { $0.tag == tag }) else { break }
+                let closed = spans.remove(at: index)
+                if closed.isSpoiler, !spans.contains(where: \.isSpoiler) { endSpoiler() }
             } else {
-                let isSpoiler = Self.hasAttribute("data-mx-spoiler", in: body)
-                if isSpoiler, !spans.contains(true) {
+                let isSpoiler = tag == "span" && Self.hasAttribute("data-mx-spoiler", in: body)
+                if isSpoiler, !spans.contains(where: \.isSpoiler) {
                     endLink()
                     openSpoiler = (spoilerCount, Self.attribute("data-mx-spoiler", in: body).map(Self.decodeEntities) ?? "",
                                    output.characters.count)
                     spoilerCount += 1
                 }
+                // Matrix's own attributes, and the old <font color> that some clients send.
+                let color = (Self.attribute("data-mx-color", in: body) ?? Self.attribute("color", in: body))
+                    .flatMap(SenderColor.parse)
+                let background = Self.attribute("data-mx-bg-color", in: body).flatMap(SenderColor.parse)
                 // Not nested without end: a message of nothing but <span> would otherwise
                 // keep thousands of them.
-                if spans.count < 64 { spans.append(isSpoiler) }
+                if spans.count < 64 {
+                    spans.append(OpenSpan(tag: tag, isSpoiler: isSpoiler, color: color, background: background))
+                }
             }
         case "table":
             tableDepth = max(0, tableDepth + (isClosing ? -1 : 1))
@@ -574,7 +685,7 @@ private struct HTMLParser {
         case "img":
             if let alt = Self.attribute("alt", in: body), !alt.isEmpty { handleText(alt) }
         default:
-            break   // font and anything unknown: keep the text, drop the tag
+            break   // anything unknown: keep the text, drop the tag
         }
     }
 
@@ -659,10 +770,11 @@ private struct HTMLParser {
         return nil
     }
 
-    /// Made once each, rather than for every tag of every message.
+    /// Made once each, rather than for every tag of every message. A name is a whole one:
+    /// "color" isn't the end of "data-mx-color".
     private static let attributePatterns: [String: NSRegularExpression] = Dictionary(uniqueKeysWithValues:
-        ["href", "alt", "data-mx-spoiler"].compactMap { name in
-            (try? NSRegularExpression(pattern: "\\b\(name)\\s*=\\s*(\"([^\"]*)\"|'([^']*)')", options: .caseInsensitive))
+        ["href", "alt", "data-mx-spoiler", "data-mx-color", "data-mx-bg-color", "color"].compactMap { name in
+            (try? NSRegularExpression(pattern: "(?<![-\\w])\(name)\\s*=\\s*(\"([^\"]*)\"|'([^']*)')", options: .caseInsensitive))
                 .map { (name, $0) }
         })
 

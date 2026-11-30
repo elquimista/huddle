@@ -179,6 +179,14 @@ final class MessageFormatterTests: XCTestCase {
         XCTAssertNil(try run("text")[FontKey.self])
     }
 
+    /// One bar a line, a list's items' lines too, not another after each bullet or number.
+    func testAQuotedListHasOneBarALine() {
+        XCTAssertEqual(String(render("<blockquote><ol><li>apples</li><li>pears</li></ol></blockquote>").characters),
+                       "▎ 1. apples\n▎ 2. pears")
+        XCTAssertEqual(String(render("<blockquote><p>a<br>b</p><ul><li>c</li></ul></blockquote>").characters),
+                       "▎ a\n▎ b\n▎ •  c")
+    }
+
     /// In a preview or an alert, a quote reads as its words, without bars.
     func testPlainTextHasNoQuoteBars() {
         let html = "<blockquote><p>quoted</p><pre><code>x = 1\n</code></pre></blockquote><p>and after</p>"
@@ -188,5 +196,59 @@ final class MessageFormatterTests: XCTestCase {
 
     func testTextWithoutATableIsOnePiece() {
         XCTAssertEqual(MessageSegments.split(render("<b>just</b> text")).count, 1)
+    }
+
+    func testSuperscriptAndSubscript() {
+        let text = render("E = mc<sup>2</sup>, H<sub>2</sub>O")
+        XCTAssertEqual(String(text.characters), "E = mc2, H2O")
+        let offsets = text.runs.compactMap { run -> CGFloat? in
+            run[AttributeScopes.SwiftUIAttributes.BaselineOffsetAttribute.self]
+        }
+        XCTAssertEqual(offsets.count, 2)
+        XCTAssertGreaterThan(offsets[0], 0)
+        XCTAssertLessThan(offsets[1], 0)
+    }
+
+    private func colors(_ word: String, in text: AttributedString) -> (text: NSColor?, background: NSColor?) {
+        guard let run = text.runs.first(where: { String(text[$0.range].characters) == word }) else { return (nil, nil) }
+        return (run[AttributeScopes.SwiftUIAttributes.ForegroundColorAttribute.self].map { NSColor($0) },
+                run[AttributeScopes.SwiftUIAttributes.BackgroundColorAttribute.self].map { NSColor($0) })
+    }
+
+    func testColouredText() throws {
+        let text = render("<font color=\"#ff0000\">red</font> <span data-mx-color=\"#00f\">blue</span>"
+                          + " <span data-mx-bg-color=\"#ffff00\">marked</span> plain")
+        XCTAssertNotNil(colors("red", in: text).text)
+        XCTAssertNotNil(colors("blue", in: text).text)
+        XCTAssertNil(colors(" plain", in: text).text)
+        // On a background of the sender's, with no colour of theirs: black on yellow, not
+        // "color" read from the end of "data-mx-bg-color".
+        let marked = colors("marked", in: text)
+        XCTAssertNotNil(marked.background)
+        let black = try XCTUnwrap(marked.text?.usingColorSpace(.sRGB))
+        XCTAssertEqual(black.redComponent + black.greenComponent + black.blueComponent, 0, accuracy: 0.01)
+        // Plain text has no colours to show; a spoiler stays hidden, in a colour or round one.
+        XCTAssertEqual(MessageFormatter.plainText(text: "", formatted: FormattedBody(format: .html, body: "<font color=\"#f00\">red</font>")), "red")
+        XCTAssertEqual(String(render("<font color=\"#f00\"><span data-mx-spoiler>secret</span></font> after").characters)
+                        .replacingOccurrences(of: "\u{202F}", with: ""), "Spoiler after")
+        XCTAssertEqual(String(render("<span data-mx-spoiler><font color=\"#f00\">secret</font></span> after").characters)
+                        .replacingOccurrences(of: "\u{202F}", with: ""), "Spoiler after")
+    }
+
+    /// Kept as sent where it reads, and taken only as far toward black or white as it takes.
+    func testSendersColoursAreMadeToRead() throws {
+        let navy = try XCTUnwrap(SenderColor.parse("#000080"))
+        let yellow = try XCTUnwrap(SenderColor.parse("#ff0"))
+        let light = SenderColor.lightBackground, dark = SenderColor.darkBackground
+        XCTAssertEqual(SenderColor.adjusted(navy, on: light), navy)
+        XCTAssertEqual(SenderColor.adjusted(yellow, on: dark), yellow)
+        for (color, background) in [(navy, dark), (yellow, light)] {
+            let ratio = SenderColor.ratio(SenderColor.adjusted(color, on: background), background)
+            XCTAssertGreaterThanOrEqual(ratio, SenderColor.contrast)
+            XCTAssertLessThan(ratio, SenderColor.contrast + 0.2)
+        }
+        XCTAssertNil(SenderColor.parse("red"))
+        XCTAssertNil(SenderColor.parse("#12345"))
+        XCTAssertNil(SenderColor.parse("#+12345"))
     }
 }

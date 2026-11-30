@@ -165,4 +165,68 @@ final class ComposerFormatTests: XCTestCase {
         XCTAssertEqual(apply(.link, "see []", clipboard: "https://example.org"), "see [[]](https://example.org)")
         XCTAssertEqual(apply(.link, "see []", clipboard: nil), "see [[text]](url)")
     }
+
+    func testQuoteAndListsOnLines() {
+        XCTAssertEqual(apply(.quote, "[a\nb]"), "[> a\n> b]")
+        XCTAssertEqual(apply(.quote, "[> a\n> b]"), "[a\nb]")
+        // A blank line quoted too, so it's one quote.
+        XCTAssertEqual(apply(.quote, "[a\n\nb]"), "[> a\n>\n> b]")
+        XCTAssertEqual(apply(.bulletedList, "[a\nb]"), "[- a\n- b]")
+        XCTAssertEqual(apply(.bulletedList, "[- a\n- b]"), "[a\nb]")
+        XCTAssertEqual(apply(.numberedList, "[a\n\nb]"), "[1. a\n\n2. b]")
+        // One kind in place of the other, and after a quote's ">".
+        XCTAssertEqual(apply(.numberedList, "[- a\n- b]"), "[1. a\n2. b]")
+        XCTAssertEqual(apply(.bulletedList, "[> a]"), "[> - a]")
+        // Nothing selected: the cursor's line, the cursor staying in its text; an empty line
+        // ready to type in.
+        XCTAssertEqual(apply(.bulletedList, "x\nmi[]lk"), "x\n- mi[]lk")
+        XCTAssertEqual(apply(.quote, "- mi[]lk"), "> - mi[]lk")
+        XCTAssertEqual(apply(.numberedList, "[]"), "1. []")
+        // A selection ending at the start of a line isn't on that line.
+        XCTAssertEqual(apply(.bulletedList, "[a\n]b"), "[- a]\nb")
+    }
+
+    /// What Shift-Return puts in where the "|" is, the cursor after it marked the same way; nil
+    /// for a plain line break.
+    private func lineBreak(_ marked: String) -> String? {
+        let location = (marked as NSString).range(of: "|").location
+        let text = (marked as NSString).replacingCharacters(in: NSRange(location: location, length: 1), with: "") as NSString
+        guard let edit = ComposerFormat.lineBreak(at: NSRange(location: location, length: 0), in: text) else { return nil }
+        let result = text.replacingCharacters(in: edit.range, with: edit.replacement) as NSString
+        return result.substring(to: edit.selection.location) + "|" + result.substring(from: edit.selection.location)
+    }
+
+    func testAListCarriesOn() {
+        XCTAssertEqual(lineBreak("- milk|"), "- milk\n- |")
+        XCTAssertEqual(lineBreak("* milk|"), "* milk\n* |")
+        XCTAssertEqual(lineBreak("1. milk|"), "1. milk\n2. |")
+        XCTAssertEqual(lineBreak("9) milk|"), "9) milk\n10) |")
+        XCTAssertEqual(lineBreak("    - nested|"), "    - nested\n    - |")
+        XCTAssertEqual(lineBreak("> quoted|"), "> quoted\n> |")
+        XCTAssertEqual(lineBreak("> - in a quote|"), "> - in a quote\n> - |")
+        // From the middle of an item, the rest of it is the next one.
+        XCTAssertEqual(lineBreak("- milk|eggs"), "- milk\n- |eggs")
+        // No list or quote, the cursor in the marker, or code: a plain line break.
+        XCTAssertNil(lineBreak("milk|"))
+        XCTAssertNil(lineBreak("-1|"))
+        XCTAssertNil(lineBreak("**bold**|"))
+        XCTAssertNil(lineBreak("1.5|"))
+        XCTAssertNil(lineBreak("-| milk"))
+        XCTAssertNil(lineBreak("```\n- in code|"))
+        XCTAssertEqual(lineBreak("```\nx\n```\n- after|"), "```\nx\n```\n- after\n- |")
+    }
+
+    /// An empty item ends the list, with a blank line after it: in Markdown, a line straight after
+    /// a list item (or a quote) is part of it.
+    func testAnEmptyItemEndsIt() {
+        XCTAssertEqual(lineBreak("- milk\n- |"), "- milk\n\n|")
+        XCTAssertEqual(lineBreak("1. milk\n2. |"), "1. milk\n\n|")
+        XCTAssertEqual(lineBreak("> quoted\n> |"), "> quoted\n\n|")
+        XCTAssertEqual(lineBreak("> > deeper\n> > |"), "> > deeper\n>\n> |")
+        XCTAssertEqual(lineBreak("> - item\n> - |"), "> - item\n>\n> |")
+        // Nothing above: only the marker comes off.
+        XCTAssertEqual(lineBreak("- |"), "|")
+        // What's typed next is a paragraph of its own.
+        XCTAssertEqual(MarkdownHTML.html(from: "- milk\n\nthen"), "<ul><li>milk</li></ul><p>then</p>")
+    }
 }

@@ -1213,7 +1213,7 @@ struct TimelineView: View {
                         .onKeyDown(.upArrow, focused: composerFocused) { _ in upArrow() }
                         .onKeyDown(.downArrow, focused: composerFocused) { _ in moveSuggestion(1) }
                         .onKeyDown(.return, focused: composerFocused) { modifiers in
-                            modifiers.contains(.shift) ? insertLineBreak() : pickSelectedSuggestion()
+                            !modifiers.isDisjoint(with: [.shift, .option]) ? insertLineBreak() : pickSelectedSuggestion()
                         }
                         .onKeyDown(.tab, focused: composerFocused) { _ in pickSelectedSuggestion() }
                         .onKeyDown(.escape, focused: composerFocused) { _ in
@@ -1930,13 +1930,18 @@ struct TimelineView: View {
         return .handled
     }
 
-    /// A line break where the cursor is, put in by the field's own editor as Option-Return's is,
-    /// so the field grows and the text stays where it was typed.
+    /// A line break where the cursor is, put in by the field's own editor, so the field grows and
+    /// the text stays where it was typed. In a list or a quote, the next line carries it on (or,
+    /// from an empty item, ends it: ComposerFormat.lineBreak).
     private func insertLineBreak() -> KeyResult {
         // The window the key went to: the key window, while Huddle is the app in front.
         let window = NSApp.currentEvent?.window ?? NSApp.keyWindow
         guard let editor = window?.firstResponder as? NSTextView else { return .ignored }
-        editor.insertNewlineIgnoringFieldEditor(nil)
+        if let carried = ComposerFormat.lineBreak(at: editor.selectedRange(), in: editor.string as NSString) {
+            ComposerFormat.perform(carried, in: editor)
+        } else {
+            editor.insertNewlineIgnoringFieldEditor(nil)
+        }
         return .handled
     }
 
