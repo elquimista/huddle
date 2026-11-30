@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MatrixRustSDK
 import Observation
@@ -216,6 +217,8 @@ final class AccountSession: Identifiable {
     @ObservationIgnored private lazy var savedDraftTexts: [String: String] =
         draftsFile.readMoving(fromDefaultsKey: "drafts.\(id)")
     @ObservationIgnored private var draftSave: DispatchWorkItem?
+    /// Hears Huddle quitting, to write out drafts still waiting (`saveDraftsNow`).
+    @ObservationIgnored private var quitObserver: NSObjectProtocol?
     /// What each room's row says of an unsent message there, by room. Not for the open room,
     /// whose composer shows it: its row catches up as it's left, so that typing there doesn't
     /// redraw the list at every key.
@@ -405,6 +408,10 @@ final class AccountSession: Identifiable {
         for roomID in Set(savedDraftTexts.keys.map(Self.roomID(ofDraftKey:))) {
             refreshDraftPreview(forRoom: roomID)
         }
+        quitObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
+                                                              object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saveDraftsNow() }
+        }
     }
 
     /// A request to verify came in: shown at once unless something else is open, when the room
@@ -546,6 +553,12 @@ final class AccountSession: Identifiable {
         restartTask = nil
         afreshTask?.cancel()
         afreshTask = nil
+        // Signing out deletes the drafts, folder and all: one waiting to be written would put
+        // them back.
+        draftSave?.cancel()
+        draftSave = nil
+        if let quitObserver { NotificationCenter.default.removeObserver(quitObserver) }
+        quitObserver = nil
         sectionsTask?.cancel()
         allRoomsTask?.cancel()
         handles.forEach { $0.cancel() }
@@ -1558,14 +1571,24 @@ final class AccountSession: Identifiable {
         let roomID = Self.roomID(ofDraftKey: key)
         if roomID != selectedRoomID { refreshDraftPreview(forRoom: roomID) }
         guard textChanged else { return }
-        // Written out a moment later, once typing pauses.
+        // Written out a moment later, once typing pauses (or at once, quitting: `saveDraftsNow`).
         draftSave?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
+            self.draftSave = nil
             try? self.draftsFile.write(self.savedDraftTexts)
         }
         draftSave = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+    }
+
+    /// Writes out drafts still waiting for typing to pause: Huddle is quitting, and won't wait.
+    /// (The last change was lost otherwise: a draft cleared just before quitting came back.)
+    private func saveDraftsNow() {
+        guard let work = draftSave else { return }
+        work.cancel()
+        draftSave = nil
+        try? draftsFile.write(savedDraftTexts)
     }
 
     /// Coming back to this account: the composer that last had the keyboard takes it again
