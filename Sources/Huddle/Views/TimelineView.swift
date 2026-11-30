@@ -1182,7 +1182,7 @@ struct TimelineView: View {
                         .onKeyPress(.upArrow) { upArrow() }
                         .onKeyPress(.downArrow) { moveSuggestion(1) }
                         .onKeyPress(.return, phases: .down) { press in
-                            press.modifiers.contains(.shift) ? insertLineBreak() : pickSelectedSuggestion()
+                            !press.modifiers.isDisjoint(with: [.shift, .option]) ? insertLineBreak() : pickSelectedSuggestion()
                         }
                         .onKeyPress(.tab) { pickSelectedSuggestion() }
                         .onKeyPress(.escape) {
@@ -1894,13 +1894,18 @@ struct TimelineView: View {
         return .handled
     }
 
-    /// A line break where the cursor is, put in by the field's own editor as Option-Return's is,
-    /// so the field grows and the text stays where it was typed.
+    /// A line break where the cursor is, put in by the field's own editor, so the field grows and
+    /// the text stays where it was typed. In a list or a quote, the next line carries it on (or,
+    /// from an empty item, ends it: ComposerFormat.lineBreak).
     private func insertLineBreak() -> KeyPress.Result {
         // The window the key went to: the key window, while Huddle is the app in front.
         let window = NSApp.currentEvent?.window ?? NSApp.keyWindow
         guard let editor = window?.firstResponder as? NSTextView else { return .ignored }
-        editor.insertNewlineIgnoringFieldEditor(nil)
+        if let carried = ComposerFormat.lineBreak(at: editor.selectedRange(), in: editor.string as NSString) {
+            ComposerFormat.perform(carried, in: editor)
+        } else {
+            editor.insertNewlineIgnoringFieldEditor(nil)
+        }
         return .handled
     }
 

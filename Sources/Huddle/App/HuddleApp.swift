@@ -95,6 +95,17 @@ struct HuddleApp: App {
                 Button("Add Link") { format.apply(.link) }
                     .keyboardShortcut("k", modifiers: [.command, .shift])
                     .disabled(off)
+                Divider()
+                // Notes' keys for these.
+                Button("Quote") { format.apply(.quote) }
+                    .keyboardShortcut("'", modifiers: .command)
+                    .disabled(off)
+                Button("Bulleted List") { format.apply(.bulletedList) }
+                    .keyboardShortcut("7", modifiers: [.command, .shift])
+                    .disabled(off)
+                Button("Numbered List") { format.apply(.numberedList) }
+                    .keyboardShortcut("9", modifiers: [.command, .shift])
+                    .disabled(off)
             }
             // View ▸ Show/Hide Sidebar (⌃⌘S).
             SidebarCommands()

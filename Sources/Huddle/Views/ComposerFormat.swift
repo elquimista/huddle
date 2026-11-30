@@ -19,7 +19,7 @@ final class ComposerFormat {
     /// Takes ⌘I in a message field (`register`).
     @ObservationIgnored private var italicKey: Any?
 
-    enum Style { case bold, italic, strikethrough, code, link }
+    enum Style { case bold, italic, strikethrough, code, link, quote, bulletedList, numberedList }
 
     func register(_ field: NSTextField) {
         if !fields.contains(field) { fields.add(field) }
@@ -81,7 +81,12 @@ final class ComposerFormat {
             edit = text.substring(with: range).contains("\n") ? codeBlock(range: range, in: text)
                 : toggle("`", count: 1, range: range, in: text)
         case .link: edit = link(range: range, in: text)
+        case .quote, .bulletedList, .numberedList: edit = lines(style, range: range, in: text)
         }
+        perform(edit, in: editor)
+    }
+
+    static func perform(_ edit: Edit, in editor: NSTextView) {
         editor.insertText(edit.replacement, replacementRange: edit.range)
         editor.setSelectedRange(edit.selection)
         editor.scrollRangeToVisible(edit.selection)
@@ -156,6 +161,171 @@ final class ComposerFormat {
         let selection = selected.isEmpty ? NSRange(location: trimmed.location + 1, length: 4)
             : NSRange(location: trimmed.location + (shown as NSString).length + 3, length: 3)
         return Edit(range: trimmed, replacement: replacement, selection: selection)
+    }
+
+    // MARK: Lists and quotes
+
+    /// How a line of Markdown begins, as typed: its quote's ">"s, then a list item's bullet or
+    /// number.
+    struct LineStart: Equatable {
+        /// A ">" for each level of quote, each with the space after it, if any: "> > ".
+        var quote = ""
+        /// Before a list item's bullet or number: how deep in the list it is.
+        var indent = ""
+        /// "- ", "* " or "+ ", or "1. " or "1) ", with the spaces after it; "" for no list item.
+        var marker = ""
+        var number: Int?
+
+        var text: String { quote + indent + marker }
+        var isListItem: Bool { !marker.isEmpty }
+        var isBullet: Bool { isListItem && number == nil }
+
+        /// The next item's marker: the same bullet, or the next number, as written.
+        var nextMarker: String {
+            guard let number else { return marker }
+            return String(number + 1) + marker.drop { $0.isNumber }
+        }
+    }
+
+    static func lineStart(of line: String) -> LineStart {
+        var start = LineStart()
+        var rest = Substring(line)
+        while rest.first == ">" {
+            var level = String(rest.removeFirst())
+            if rest.first == " " { level.append(rest.removeFirst()) }
+            start.quote += level
+        }
+        let indent = rest.prefix { $0 == " " || $0 == "\t" }
+        rest = rest.dropFirst(indent.count)
+        var marker: Substring
+        if let bullet = rest.first, "-*+".contains(bullet) {
+            marker = rest.prefix(1)
+        } else {
+            let digits = rest.prefix { $0.isASCII && $0.isNumber }
+            let delimiter = rest.dropFirst(digits.count).first
+            guard (1...9).contains(digits.count), delimiter == "." || delimiter == ")" else { return start }
+            marker = rest.prefix(digits.count + 1)
+            start.number = Int(digits)
+        }
+        // A space after it, or it's text: "-1", "**bold**", "1.5".
+        let spaces = rest.dropFirst(marker.count).prefix { $0 == " " }
+        guard !spaces.isEmpty else {
+            start.number = nil
+            return start
+        }
+        start.indent = String(indent)
+        start.marker = String(marker) + spaces
+        return start
+    }
+
+    /// What Shift-Return (or Option-Return) puts in at the cursor, on a line of a list or a
+    /// quote: a line break and the next item's bullet or number, or the quote's ">"s, to carry
+    /// it on. On an item (or a quoted line) with nothing in it, it ends the list (or the quote)
+    /// instead: its marker comes off, and a blank line follows, as Markdown needs for what's
+    /// typed after it not to join it. Nil anywhere else, and in code, for a plain line break.
+    static func lineBreak(at range: NSRange, in text: NSString) -> Edit? {
+        guard range.length == 0, range.location <= text.length else { return nil }
+        let current = line(at: range.location, in: text)
+        let content = text.substring(with: current)
+        let start = lineStart(of: content)
+        let startLength = (start.text as NSString).length
+        guard !start.quote.isEmpty || start.isListItem, range.location - current.location >= startLength,
+              !isInCodeBlock(current.location, in: text) else { return nil }
+        let rest = (content as NSString).substring(from: startLength)
+        guard rest.allSatisfy(\.isWhitespace) else {
+            let carried = "\n" + start.quote + start.indent + start.nextMarker
+            return Edit(range: range, replacement: carried,
+                        selection: NSRange(location: range.location + (carried as NSString).length, length: 0))
+        }
+        // The item's marker off; or, a quoted line, its innermost ">".
+        let kept = start.isListItem ? start.quote
+            : String(start.quote[..<(start.quote.lastIndex(of: ">") ?? start.quote.startIndex)])
+        // The blank line (in a quote, a ">" alone), unless there's nothing above to keep apart.
+        let above = current.location > 0 ? text.substring(with: line(at: current.location - 1, in: text)) : ""
+        var blank = kept
+        while blank.last == " " { blank.removeLast() }
+        let ended = above.allSatisfy { $0 == ">" || $0.isWhitespace } ? kept : blank + "\n" + kept
+        return Edit(range: current, replacement: ended,
+                    selection: NSRange(location: current.location + (ended as NSString).length, length: 0))
+    }
+
+    /// Quote, Bulleted List or Numbered List on the lines the selection is on (the cursor's line,
+    /// if nothing's selected): put on, or taken off if every line has it already. A list's
+    /// bullets or numbers go after a quote's ">"s, in place of the other kind's; numbers count
+    /// from 1. Blank lines are quoted too, so the quote stays one; in a list they stay blank.
+    static func lines(_ style: Style, range: NSRange, in text: NSString) -> Edit {
+        var touched = range
+        // A selection ending just after a line break isn't on the line after it.
+        if touched.length > 0, isNewline(at: NSMaxRange(touched) - 1, in: text) { touched.length -= 1 }
+        let first = line(at: touched.location, in: text)
+        let last = line(at: NSMaxRange(touched), in: text)
+        let block = NSRange(location: first.location, length: NSMaxRange(last) - first.location)
+        let lines = text.substring(with: block).components(separatedBy: "\n")
+        let starts = lines.map(lineStart)
+        func isBlank(_ line: String) -> Bool { line.allSatisfy(\.isWhitespace) }
+        func has(_ start: LineStart) -> Bool {
+            switch style {
+            case .quote: !start.quote.isEmpty
+            case .bulletedList: start.isBullet
+            default: start.number != nil
+            }
+        }
+        let allBlank = lines.allSatisfy(isBlank)
+        let considered = lines.indices.filter { allBlank || !isBlank(lines[$0]) }
+        let takesOff = considered.allSatisfy { has(starts[$0]) }
+        var number = 0
+        let changed = lines.indices.map { index -> String in
+            let line = lines[index], start = starts[index]
+            guard considered.contains(index) || (style == .quote && !takesOff) else { return line }
+            let body = String(line.dropFirst(start.text.count))
+            switch style {
+            case .quote:
+                guard !takesOff else {
+                    // Its outermost level.
+                    var quote = Substring(start.quote).dropFirst()
+                    if quote.first == " " { quote = quote.dropFirst() }
+                    return String(quote) + start.indent + start.marker + body
+                }
+                return isBlank(line) && !allBlank ? ">" + line : "> " + line
+            case .bulletedList, .numberedList:
+                if takesOff { return start.quote + body }
+                if style == .bulletedList { return start.quote + start.indent + "- " + body }
+                number += 1
+                return start.quote + start.indent + "\(number). " + body
+            default:
+                return line
+            }
+        }
+        let replacement = changed.joined(separator: "\n")
+        let selection: NSRange
+        if range.length == 0 {
+            // The cursor stays in the text it was in, after the line's new start.
+            let old = (starts[0].text as NSString).length
+            let new = (lineStart(of: changed[0]).text as NSString).length
+            let offset = max(new, range.location - block.location - old + new)
+            selection = NSRange(location: block.location + min(offset, (changed[0] as NSString).length), length: 0)
+        } else {
+            selection = NSRange(location: block.location, length: (replacement as NSString).length)
+        }
+        return Edit(range: block, replacement: replacement, selection: selection)
+    }
+
+    /// Whether the line starting at `location` is inside a fenced block of code (```), whose
+    /// lines are only what they say.
+    private static func isInCodeBlock(_ location: Int, in text: NSString) -> Bool {
+        var inside = false
+        for line in text.substring(to: location).split(separator: "\n", omittingEmptySubsequences: false).dropLast() {
+            let bare = line.drop { $0 == ">" || $0 == " " }
+            if bare.hasPrefix("```") || bare.hasPrefix("~~~") { inside.toggle() }
+        }
+        return inside
+    }
+
+    /// The line `location` is on, without its line break.
+    private static func line(at location: Int, in text: NSString) -> NSRange {
+        var start = 0, end = 0, contentsEnd = 0
+        text.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: location, length: 0))
+        return NSRange(location: start, length: contentsEnd - start)
     }
 
     // MARK: Reading the text
