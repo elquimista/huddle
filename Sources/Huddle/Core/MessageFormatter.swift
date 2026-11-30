@@ -371,6 +371,10 @@ private struct HTMLParser {
     /// The code block being read, if it's one drawn in a box.
     private var codeBlock: CodeBlock?
     private var codeBlockCount = 0
+    /// Where the boxed block's text began in `output`, in characters, and the language its
+    /// sender named (`<code class="language-swift">`), to colour it once it ends.
+    private var codeBlockStart: Int?
+    private var codeLanguage: String?
     /// The link being read, if any: where it goes, and where its text began in `output`, in
     /// characters, to check the text against where the link goes once it ends.
     private var openLink: (target: URL?, start: Int)?
@@ -542,11 +546,19 @@ private struct HTMLParser {
         case "b", "strong": bold = max(0, bold + (isClosing ? -1 : 1))
         case "i", "em": italic = max(0, italic + (isClosing ? -1 : 1))
         case "del", "s", "strike": strike = max(0, strike + (isClosing ? -1 : 1))
-        case "code": code = max(0, code + (isClosing ? -1 : 1))
+        case "code":
+            code = max(0, code + (isClosing ? -1 : 1))
+            if !isClosing, codeBlock != nil, codeLanguage == nil {
+                codeLanguage = Self.attribute("class", in: body)?
+                    .firstMatch(of: #/language-([A-Za-z0-9_+#.\-]+)/#).map { String($0.output.1) }
+            }
         case "pre":
             if isClosing {
                 pre = max(0, pre - 1)
-                if pre == 0 { codeBlock = nil }
+                if pre == 0 {
+                    colorCode()
+                    codeBlock = nil
+                }
                 breakLine()
             } else {
                 breakLine()
@@ -555,6 +567,8 @@ private struct HTMLParser {
                 if pre == 1, quote == 0, table == nil {
                     codeBlock = CodeBlock(number: codeBlockCount, indent: itemPrefixes.last ?? "")
                     codeBlockCount += 1
+                    codeBlockStart = output.characters.count
+                    codeLanguage = nil
                 }
             }
         case "br":
@@ -689,6 +703,31 @@ private struct HTMLParser {
         }
     }
 
+    /// The block of code just ended in its language's colours, if its sender named one this
+    /// knows (SyntaxHighlighter). Not in plain text, which has no colours.
+    private mutating func colorCode() {
+        defer {
+            codeBlockStart = nil
+            codeLanguage = nil
+        }
+        guard !keepsLinkText, let start = codeBlockStart, let language = codeLanguage,
+              let grammar = SyntaxHighlighter.Grammar.named(language),
+              start < output.characters.count else { return }
+        let lower = output.characters.index(output.startIndex, offsetBy: start)
+        let code = String(output.characters[lower...])
+        guard code.count <= SyntaxHighlighter.longest else { return }
+        // Each token's place found from the last one's, not from the start: once through.
+        var cursor = lower
+        var position = 0
+        for token in SyntaxHighlighter.tokens(in: code, grammar: grammar) {
+            let from = output.characters.index(cursor, offsetBy: token.range.lowerBound - position)
+            let to = output.characters.index(from, offsetBy: token.range.count)
+            output[from..<to].foregroundColor = SyntaxHighlighter.color(token.kind)
+            cursor = to
+            position = token.range.upperBound
+        }
+    }
+
     /// Ends the open link or mention, if there is one. A mention becomes its pill. A link whose
     /// text is itself an address, of somewhere other than where it goes, asks before going there
     /// (LinkPolicy); plain text has no links, so nothing to check.
@@ -773,7 +812,7 @@ private struct HTMLParser {
     /// Made once each, rather than for every tag of every message. A name is a whole one:
     /// "color" isn't the end of "data-mx-color".
     private static let attributePatterns: [String: NSRegularExpression] = Dictionary(uniqueKeysWithValues:
-        ["href", "alt", "data-mx-spoiler", "data-mx-color", "data-mx-bg-color", "color"].compactMap { name in
+        ["href", "alt", "data-mx-spoiler", "data-mx-color", "data-mx-bg-color", "color", "class"].compactMap { name in
             (try? NSRegularExpression(pattern: "(?<![-\\w])\(name)\\s*=\\s*(\"([^\"]*)\"|'([^']*)')", options: .caseInsensitive))
                 .map { (name, $0) }
         })
