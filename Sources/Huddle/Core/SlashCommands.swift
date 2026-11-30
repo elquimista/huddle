@@ -1,4 +1,5 @@
 import Foundation
+import MatrixRustSDK
 
 /// The commands that can be typed in a message field, as in Element: a "/" and the command's
 /// name at the start of the message, then what it needs. "/me waves" sends an action, "/topic
@@ -8,9 +9,9 @@ enum SlashCommand: String, CaseIterable, Identifiable {
     // Sending a message, of a kind
     case me, spoiler, shrug, tableflip, unflip, lenny, plain, html
     // Changing the room
-    case topic, roomname, invite, join, leave, remove, op, deop
+    case topic, roomname, invite, join, leave, remove, ban, unban, op, deop
     // Yourself, and others
-    case nick, msg
+    case nick, msg, whois
 
     var id: String { rawValue }
 
@@ -32,10 +33,10 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         case .shrug, .tableflip, .unflip, .lenny: "[<message>]"
         case .topic: "[<topic>]"
         case .roomname: "<name>"
-        case .invite, .deop: "<user-id>"
+        case .invite, .deop, .unban, .whois: "<user-id>"
         case .join: "<room-address>"
         case .leave: ""
-        case .remove: "<user-id> [<reason>]"
+        case .remove, .ban: "<user-id> [<reason>]"
         case .op: "<user-id> [<power-level>]"
         case .nick: "<display-name>"
         case .msg: "<user-id> [<message>]"
@@ -56,10 +57,13 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         case .join: "Joins a room by its address, or goes to it"
         case .leave: "Leaves the room"
         case .remove: "Removes someone from the room"
+        case .ban: "Bans someone from the room, until they’re unbanned"
+        case .unban: "Lifts someone’s ban from the room"
         case .op: "Gives someone a power level: a moderator’s (50) if not given"
         case .deop: "Takes someone back to a member’s power level"
         case .nick: "Changes your display name"
         case .msg: "Opens a direct chat with someone, sending a message if given"
+        case .whois: "Shows who someone is, and where they stand in the room"
         }
     }
 
@@ -81,17 +85,18 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         case .invite: .invite
         case .remove: .remove
         case .op, .deop: .roles
+        case .ban, .unban: .ban
         default: nil
         }
     }
 
     enum Need {
-        case name, invite, remove, roles
+        case name, invite, remove, ban, roles
     }
 
     /// Whether what's typed after it starts with someone's Matrix ID, which a mention picked
     /// from the suggestions stands for.
-    var takesUserID: Bool { [.invite, .remove, .op, .deop, .msg].contains(self) }
+    var takesUserID: Bool { [.invite, .remove, .ban, .unban, .op, .deop, .msg, .whois].contains(self) }
 
     // MARK: Reading what's typed
 
@@ -161,15 +166,19 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         case join(address: String)
         case leave
         case remove(userID: String, reason: String?)
+        case ban(userID: String, reason: String?)
+        case unban(userID: String)
         /// Nil: a member's level, the room's default.
         case setPowerLevel(userID: String, level: Int64?)
         case setDisplayName(String)
         case message(userID: String, text: String?)
+        case whois(userID: String)
     }
 
     /// Why what was typed after a command won't do, and how it's used.
-    struct Problem: Error, Equatable {
+    struct Problem: LocalizedError, Equatable {
         let message: String
+        var errorDescription: String? { message }
     }
 
     /// What the command does with what was typed after it.
@@ -207,16 +216,23 @@ enum SlashCommand: String, CaseIterable, Identifiable {
                 return problem("Type a room’s address after /join, like /join #room:\(ownServer).")
             }
             return .success(.join(address: address))
-        case .invite, .deop:
+        case .invite, .deop, .unban, .whois:
             guard words.count == 1, Self.isUserID(words[0]) else {
                 return problem("Type someone’s Matrix ID after /\(rawValue), like /\(rawValue) @someone:\(ownServer).")
             }
-            return .success(self == .invite ? .invite(userID: words[0]) : .setPowerLevel(userID: words[0], level: nil))
-        case .remove:
-            guard let userID = words.first, Self.isUserID(userID) else {
-                return problem("Type someone’s Matrix ID after /remove, and a reason if you like.")
+            let userID = words[0]
+            let action: Action = switch self {
+            case .invite: .invite(userID: userID)
+            case .unban: .unban(userID: userID)
+            case .whois: .whois(userID: userID)
+            default: .setPowerLevel(userID: userID, level: nil)
             }
-            return .success(.remove(userID: userID, reason: rest))
+            return .success(action)
+        case .remove, .ban:
+            guard let userID = words.first, Self.isUserID(userID) else {
+                return problem("Type someone’s Matrix ID after /\(rawValue), and a reason if you like.")
+            }
+            return .success(self == .ban ? .ban(userID: userID, reason: rest) : .remove(userID: userID, reason: rest))
         case .op:
             guard let userID = words.first, Self.isUserID(userID) else {
                 return problem("Type someone’s Matrix ID after /op, and a power level if not 50.")
@@ -229,6 +245,41 @@ enum SlashCommand: String, CaseIterable, Identifiable {
                 return problem("Type someone’s Matrix ID after /msg, and a message if you like.")
             }
             return .success(.message(userID: userID, text: rest))
+        }
+    }
+
+    // MARK: Who someone is (/whois)
+
+    /// What /whois says of someone: their name, if they have one, their Matrix ID, and where
+    /// they stand in the room.
+    static func whoIs(_ userID: String, name: String?, standing: String) -> String {
+        let shown = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return (shown.isEmpty || shown == userID ? [userID, standing] : [shown, userID, standing])
+            .joined(separator: " · ")
+    }
+
+    /// Where someone stands in the room, by their membership: its owner, an admin or a moderator
+    /// (with their power level), a member (with theirs, if it's not 0), invited, asking to join,
+    /// gone, or banned (and why, if the ban said). No membership: never in it.
+    static func standing(_ membership: MembershipState?, role: RoomMemberRole = .user,
+                         powerLevel: PowerLevel = .value(value: 0), reason: String? = nil) -> String {
+        let level: Int64? = if case .value(let value) = powerLevel { value } else { nil }
+        let atLevel = level.map { " (power level \($0))" } ?? ""
+        switch membership {
+        case .join:
+            switch role {
+            case .creator: return "Owner of this room"
+            case .administrator: return "Admin in this room" + atLevel
+            case .moderator: return "Moderator in this room" + atLevel
+            case .user: return "Member of this room" + (level == 0 ? "" : atLevel)
+            }
+        case .invite: return "Invited to this room"
+        case .knock: return "Asking to join this room"
+        case .leave: return "No longer in this room"
+        case .ban:
+            let why = reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return "Banned from this room" + (why.isEmpty ? "" : ": \(why)")
+        case .custom, nil: return "Not in this room"
         }
     }
 

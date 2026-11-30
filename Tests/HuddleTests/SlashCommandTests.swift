@@ -74,6 +74,35 @@ final class SlashCommandTests: XCTestCase {
         XCTAssertEqual(succeeds("/nick Alex"), .setDisplayName("Alex"))
         XCTAssertEqual(succeeds("/msg @alex:example.org"), .message(userID: "@alex:example.org", text: nil))
         XCTAssertEqual(succeeds("/msg @alex:example.org hi there"), .message(userID: "@alex:example.org", text: "hi there"))
+        XCTAssertEqual(succeeds("/ban @alex:example.org"), .ban(userID: "@alex:example.org", reason: nil))
+        XCTAssertEqual(succeeds("/ban @alex:example.org spamming links"),
+                       .ban(userID: "@alex:example.org", reason: "spamming links"))
+        XCTAssertTrue(fails("/ban"))
+        XCTAssertEqual(succeeds("/unban @alex:example.org"), .unban(userID: "@alex:example.org"))
+        XCTAssertTrue(fails("/unban @alex:example.org sorry"))
+        XCTAssertEqual(succeeds("/whois @alex:example.org"), .whois(userID: "@alex:example.org"))
+        XCTAssertTrue(fails("/whois alex"))
+    }
+
+    /// What /whois says: who, and where they stand in the room.
+    func testWhoIs() {
+        XCTAssertEqual(SlashCommand.whoIs("@bob:example.org", name: "Bob Lee",
+                                          standing: SlashCommand.standing(.join, role: .moderator, powerLevel: .value(value: 50))),
+                       "Bob Lee · @bob:example.org · Moderator in this room (power level 50)")
+        // No name, or only the ID as one: the ID once.
+        XCTAssertEqual(SlashCommand.whoIs("@bob:example.org", name: nil, standing: "Not in this room"),
+                       "@bob:example.org · Not in this room")
+        XCTAssertEqual(SlashCommand.whoIs("@bob:example.org", name: "@bob:example.org", standing: "x"), "@bob:example.org · x")
+        XCTAssertEqual(SlashCommand.standing(.join, role: .creator, powerLevel: .infinite), "Owner of this room")
+        XCTAssertEqual(SlashCommand.standing(.join, role: .administrator, powerLevel: .value(value: 100)),
+                       "Admin in this room (power level 100)")
+        XCTAssertEqual(SlashCommand.standing(.join), "Member of this room")
+        XCTAssertEqual(SlashCommand.standing(.join, powerLevel: .value(value: 10)), "Member of this room (power level 10)")
+        XCTAssertEqual(SlashCommand.standing(.invite), "Invited to this room")
+        XCTAssertEqual(SlashCommand.standing(.leave), "No longer in this room")
+        XCTAssertEqual(SlashCommand.standing(.ban, reason: " spamming "), "Banned from this room: spamming")
+        XCTAssertEqual(SlashCommand.standing(.ban), "Banned from this room")
+        XCTAssertEqual(SlashCommand.standing(nil), "Not in this room")
     }
 
     func testRoomAddresses() {
@@ -108,6 +137,9 @@ final class SlashCommandTests: XCTestCase {
         // Those this account may not use are left out.
         XCTAssertEqual(SlashCommand.matching("o", allowed: { $0 != .roles }), [])
         XCTAssertEqual(SlashCommand.matching("o"), [.op])
+        XCTAssertEqual(SlashCommand.matching("u"), [.unflip, .unban])
+        XCTAssertEqual(SlashCommand.matching("u", allowed: { $0 != .ban }), [.unflip])
+        XCTAssertEqual(SlashCommand.matching("w"), [.whois])
     }
 
     // MARK: What's sent

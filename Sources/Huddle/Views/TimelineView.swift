@@ -2127,6 +2127,45 @@ struct TimelineView: View {
         case .remove(let userID, let reason):
             runCommand("Couldn’t remove \(userID).") { try await timeline.room.kickUser(userId: userID, reason: reason) }
             return
+        case .ban(let userID, let reason):
+            pendingCommand = .ban(userID: userID, reason: reason, room: timeline.room.displayName() ?? "this room")
+            keepCommand()
+            return
+        case .unban(let userID):
+            let room = timeline.room
+            runCommand("Couldn’t unban \(userID).") {
+                // Said plainly, rather than as the server says it ("membership=leave").
+                if let member = try? await room.member(userId: userID), member.membership != .ban {
+                    throw SlashCommand.Problem(message: "They aren’t banned from this room.")
+                }
+                try await room.unbanUser(userId: userID, reason: nil)
+            }
+            return
+        case .whois(let userID):
+            let room = timeline.room
+            runCommand("") {
+                let standing: String
+                let name: String?
+                if let member = try? await room.member(userId: userID) {
+                    // Someone who has left has no name in the room: their own, then.
+                    if let shown = member.displayName {
+                        name = shown
+                    } else {
+                        name = try? await account?.profile(of: userID).displayName
+                    }
+                    standing = SlashCommand.standing(member.membership, role: member.suggestedRoleForPowerLevel,
+                                                     powerLevel: member.powerLevel, reason: member.membershipChangeReason)
+                } else {
+                    // Never in the room: whoever has the ID, if anyone does.
+                    guard let account else { return }
+                    if await account.userExists(userID) == false { throw AccountSession.AddressError.nobody(userID) }
+                    name = (try? await account.profile(of: userID))?.displayName
+                    standing = SlashCommand.standing(nil)
+                }
+                commandNotice = CommandNotice(text: SlashCommand.whoIs(userID, name: name, standing: standing),
+                                              isProblem: false, draft: "")
+            }
+            return
         case .setPowerLevel(let userID, let level):
             keepCommand()
             askOrSetPowerLevel(level, for: userID)
@@ -2185,7 +2224,8 @@ struct TimelineView: View {
                     draft = typed
                     composedMentions = mentions
                 }
-                commandNotice = CommandNotice(text: "\(failure) \(error.actionMessage)", draft: draft)
+                commandNotice = CommandNotice(text: failure.isEmpty ? error.actionMessage : "\(failure) \(error.actionMessage)",
+                                              draft: draft)
             }
         }
     }
@@ -2230,6 +2270,9 @@ struct TimelineView: View {
             runCommand("Couldn’t leave the room.") { try await account?.leave(roomID: roomID) }
         case .role(let userID, let level, _):
             setPowerLevel(level, for: userID)
+        case .ban(let userID, let reason, _):
+            let room = timeline.room
+            runCommand("Couldn’t ban \(userID).") { try await room.banUser(userId: userID, reason: reason) }
         }
     }
 
@@ -3101,12 +3144,14 @@ private struct CommandNotice: Equatable {
 private enum PendingCommand: Equatable {
     case leave(name: String)
     case role(userID: String, level: Int64, isOwnAccount: Bool)
+    case ban(userID: String, reason: String?, room: String)
 
     var question: String {
         switch self {
         case .leave(let name): "Leave “\(name)”?"
         case .role(let userID, let level, let isOwnAccount):
             isOwnAccount ? "Lower Your Own Power Level to \(level)?" : "Give \(userID) Your Power Level (\(level))?"
+        case .ban(let userID, _, let room): "Ban \(userID) from “\(room)”?"
         }
     }
 
@@ -3114,6 +3159,7 @@ private enum PendingCommand: Equatable {
         switch self {
         case .leave: "Leave"
         case .role(_, _, let isOwnAccount): isOwnAccount ? "Lower It" : "Give It"
+        case .ban: "Ban"
         }
     }
 
@@ -3123,6 +3169,7 @@ private enum PendingCommand: Equatable {
         case .role(_, _, let isOwnAccount):
             isOwnAccount ? "You won’t be able to raise it again yourself."
                 : "You won’t be able to lower it again: nobody can change the power level of someone at their own."
+        case .ban: "They’ll be removed, and can’t come back, or be invited, until they’re unbanned (/unban)."
         }
     }
 }
