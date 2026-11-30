@@ -49,6 +49,8 @@ private struct RoomInfoContent: View {
     @State private var showsAllMembers = false
     /// Someone about to be taken out of the room, or have their invitation withdrawn.
     @State private var removing: RoomDetails.Member?
+    /// Someone about to be ignored.
+    @State private var ignoring: IgnoreRequest?
     /// In a direct chat, giving the person a name of the user's own (ContactNames.swift), in
     /// the header where their name is.
     @State private var isNaming = false
@@ -131,6 +133,7 @@ private struct RoomInfoContent: View {
         } message: {
             Text("You’ll stop getting its messages, and may need an invitation to come back.")
         }
+        .ignoreQuestion($ignoring, account: account)
         .confirmationDialog(removalQuestion, isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
         ), presenting: removing) { member in
@@ -507,7 +510,9 @@ private struct RoomInfoContent: View {
                                 ? { account.verify(person: member.userID, name: member.name) } : nil,
                               roles: details.roleChoices(for: member),
                               setRole: { choose($0, for: member) },
-                              remove: details.canRemove(member) ? { removing = member } : nil)
+                              remove: details.canRemove(member) ? { removing = member } : nil,
+                              isIgnored: account.isIgnoring(member.userID),
+                              ignore: member.userID == account.userID ? nil : { ignoreOrNot(member) })
                 }
                 // Where each of them stands, asking the server about anyone this Mac doesn't keep
                 // track of, so it shows in an unencrypted room too.
@@ -530,6 +535,16 @@ private struct RoomInfoContent: View {
         return removing.isInvited
             ? "Withdraw \(removing.name)’s invitation?"
             : "Remove \(removing.name) from “\(details.name)”?"
+    }
+
+    /// Ignoring someone asks first; no longer ignoring them doesn't.
+    private func ignoreOrNot(_ member: RoomDetails.Member) {
+        guard account.isIgnoring(member.userID) else {
+            ignoring = IgnoreRequest(userID: member.userID, name: member.name)
+            return
+        }
+        let account = account
+        FailureAlert.run("Couldn’t stop ignoring \(member.name).") { try await account.unignore(member.userID) }
     }
 
     private func remove(_ member: RoomDetails.Member) {
@@ -606,6 +621,10 @@ private struct MemberRow: View {
     let setRole: (RoomDetails.RoleChoice) -> Void
     /// Set when this account may take them out of the room, or withdraw their invitation.
     let remove: (() -> Void)?
+    /// Whether this account ignores them (IgnoredPeople.swift).
+    let isIgnored: Bool
+    /// Ignoring them, asking first, or no longer; nil for this account itself.
+    let ignore: (() -> Void)?
     @State private var isHovering = false
     @State private var anchor = MenuAnchor()
     /// Giving them a name of the user's own, in place of theirs in the row, as Finder renames a
@@ -615,6 +634,7 @@ private struct MemberRow: View {
     @FocusState private var nameFocused: Bool
 
     private var removeTitle: String { member.isInvited ? "Withdraw Invitation…" : "Remove from \(noun)…" }
+    private var ignoreTitle: String { isIgnored ? "Stop Ignoring" : "Ignore \(member.name)…" }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -657,6 +677,8 @@ private struct MemberRow: View {
                 Group {
                     if member.isInvited {
                         tag("Invited", color: .secondary)
+                    } else if isIgnored {
+                        tag("Ignored", color: .secondary)
                     } else if let role = member.role {
                         tag(role, color: .accentColor)
                     }
@@ -680,6 +702,9 @@ private struct MemberRow: View {
             }
             if let verify {
                 Button("Verify \(member.name)…", action: verify)
+            }
+            if let ignore {
+                Button(ignoreTitle, action: ignore)
             }
             if roles != nil || remove != nil { Divider() }
             if let roles {
@@ -705,6 +730,9 @@ private struct MemberRow: View {
             if let verify {
                 Button("Verify \(member.name)", action: verify)
             }
+            if let ignore {
+                Button(ignoreTitle.replacingOccurrences(of: "…", with: ""), action: ignore)
+            }
             ForEach(roles?.filter { $0.isAllowed && !$0.isCurrent } ?? []) { choice in
                 Button("Make \(choice.title)") { setRole(choice) }
             }
@@ -714,7 +742,7 @@ private struct MemberRow: View {
         }
     }
 
-    private var hasActions: Bool { roles != nil || remove != nil || verify != nil || canName }
+    private var hasActions: Bool { roles != nil || remove != nil || verify != nil || canName || ignore != nil }
 
     /// Anyone but the user can be given a name of their own.
     private var canName: Bool { member.userID != account.userID }
@@ -781,6 +809,9 @@ private struct MemberRow: View {
         }
         if let verify {
             menu.addItem(ClosureMenuItem(title: "Verify \(member.name)…", handler: verify))
+        }
+        if let ignore {
+            menu.addItem(ClosureMenuItem(title: ignoreTitle, handler: ignore))
         }
         if roles != nil || remove != nil { menu.addItem(.separator()) }
         if let roles {

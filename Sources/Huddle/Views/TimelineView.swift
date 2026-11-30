@@ -95,6 +95,8 @@ struct TimelineView: View {
     @State private var returnsToNewest = false
     /// The message the user has asked to delete, while they confirm.
     @State private var pendingDeletion: MessageRow?
+    /// Someone about to be ignored, from one of their messages' menu.
+    @State private var pendingIgnore: IgnoreRequest?
     /// The message being forwarded, while the room picker is open.
     @State private var forwarding: ForwardRequest?
     /// Whether the pinned banner slides in or out when it comes or goes: not while the room is
@@ -272,7 +274,8 @@ struct TimelineView: View {
                                                                 },
                                                                 edit: { startEdit($0) },
                                                                 delete: { askToDelete($0) },
-                                                                forward: { startForward($0) }),
+                                                                forward: { startForward($0) },
+                                                                ignore: { pendingIgnore = IgnoreRequest(userID: $0.sender, name: $0.senderName) }),
                                         isHighlighted: row.id == highlightedRow,
                                         editingItem: editTarget?.itemID,
                                         searchingFor: searchingFor,
@@ -729,6 +732,7 @@ struct TimelineView: View {
         } message: { _ in
             Text("It will be removed for everyone in the room. This can’t be undone.")
         }
+        .ignoreQuestion($pendingIgnore, account: account)
         .sheet(item: $forwarding) { request in
             if let account {
                 ForwardSheet(account: account, request: request)
@@ -2059,7 +2063,9 @@ struct TimelineView: View {
         Task {
             do {
                 var userIDs: [String] = []
-                if let iterator = try? await room.members() {
+                if command.pool == .ignored {
+                    userIDs = account?.ignoredUserIDs ?? []
+                } else if let iterator = try? await room.members() {
                     while let chunk = iterator.nextChunk(chunkSize: 500) {
                         userIDs += chunk.filter { command.pool.includes($0.membership) }.map(\.userId)
                     }
@@ -2145,6 +2151,23 @@ struct TimelineView: View {
                     throw SlashCommand.Problem(message: "They aren’t banned from this room.")
                 }
                 try await room.unbanUser(userId: userID, reason: nil)
+            }
+            return
+        case .ignore(let userID):
+            runCommand("Couldn’t ignore \(userID).") {
+                guard let account else { return }
+                if account.isIgnoring(userID) { throw SlashCommand.Problem(message: "You’re ignoring them already.") }
+                try await account.ignore(userID)
+                commandNotice = CommandNotice(text: "You’re ignoring \(userID). Settings ▸ Ignored lists everyone you ignore.",
+                                              isProblem: false, draft: "")
+            }
+            return
+        case .unignore(let userID):
+            runCommand("Couldn’t stop ignoring \(userID).") {
+                guard let account else { return }
+                guard account.isIgnoring(userID) else { throw SlashCommand.Problem(message: "You aren’t ignoring them.") }
+                try await account.unignore(userID)
+                commandNotice = CommandNotice(text: "You’re no longer ignoring \(userID).", isProblem: false, draft: "")
             }
             return
         case .whois(let userID):
@@ -2596,7 +2619,13 @@ private struct MessageView: View {
         var remove: [MessageMenuItem] = []
         if canDelete { remove.append(.init(message.isOwn ? "Delete…" : "Remove…") { actions.delete(message) }) }
 
-        return [respond, change, share, remove].filter { !$0.isEmpty }
+        // Whoever sent it, rather than the message.
+        var sender: [MessageMenuItem] = []
+        if !message.isOwn, message.sendState == nil {
+            sender.append(.init("Ignore \(message.senderName)…") { actions.ignore(message) })
+        }
+
+        return [respond, change, share, remove, sender].filter { !$0.isEmpty }
     }
 
     /// Your own messages, if the room lets you; anyone's, if you are a moderator here.

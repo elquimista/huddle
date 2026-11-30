@@ -75,6 +75,9 @@ final class MessageSearch {
     /// False once the server has said it doesn't search messages; then only this Mac's
     /// index is searched.
     private(set) var serverSearches = true
+    /// The people the account ignores: what they've said is left out, as it is from the rooms.
+    /// (This Mac's index may have it from before they were ignored.)
+    var ignoredSenders: Set<String> = []
 
     // This Mac's index: every room's results, newest first.
     private var localHits: [SearchHit] = []
@@ -107,7 +110,7 @@ final class MessageSearch {
         var seen = Set<String>()
         // This Mac's version first: the SDK has resolved its sender and content.
         let merged = (local + serverHits)
-            .filter { seen.insert($0.eventID).inserted }
+            .filter { !ignoredSenders.contains($0.sender) && seen.insert($0.eventID).inserted }
             .sorted { $0.date > $1.date }
         var cutoff: Date?
         if localStarted, !localEnded, let oldest = localHits.last?.date { cutoff = oldest }

@@ -11,7 +11,7 @@ enum SlashCommand: String, CaseIterable, Identifiable {
     // Changing the room
     case topic, roomname, invite, join, leave, remove, ban, unban, op, deop
     // Yourself, and others
-    case nick, msg, whois
+    case nick, msg, whois, ignore, unignore
 
     var id: String { rawValue }
 
@@ -33,7 +33,7 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         case .shrug, .tableflip, .unflip, .lenny: "[<message>]"
         case .topic: "[<topic>]"
         case .roomname: "<name>"
-        case .invite, .deop, .unban, .whois: "<user-id>"
+        case .invite, .deop, .unban, .whois, .ignore, .unignore: "<user-id>"
         case .join: "<room-address>"
         case .leave: ""
         case .remove, .ban: "<user-id> [<reason>]"
@@ -64,6 +64,8 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         case .nick: "Changes your display name"
         case .msg: "Opens a direct chat with someone, sending a message if given"
         case .whois: "Shows who someone is, and where they stand in the room"
+        case .ignore: "Hides someone’s messages and invitations from you, everywhere"
+        case .unignore: "Stops ignoring someone"
         }
     }
 
@@ -96,7 +98,9 @@ enum SlashCommand: String, CaseIterable, Identifiable {
 
     /// Whether what's typed after it starts with someone's Matrix ID, which a mention picked
     /// from the suggestions stands for.
-    var takesUserID: Bool { [.invite, .remove, .ban, .unban, .op, .deop, .msg, .whois].contains(self) }
+    var takesUserID: Bool {
+        [.invite, .remove, .ban, .unban, .op, .deop, .msg, .whois, .ignore, .unignore].contains(self)
+    }
 
     // MARK: Reading what's typed
 
@@ -173,12 +177,15 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         case setDisplayName(String)
         case message(userID: String, text: String?)
         case whois(userID: String)
+        case ignore(userID: String)
+        case unignore(userID: String)
 
         /// The person it's for, as typed: a Matrix ID, or a username to look up first.
         var person: String? {
             switch self {
             case .invite(let userID), .remove(let userID, _), .ban(let userID, _), .unban(let userID),
-                 .setPowerLevel(let userID, _), .message(let userID, _), .whois(let userID): userID
+                 .setPowerLevel(let userID, _), .message(let userID, _), .whois(let userID),
+                 .ignore(let userID), .unignore(let userID): userID
             default: nil
             }
         }
@@ -193,6 +200,8 @@ enum SlashCommand: String, CaseIterable, Identifiable {
             case .setPowerLevel(_, let level): .setPowerLevel(userID: userID, level: level)
             case .message(_, let text): .message(userID: userID, text: text)
             case .whois: .whois(userID: userID)
+            case .ignore: .ignore(userID: userID)
+            case .unignore: .unignore(userID: userID)
             default: self
             }
         }
@@ -239,7 +248,7 @@ enum SlashCommand: String, CaseIterable, Identifiable {
                 return problem("Type a room’s address after /join, like /join #room:\(ownServer).")
             }
             return .success(.join(address: address))
-        case .invite, .deop, .unban, .whois:
+        case .invite, .deop, .unban, .whois, .ignore, .unignore:
             guard words.count == 1, Self.isPerson(words[0]) else {
                 return problem("Type someone’s username or Matrix ID after /\(rawValue), like /\(rawValue) someone"
                                + " or /\(rawValue) @someone:\(ownServer).")
@@ -249,6 +258,8 @@ enum SlashCommand: String, CaseIterable, Identifiable {
             case .invite: .invite(userID: userID)
             case .unban: .unban(userID: userID)
             case .whois: .whois(userID: userID)
+            case .ignore: .ignore(userID: userID)
+            case .unignore: .unignore(userID: userID)
             default: .setPowerLevel(userID: userID, level: nil)
             }
             return .success(action)
@@ -323,17 +334,19 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         String(typed.drop { $0 == "@" }).lowercased()
     }
 
-    /// Whom a username is looked for among, in the room: those in it (joined, or invited) for
+    /// Whom a username is looked for among: in the room, those in it (joined, or invited) for
     /// what acts on someone there; anyone it has had, for /invite (someone who left, say),
-    /// /ban, /msg and /whois; those banned from it, for /unban.
+    /// /ban, /msg, /whois and /ignore; those banned from it, for /unban. For /unignore, those
+    /// this account ignores.
     enum Pool {
-        case present, known, banned
+        case present, known, banned, ignored
 
         func includes(_ membership: MembershipState) -> Bool {
             switch self {
             case .present: membership == .join || membership == .invite
             case .known: true
             case .banned: membership == .ban
+            case .ignored: false
             }
         }
     }
@@ -342,6 +355,7 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         switch self {
         case .remove, .op, .deop: .present
         case .unban: .banned
+        case .unignore: .ignored
         default: .known
         }
     }
@@ -349,7 +363,7 @@ enum SlashCommand: String, CaseIterable, Identifiable {
     /// Whether a username nobody in the room has may be someone on this account's server, if
     /// it says they exist: for asking someone in, or after them. Not for acting on someone: a
     /// guess at who to remove, ban or give power to isn't worth the risk.
-    var looksBeyondRoom: Bool { [.invite, .msg, .whois].contains(self) }
+    var looksBeyondRoom: Bool { [.invite, .msg, .whois, .ignore].contains(self) }
 
     /// Who a username is, among these people: the one whose Matrix ID it begins (whatever their
     /// server), or those it could be, or nobody. Never by display name, which anyone can take.
@@ -381,7 +395,11 @@ enum SlashCommand: String, CaseIterable, Identifiable {
             let list = shown.count > 1 ? shown.dropLast().joined(separator: ", ") + " or " + shown.last! : shown.joined()
             return Problem(message: "“\(name)” could be \(list). Type the one you mean in full.")
         default:
-            let place = pool == .banned ? "banned from this room" : "in this room"
+            let place = switch pool {
+            case .banned: "banned from this room"
+            case .ignored: "you’re ignoring"
+            default: "in this room"
+            }
             return Problem(message: "Nobody \(place) has the username “\(name)”. Type their full Matrix ID.")
         }
     }
