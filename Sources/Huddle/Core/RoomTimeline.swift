@@ -1744,6 +1744,7 @@ struct TimelinePermissions: Equatable {
     var canRename = false
     var canInvite = false
     var canRemove = false
+    var canBan = false
     var canChangeRoles = false
 
     init() {}
@@ -1756,6 +1757,7 @@ struct TimelinePermissions: Equatable {
         canRename = levels.canOwnUserSendState(stateEvent: .roomName)
         canInvite = levels.canOwnUserInvite()
         canRemove = levels.canOwnUserKick()
+        canBan = levels.canOwnUserBan()
         canChangeRoles = levels.canOwnUserSendState(stateEvent: .roomPowerLevels)
     }
 
@@ -1765,6 +1767,7 @@ struct TimelinePermissions: Equatable {
         case .name: canRename
         case .invite: canInvite
         case .remove: canRemove
+        case .ban: canBan
         case .roles: canChangeRoles
         }
     }
