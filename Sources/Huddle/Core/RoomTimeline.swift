@@ -528,6 +528,17 @@ final class RoomTimeline {
                 }
             }
             for await diffs in stream {
+                // Started over (the SDK empties every room's kept history when the people this
+                // account ignores change): its start, if it had been reached, is gone with the
+                // rest, so its history is to be asked for again, the view told as a request
+                // ends; and the messages replies answer, fetched before, are to be fetched
+                // again. (A timeline kept from an earlier visit stayed empty otherwise, and
+                // quotes stayed loading.)
+                if diffs.contains(where: { $0.diff.startsOver }) {
+                    hasMoreHistory = true
+                    historyRequests += 1
+                    requestedReplyDetails.removeAll()
+                }
                 for diff in diffs { items.apply(diff.diff) }
                 rebuildRows()
                 refreshNameColors()

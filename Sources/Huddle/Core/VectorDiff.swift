@@ -15,6 +15,14 @@ enum VectorDiff<T> {
     case truncate(Int)
     case reset([T])
 
+    /// Whether the list starts over: emptied, or put in place of what it was.
+    var startsOver: Bool {
+        switch self {
+        case .clear, .reset: true
+        default: false
+        }
+    }
+
     func mapValues<U>(_ transform: (T) -> U) -> VectorDiff<U> {
         switch self {
         case .append(let values): return .append(values.map(transform))
