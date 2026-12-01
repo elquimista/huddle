@@ -238,7 +238,7 @@ final class PastedTextTests: XCTestCase {
         pasteboard.clearContents()
         pasteboard.setData(text.rtf(from: NSRange(location: 0, length: text.length), documentAttributes: [:]), forType: .rtf)
         pasteboard.setString("Bold link code", forType: .string)
-        CopyWithoutColours.takeColoursOut(of: pasteboard)
+        CopiedSelection.tidy(pasteboard)
 
         XCTAssertEqual(pasteboard.string(forType: .string), "Bold link code")
         let copied = try XCTUnwrap(pasteboard.data(forType: .rtf).flatMap { NSAttributedString(rtf: $0, documentAttributes: nil) })
@@ -251,6 +251,32 @@ final class PastedTextTests: XCTestCase {
         XCTAssertTrue((copied.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) == true)
         XCTAssertNotNil(copied.attribute(.link, at: 6, effectiveRange: nil))
         XCTAssertTrue((copied.attribute(.font, at: 11, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits.contains(.monoSpace) == true)
+    }
+
+    /// Text selected and copied says what it says, not how it's drawn: no quote bars, lists
+    /// hanging from their bullets, mentions their names alone (French spacing left as it is).
+    @MainActor func testCopiedSelectionIsTidied() throws {
+        let drawn = "Hi \u{202F}@Bob\u{202F}, see\n•  one\n    •  nested\n12. twelfth\n▎ A quote\n▎ ▎ deeper\n"
+            + "\u{202F}Spoiler\u{202F} hidden\n«\u{202F}oui\u{202F}»"
+        XCTAssertEqual(CopiedSelection.tidied(drawn),
+                       "Hi @Bob, see\n•  one\n    •  nested\n12. twelfth\n> A quote\n> > deeper\nSpoiler hidden\n«\u{202F}oui\u{202F}»")
+
+        let text = NSMutableAttributedString(string: drawn)
+        let spoiler = (drawn as NSString).range(of: "Spoiler")
+        text.addAttribute(.link, value: Spoiler.link(0), range: spoiler)
+        let tidy = CopiedSelection.tidied(text)
+        XCTAssertEqual(tidy.string, "Hi @Bob, see\n•\tone\n•\tnested\n12.\ttwelfth\nA quote\ndeeper\nSpoiler hidden\n«\u{202F}oui\u{202F}»")
+        func indents(of line: String) -> (CGFloat, CGFloat)? {
+            let at = (tidy.string as NSString).range(of: line).location
+            guard let style = tidy.attribute(.paragraphStyle, at: at, effectiveRange: nil) as? NSParagraphStyle else { return nil }
+            return (style.firstLineHeadIndent, style.headIndent)
+        }
+        XCTAssertTrue(indents(of: "•\tone").map { $0 == (0, 22) } ?? false)
+        XCTAssertTrue(indents(of: "•\tnested").map { $0 == (24, 46) } ?? false)
+        XCTAssertTrue(indents(of: "A quote").map { $0 == (18, 18) } ?? false)
+        XCTAssertTrue(indents(of: "deeper").map { $0 == (36, 36) } ?? false)
+        XCTAssertNil(indents(of: "Hi @Bob"))
+        XCTAssertNil(tidy.attribute(.link, at: (tidy.string as NSString).range(of: "Spoiler").location, effectiveRange: nil))
     }
 
     /// A message copied in Huddle pastes back as it was written, its mention a mention.
