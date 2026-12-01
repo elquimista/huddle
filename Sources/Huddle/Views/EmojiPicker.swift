@@ -91,10 +91,10 @@ struct EmojiPicker: View {
                                 cells(recentChoices, in: "Recently Used")
                             } header: { header("Recently Used") }
                         }
-                        ForEach(custom.packs) { pack in
+                        ForEach(custom.packs.flatMap { $0.sections(of: $0.emoticons) }) { section in
                             Section {
-                                cells(pack.emoticons.map(EmojiChoice.custom), in: "pack " + pack.id)
-                            } header: { header(pack.name) }
+                                cells(section.pictures.map(EmojiChoice.custom), in: "pack " + section.id)
+                            } header: { header(section.title) }
                         }
                         ForEach(EmojiCatalog.sections) { section in
                             Section { cells(section.entries, in: section.title) } header: { header(section.title) }

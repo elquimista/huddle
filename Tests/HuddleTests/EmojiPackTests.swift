@@ -38,8 +38,10 @@ final class EmojiPackTests: XCTestCase {
         let pack = try XCTUnwrap(EmojiPack(id: "!r|", json: #"{"images": {"a": {"url": "mxc://a/a"}}}"#, name: "General"))
         XCTAssertEqual(pack.name, "General")
         XCTAssertEqual(pack.emoticons.map(\.shortcode), ["a"])
-        // Only for stickers, the set as a whole: nothing to write with.
-        XCTAssertNil(EmojiPack(id: "x", json: #"{"pack": {"usage": ["sticker"]}, "images": {"a": {"url": "mxc://a/a"}}}"#, name: "x"))
+        // Only for stickers, the set as a whole: nothing to write with, but stickers to send.
+        let stickers = EmojiPack(id: "x", json: #"{"pack": {"usage": ["sticker"]}, "images": {"a": {"url": "mxc://a/a"}}}"#, name: "x")
+        XCTAssertEqual(stickers?.emoticons.count, 0)
+        XCTAssertEqual(stickers?.stickers.map(\.shortcode), ["a"])
         XCTAssertNil(EmojiPack(id: "x", json: "{}", name: "x"))
     }
 

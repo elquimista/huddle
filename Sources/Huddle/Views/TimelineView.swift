@@ -1249,6 +1249,11 @@ struct TimelineView: View {
                             if emojiQuery?.count == 2 { timeline.refreshEmoticons() }
                             noteTyping()
                         }
+                    ComposerEmojiButton(emoticons: timeline.emoticons(), media: media, allowsStickers: editTarget == nil,
+                                        insert: insertEmoji,
+                                        sendSticker: { sendSticker($0, proxy) },
+                                        addStickers: { account?.sheet = .emojiSet },
+                                        refresh: timeline.refreshEmoticons)
                 }
                 .modifier(ComposerField())
                 }
@@ -2412,6 +2417,37 @@ struct TimelineView: View {
             let room = timeline.room
             runCommand("Couldn’t ban \(userID).") { try await room.banUser(userId: userID, reason: reason) }
         }
+    }
+
+    /// Puts an emoji picked from the emoji button where the cursor is (or was, last time the
+    /// field had the keyboard): itself, or a custom one's name in colons, after a space if it
+    /// follows a letter or digit, where it wouldn't be read as one.
+    private func insertEmoji(_ key: String) {
+        let length = (draft as NSString).length
+        var range = composerEditor.flatMap { $0.string == draft ? $0.selectedRange() : nil }
+            ?? composerSelection ?? account?.composerSelections[draftKey] ?? NSRange(location: length, length: 0)
+        if NSMaxRange(range) > length { range = NSRange(location: length, length: 0) }
+        var text = key
+        if key.hasPrefix("mxc://") {
+            guard let emoticon = timeline.emoticons().emoticon(forURL: key) else { return }
+            text = emoticon.code
+            if range.location > 0, let before = (draft as NSString).substring(with: NSRange(location: range.location - 1, length: 1)).first,
+               before.isLetter || before.isNumber {
+                text = " " + text
+            }
+        }
+        replaceInDraft(range, with: text)
+        composerFocused = true
+    }
+
+    /// Sends a sticker picked from the emoji button: as a reply, if one is being written.
+    private func sendSticker(_ sticker: Emoticon, _ proxy: ScrollViewProxy) {
+        let replyTo = replyTarget?.eventID
+        replyTarget = nil
+        scrollToBottom(proxy)
+        Task { await timeline.sendSticker(sticker, replyTo: replyTo) }
+        if timeline.focusedEvent != nil { room?.returnToLive() }
+        composerFocused = true
     }
 
     private func replaceInDraft(_ range: NSRange, with replacement: String) {

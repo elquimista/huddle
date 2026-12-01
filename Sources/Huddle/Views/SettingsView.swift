@@ -866,6 +866,7 @@ private struct AccountsSettingsTab: View {
                 ForEach(store.accounts) { account in
                     AccountSettingsRow(account: account,
                                        editProfile: { accountToEdit = account },
+                                       customEmoji: { showCustomEmoji(of: account) },
                                        changePassword: { accountToChangePassword = account },
                                        devices: { accountForDevices = account },
                                        verify: { accountToVerify = account },
@@ -917,6 +918,16 @@ extension AccountsSettingsTab {
         NSApp.windows.first { $0 !== settings && $0.isVisible && $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
         settings?.close()
     }
+
+    /// The account's custom emoji, in the main window, as for adding an account: the grid of
+    /// them is taller than this window.
+    private func showCustomEmoji(of account: AccountSession) {
+        let settings = NSApp.keyWindow
+        store.selectedID = account.id
+        account.sheet = .emojiSet
+        NSApp.windows.first { $0 !== settings && $0.isVisible && $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
+        settings?.close()
+    }
 }
 
 /// An account: who it is, whether this Mac is a trusted session of it, and in its menu,
@@ -924,6 +935,7 @@ extension AccountsSettingsTab {
 private struct AccountSettingsRow: View {
     let account: AccountSession
     let editProfile: () -> Void
+    let customEmoji: () -> Void
     let changePassword: () -> Void
     let devices: () -> Void
     let verify: () -> Void
@@ -991,6 +1003,7 @@ private struct AccountSettingsRow: View {
         AccountMenu.sections(for: account, actions: AccountMenu.Actions(
             label: { accountToLabel = account },
             editProfile: editProfile,
+            customEmoji: customEmoji,
             changePassword: changePassword,
             devices: devices,
             verify: verify,

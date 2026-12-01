@@ -25,6 +25,7 @@ enum AccountMenu {
     struct Actions {
         let label: () -> Void
         let editProfile: () -> Void
+        let customEmoji: () -> Void
         let changePassword: () -> Void
         let devices: () -> Void
         let verify: () -> Void
@@ -50,6 +51,7 @@ enum AccountMenu {
              },
              AccountMenuItem("Label…", action: actions.label)],
             [AccountMenuItem("Edit Profile…", action: actions.editProfile),
+             AccountMenuItem("Custom Emoji…", action: actions.customEmoji),
              account.signsInWithOAuth
                 ? AccountMenuItem("Manage Account…") { openAccountPage(of: account) }
                 : AccountMenuItem("Change Password…", action: actions.changePassword),

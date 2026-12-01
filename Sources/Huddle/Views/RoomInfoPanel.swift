@@ -108,6 +108,8 @@ private struct RoomInfoContent: View {
                 Divider()
                 mediaRow
                 Divider()
+                emojiRow
+                Divider()
                 members
                 Divider()
                 Button(role: .destructive) {
@@ -455,6 +457,17 @@ private struct RoomInfoContent: View {
     private var mediaRow: some View {
         pageRow("Media and Files", systemImage: "photo.on.rectangle.angled", detail: nil,
                 help: "Images, videos, audio, PDFs and other files sent in this \(noun.lowercased())", action: showMedia)
+    }
+
+    /// To the room's custom emoji and stickers, with how many there are.
+    private var emojiRow: some View {
+        let count = (account.roomEmojiPacks[details.roomID] ?? []).reduce(0) {
+            $0 + Set(($1.emoticons + $1.stickers).map(\.url)).count
+        }
+        return pageRow("Custom Emoji", systemImage: "face.smiling", detail: count > 0 ? "\(count)" : nil,
+                       help: "Custom emoji and stickers kept in this \(noun.lowercased()), for everyone in it") {
+            account.sheet = .roomEmojiSets(details.roomID)
+        }
     }
 
     // MARK: Notifications
