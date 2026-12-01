@@ -59,7 +59,7 @@ struct ReplyPreview: Equatable {
                 + MessageFormatter.plainText(text: body, formatted: formatted, contactName: contactName)
         case .image(let image):
             (text, icon) = image.isSticker
-                ? ("Sticker", "face.smiling")
+                ? (Self.stickerLine(image.filename), "face.smiling")
                 : (AttachmentText.line(name: image.filename, caption: image.caption, kind: "Image"), "photo")
         case .audio(let audio):
             (text, icon) = (audio.isVoice ? "Voice message"
@@ -77,6 +77,12 @@ struct ReplyPreview: Equatable {
         case .unsupported(let description):
             text = description
         }
+    }
+
+    /// A sticker, by what it shows, beside its symbol: "Sticker" if it says nothing.
+    private static func stickerLine(_ body: String) -> String {
+        let name = AttachmentText.stickerName(body)
+        return name.isEmpty ? "Sticker" : name
     }
 
     /// One line of plain text for a message's content, and an SF Symbol for what it is when it
@@ -108,7 +114,7 @@ struct ReplyPreview: Equatable {
             case .location: return ("Location", "mappin.and.ellipse")
             case .other(_, let body): return (body.replacingOccurrences(of: "\n", with: " "), nil)
             }
-        case .sticker: return ("Sticker", "face.smiling")
+        case .sticker(let body, _, _): return (stickerLine(body), "face.smiling")
         case .poll(let question, _, _, _, _, _, _): return ("Poll: \(question)", "chart.bar")
         case .redacted: return ("Message deleted", "trash")
         case .unableToDecrypt: return ("Encrypted message", "lock")

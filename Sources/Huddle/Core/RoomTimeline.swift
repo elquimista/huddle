@@ -201,7 +201,11 @@ struct ReactionPreview: Equatable {
             let plain = MessageFormatter.plainText(
                 text: text, formatted: message.html.map { FormattedBody(format: .html, body: $0) }, contactName: name)
             target = "“\(plain.prefix(60))”"
-        case .image(let image): target = image.isSticker ? "a sticker" : (image.filename.isEmpty ? "an image" : image.filename)
+        case .image(let image) where image.isSticker:
+            let name = AttachmentText.stickerName(image.filename)
+            // Its name first, where a narrow row still shows it.
+            target = name.isEmpty ? "a sticker" : "the \(name) sticker"
+        case .image(let image): target = image.filename.isEmpty ? "an image" : image.filename
         case .audio(let audio): target = audio.isVoice ? "a voice message" : audio.filename
         case .file(let file): target = file.filename
         case .attachment(_, let name): target = name
@@ -1770,7 +1774,7 @@ extension TimelineItemContent {
                     text = MessageFormatter.plainText(text: content.body, formatted: content.formatted, contactName: contactName)
                 default: text = message.isVerificationRequest ? "Verification request" : message.body
                 }
-            case .sticker: text = "Sticker"
+            case .sticker(let body, _, _): text = AttachmentText.sticker(body)
             case .poll(let question, _, _, _, _, _, _): text = "Poll: \(question)"
             case .redacted: text = "Message deleted"
             case .unableToDecrypt(let message):

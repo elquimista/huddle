@@ -146,6 +146,19 @@ final class EmojiSetEditingTests: XCTestCase {
         XCTAssertThrowsError(try EmojiImport.prepare(text, largest: 512))
     }
 
+    // MARK: A sticker in a line
+
+    /// The room list, alerts and VoiceOver say what a sticker shows, not only that it's one.
+    @MainActor func testAStickerByWhatItShows() {
+        XCTAssertEqual(AttachmentText.sticker("Party time"), "Party time sticker")
+        XCTAssertEqual(AttachmentText.sticker(" 😀\n"), "😀 sticker")
+        XCTAssertEqual(AttachmentText.sticker("  "), "Sticker")
+        // An alert has the event as sent, as the SDK gives a sticker's content nothing else.
+        XCTAssertEqual(Notifier.stickerBody(#"{"type": "m.sticker", "content": {"body": "Party time", "url": "mxc://x/a"}}"#), "Party time")
+        XCTAssertNil(Notifier.stickerBody(#"{"type": "m.room.encrypted", "content": {"ciphertext": "…"}}"#))
+        XCTAssertNil(Notifier.stickerBody("not json"))
+    }
+
     // MARK: Telegram sticker packs
 
     private let moods = """

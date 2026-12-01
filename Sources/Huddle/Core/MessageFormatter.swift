@@ -219,6 +219,20 @@ enum AttachmentText {
         let caption = caption?.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return caption.isEmpty || caption == name ? shown : "\(shown) · \(caption)"
     }
+
+    /// A sticker in a line, by what it shows (its sender's words for it: a name, or a Telegram
+    /// pack's emoji): "Party time sticker", "😀 sticker", or "Sticker" if it says nothing. Not
+    /// "Sticker: Party time", which after "Bob: " in the room list reads as a message from
+    /// someone called Sticker.
+    static func sticker(_ body: String) -> String {
+        let name = stickerName(body)
+        return name.isEmpty ? "Sticker" : "\(name) sticker"
+    }
+
+    /// What a sticker shows, in one line: empty if it says nothing.
+    static func stickerName(_ body: String) -> String {
+        body.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 /// A custom emoji (`<img data-mx-emoticon>`, from a room's or a person's own set): its picture

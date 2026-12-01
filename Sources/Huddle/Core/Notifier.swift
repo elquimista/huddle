@@ -95,7 +95,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             guard senderID != account.userID,
                   Date(timeIntervalSince1970: TimeInterval(event.timestamp()) / 1000) >= launchDate,
                   let content = try? event.content(),
-                  let text = Self.describe(content, contactName: { [account] in account.contactName(for: $0) }) else { return }
+                  let text = Self.describe(content, rawEvent: item.rawEvent,
+                                           contactName: { [account] in account.contactName(for: $0) }) else { return }
             body = NotificationSettings.showsText ? text : NotificationSettings.hiddenText
             eventID = event.eventId()
             threadRoot = item.threadId ?? event.threadRootEventId()
@@ -263,7 +264,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         ShownName.clean(item.roomInfo.displayName) ?? "Unnamed room"
     }
 
-    private static func describe(_ content: TimelineEventContent, contactName: (String) -> String?) -> String? {
+    /// - Parameter rawEvent: the event as sent, for what the SDK leaves out of `content`: what a
+    ///   sticker shows.
+    static func describe(_ content: TimelineEventContent, rawEvent: String,
+                         contactName: (String) -> String?) -> String? {
         guard case .messageLike(let content) = content else { return nil }
         switch content {
         case .roomMessage(let type, let inReplyTo):
@@ -288,11 +292,20 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             case .other(_, let body): return body
             }
         case .roomEncrypted: return "Sent an encrypted message"
-        case .sticker: return "Sent a sticker"
+        case .sticker:
+            let name = AttachmentText.stickerName(stickerBody(rawEvent) ?? "")
+            return name.isEmpty ? "Sent a sticker" : AttachmentText.sticker(name)
         case .poll(let question): return "Poll: \(question)"
         case .callInvite, .rtcNotification: return "Started a call"
         default: return nil
         }
+    }
+
+    /// A sticker's words for what it shows, from its event as sent.
+    static func stickerBody(_ rawEvent: String) -> String? {
+        guard let event = try? JSONSerialization.jsonObject(with: Data(rawEvent.utf8)) as? [String: Any],
+              let content = event["content"] as? [String: Any] else { return nil }
+        return content["body"] as? String
     }
 
     // MARK: Clearing
