@@ -263,10 +263,16 @@ final class AccountSession: Identifiable {
         didSet { if searchText != oldValue { rebuildSections() } }
     }
 
-    /// Rooms with notifications, for the account rail and Dock badge.
-    private(set) var badgeCount = 0
+    /// Rooms with notifications.
+    private(set) var roomBadgeCount = 0
     /// Rooms that need attention now: mentions, direct messages and pending invitations.
-    private(set) var urgentCount = 0
+    private(set) var roomUrgentCount = 0
+    /// What the account rail and the Dock count: rooms with notifications, and reminders come
+    /// due (`dueReminderCount`).
+    var badgeCount: Int { roomBadgeCount + dueReminderCount }
+    /// What needs attention now, counted in red: rooms that do, and reminders come due, which
+    /// were asked for.
+    var urgentCount: Int { roomUrgentCount + dueReminderCount }
 
     @PerceptionIgnored private var syncService: SyncService?
     @PerceptionIgnored private var roomListService: RoomListService?
@@ -899,11 +905,11 @@ final class AccountSession: Identifiable {
         }
     }
 
-    /// The account's badges count rooms needing attention, and invitations to spaces.
+    /// The rooms the account's badges count: those needing attention, and invitations to spaces.
     private func updateBadges() {
         let counted = allRooms.filter { !$0.isSpace || $0.isInvite }
-        badgeCount = counted.reduce(0) { $0 + ($1.isHighlighted ? 1 : 0) }
-        urgentCount = counted.reduce(0) { $0 + ($1.isUrgent ? 1 : 0) }
+        roomBadgeCount = counted.reduce(0) { $0 + ($1.isHighlighted ? 1 : 0) }
+        roomUrgentCount = counted.reduce(0) { $0 + ($1.isUrgent ? 1 : 0) }
     }
 
     /// The list of people ignored, as it is and as it changes. A change empties the rooms' kept

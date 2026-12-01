@@ -29,6 +29,14 @@ extension AccountSession {
         reminders.first { $0.eventID == eventID }
     }
 
+    /// Reminders come due and not yet done with: counted in the account's badge and the Dock's,
+    /// as they come due.
+    var dueReminderCount: Int {
+        _ = remindersCameDue
+        let now = Date()
+        return reminders.reduce(0) { $0 + ($1.isDue(at: now) ? 1 : 0) }
+    }
+
     /// Sets a reminder for a message, or moves the one it has.
     func remind(about subject: ReminderSubject, at due: Date) {
         if let index = reminders.firstIndex(where: { $0.eventID == subject.eventID }) {
@@ -57,11 +65,14 @@ extension AccountSession {
     }
 
     /// Goes to the reminder's message: its room, and the message in it (its thread, for a reply
-    /// in one). From its alert, Huddle comes to the front too.
+    /// in one). From its alert, Huddle comes to the front too. One that's come due is done with
+    /// then, as a clicked alert is: it's brought you back to the message, as it was for. (Its
+    /// alert's later buttons, or its menu in the list, put it off instead.)
     func openReminder(_ reminder: Reminder, fromAlert: Bool = false) {
         sheet = nil
         Notifier.shared.showMessage(accountID: id, roomID: reminder.roomID, thread: reminder.threadRootID,
                                     eventID: reminder.eventID, activates: fromAlert)
+        if reminder.isDue() { removeReminder(reminder.id) }
     }
 
     /// At launch: each reminder to come handed to macOS again (it keeps them, but may have lost
@@ -119,8 +130,8 @@ extension AccountSession {
 // MARK: - Alerts
 
 /// A reminder's alert: handed to macOS for its time, so it comes whether or not Huddle is open
-/// then (or the Mac was asleep). Clicking it goes to the message; its buttons are Done, and later
-/// again: in 20 minutes, an hour, or tomorrow.
+/// then (or the Mac was asleep). Clicking it goes to the message, and is the reminder done; its
+/// buttons are Done, and later again: in 20 minutes, an hour, or tomorrow.
 extension Notifier {
     nonisolated static let reminderCategory = "reminder"
     nonisolated static let reminderDoneAction = "reminderDone"

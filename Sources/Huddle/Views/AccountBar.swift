@@ -282,20 +282,30 @@ private struct AccountButton: View {
     private var helpText: String {
         let labelled = account.label.map { "\(name) · \($0)" } ?? name
         var lines = [index < 9 ? "\(labelled) (⌃\(index + 1))" : labelled, account.userID]
-        if account.urgentCount > 0 {
-            lines.append(account.urgentCount == 1
+        if account.roomUrgentCount > 0 {
+            lines.append(account.roomUrgentCount == 1
                 ? "1 direct message, mention or invitation"
-                : "\(account.urgentCount) direct messages, mentions or invitations")
+                : "\(account.roomUrgentCount) direct messages, mentions or invitations")
         }
-        let other = account.badgeCount - account.urgentCount
+        let other = account.roomBadgeCount - account.roomUrgentCount
         if other > 0 {
             lines.append("\(other) room\(other == 1 ? "" : "s") with new messages")
         }
+        if let reminders = Self.remindersDue(account) { lines.append(reminders) }
         return lines.joined(separator: "\n")
     }
 
     private var accessibilityLabel: String {
-        account.badgeCount > 0 ? "\(name), \(account.badgeCount) with new messages" : name
+        var parts = [name]
+        if account.roomBadgeCount > 0 { parts.append("\(account.roomBadgeCount) with new messages") }
+        if let reminders = Self.remindersDue(account) { parts.append(reminders) }
+        return parts.joined(separator: ", ")
+    }
+
+    /// "1 reminder due", if any are.
+    private static func remindersDue(_ account: AccountSession) -> String? {
+        let due = account.dueReminderCount
+        return due > 0 ? "\(due) reminder\(due == 1 ? "" : "s") due" : nil
     }
 }
 
