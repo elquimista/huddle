@@ -19,7 +19,7 @@ struct RichMessageText: View {
     @ViewBuilder private var content: some View {
         let segments = MessageSegments.split(text)
         if segments.count == 1, case .text(let only)? = segments.first {
-            MovingEmojiText(sources: MessageText.emojiSources(in: only)) { drawnOver in
+            CustomEmojiText(sources: MessageText.emojiSources(in: only)) { drawnOver in
                 let shown = MessageText.text(only, emojiHeight: emojiHeight, movingDrawnOver: drawnOver)
                 return trailing.map { shown + $0 } ?? shown
             }
@@ -29,7 +29,7 @@ struct RichMessageText: View {
                     let isLast = index == segments.count - 1
                     switch segment {
                     case .text(let piece):
-                        MovingEmojiText(sources: MessageText.emojiSources(in: piece)) { drawnOver in
+                        CustomEmojiText(sources: MessageText.emojiSources(in: piece)) { drawnOver in
                             let shown = MessageText.text(piece, emojiHeight: emojiHeight, movingDrawnOver: drawnOver)
                             return isLast ? trailing.map { shown + $0 } ?? shown : shown
                         }
