@@ -107,3 +107,122 @@ final class ClosureMenuItem: NSMenuItem {
 
     @objc private func run() { handler() }
 }
+
+/// Right-clicking a message's text (or Control-clicking it) opens the message's menu, as it does
+/// beside the text. Text that can be selected answers a right-click with a menu of its own (Look
+/// Up, Translate, Copy), which left the message's actions off it: on the text, where people
+/// click, Reply or Copy Text were nowhere. What that menu had that matters comes first: on a
+/// link, Open Link and Copy Link; with text selected, Look Up, Translate and Copy, the text's
+/// own. Selectable text with no menu round it (a room's topic) keeps its own.
+@MainActor
+final class MessageTextMenu {
+    static let shared = MessageTextMenu()
+    private var monitor: Any?
+
+    func install() {
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { event in
+            let isControlClick = event.type == .leftMouseDown
+                && event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .control
+            guard event.type == .rightMouseDown || isControlClick else { return event }
+            return Self.showMenu(for: event) ? nil : event
+        }
+    }
+
+    private static func showMenu(for event: NSEvent) -> Bool {
+        guard let window = event.window, let frame = window.contentView?.superview,
+              let hit = frame.hitTest(frame.convert(event.locationInWindow, from: nil)),
+              let field = selectableText(at: hit) else { return false }
+        // What's under the pointer, read before SwiftUI is asked for its menu, which can change it.
+        var first = linkItems(in: field, at: event)
+        if let editor = field.currentEditor() as? NSTextView, editor.selectedRange().length > 0 {
+            first += selectionItems(of: editor, for: event)
+        }
+        // The menu SwiftUI has for this place: the message's (`.contextMenu` round its row).
+        var view = field.superview
+        while let current = view {
+            if String(describing: type(of: current)).hasPrefix("NSHostingView"), let found = current.menu(for: event) {
+                // A menu of this one's own, SwiftUI's items moved into it whole: SwiftUI fills the
+                // menu it gives again as it opens, which would leave out what's added here.
+                let menu = NSMenu()
+                menu.autoenablesItems = found.autoenablesItems
+                for item in first { menu.addItem(item) }
+                if !first.isEmpty { menu.addItem(.separator()) }
+                for item in found.items {
+                    found.removeItem(item)
+                    menu.addItem(item)
+                }
+                NSMenu.popUpContextMenu(menu, with: event, for: current)
+                return true
+            }
+            view = current.superview
+        }
+        return false
+    }
+
+    /// For a link under the pointer: opening it as a click does (asking first, for one that reads
+    /// as one address and goes to another), and copying where it goes.
+    private static func linkItems(in field: NSTextField, at event: NSEvent) -> [NSMenuItem] {
+        guard let index = characterIndex(in: field, at: event),
+              let link = field.attributedStringValue.attribute(.link, at: index, effectiveRange: nil),
+              let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:)),
+              url.scheme != Spoiler.scheme else { return [] }
+        return [
+            ClosureMenuItem(title: "Open Link") { LinkPolicy.action(url) },
+            ClosureMenuItem(title: "Copy Link") { MessageClipboard.copy(LinkPolicy.target(of: url).absoluteString) },
+        ]
+    }
+
+    /// The character under the pointer in `field`'s text, laid out as the field lays it out.
+    private static func characterIndex(in field: NSTextField, at event: NSEvent) -> Int? {
+        let text = field.attributedStringValue
+        guard text.length > 0, let cell = field.cell else { return nil }
+        let area = cell.drawingRect(forBounds: field.bounds)
+        var point = field.convert(event.locationInWindow, from: nil)
+        if !field.isFlipped { point.y = field.bounds.height - point.y }
+        let storage = NSTextStorage(attributedString: text)
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: area.width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        let inText = NSPoint(x: point.x - area.minX, y: point.y - (field.isFlipped ? area.minY : field.bounds.height - area.maxY))
+        var fraction: CGFloat = 0
+        let index = layout.characterIndex(for: inText, in: container, fractionOfDistanceBetweenInsertionPoints: &fraction)
+        // On the character, not past a line's end.
+        let glyph = layout.glyphIndexForCharacter(at: index)
+        guard index < text.length, layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+            .insetBy(dx: -1, dy: -1).contains(inText) else { return nil }
+        return index
+    }
+
+    /// The selectable text under the pointer: SwiftUI's field for it, or the editor in it.
+    private static func selectableText(at view: NSView) -> NSTextField? {
+        var current: NSView? = view
+        for _ in 0..<3 {
+            guard let found = current else { return nil }
+            if let field = found as? NSTextField, !field.isEditable, field.isSelectable,
+               String(describing: type(of: field)).contains("SelectionTextField") {
+                return field
+            }
+            current = found.superview
+        }
+        return nil
+    }
+
+    /// What the text's own menu has for what's selected, as it has them: Look Up and Translate
+    /// (the system's, working as they always have), and Copy.
+    private static func selectionItems(of editor: NSTextView, for event: NSEvent) -> [NSMenuItem] {
+        guard let own = editor.menu(for: event) else {
+            return [ClosureMenuItem(title: "Copy") { editor.copy(nil) }]
+        }
+        let wanted = own.items.filter { item in
+            item.title.hasPrefix("Look Up") || item.title.hasPrefix("Translate") || item.action == #selector(NSText.copy(_:))
+        }
+        for item in wanted {
+            own.removeItem(item)
+            // The text's, shown over the message: theirs to do still, not the message's.
+            if item.target == nil { item.target = editor }
+        }
+        return wanted.isEmpty ? [ClosureMenuItem(title: "Copy") { editor.copy(nil) }] : wanted
+    }
+}

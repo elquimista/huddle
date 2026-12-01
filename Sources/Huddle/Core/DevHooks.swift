@@ -55,7 +55,7 @@ import Foundation
 ///                        from outside don't reach a window in the background; these are handed to the app
 ///                        from within, past its event monitors, as the reader's are.
 ///   HUDDLE_DEV_CLICK     click when asked from outside: the "app.huddle.dev.click" distributed
-///                        notification, its object "left,x,y" or "right,x,y" in points from the main window's
+///                        notification, its object "left,x,y", "right,x,y" or "double,x,y" in points from the main window's
 ///                        top left. Clicks posted from outside don't reach a window in the background either;
 ///                        these go to the window as a real click does. A right one writes the view it lands
 ///                        on to the log first ("DEV_RIGHT_CLICK …"); its menu is left for the test to read
@@ -295,7 +295,9 @@ enum DevHooks {
                                                             queue: .main) { note in
             let parts = (note.object as? String ?? "").split(separator: ",")
             guard parts.count == 3, let x = Double(parts[1]), let y = Double(parts[2]) else { return }
-            MainActor.assumeIsolated { click(right: parts[0] == "right", x: x, y: y) }
+            MainActor.assumeIsolated {
+                if parts[0] == "double" { doubleClick(x: x, y: y) } else { click(right: parts[0] == "right", x: x, y: y) }
+            }
         }
     }
 
@@ -321,6 +323,20 @@ enum DevHooks {
                                                  windowNumber: window.windowNumber, context: nil,
                                                  eventNumber: 0, clickCount: 1, pressure: 1) else { return }
             NSApp.sendEvent(event)
+        }
+    }
+
+    /// A double click at `x`, `y`, as a real one comes: into the app's queue, so text that tracks
+    /// the mouse while it's down (to select) reads the button coming up, and selects a word.
+    private static func doubleClick(x: Double, y: Double) {
+        guard let window = MainWindow.window else { return }
+        let location = NSPoint(x: x, y: window.frame.height - y)
+        for (type, count) in [(NSEvent.EventType.leftMouseDown, 1), (.leftMouseUp, 1), (.leftMouseDown, 2), (.leftMouseUp, 2)] {
+            guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                                                 timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil,
+                                                 eventNumber: 0, clickCount: count, pressure: 1) else { return }
+            NSApp.postEvent(event, atStart: false)
         }
     }
 
