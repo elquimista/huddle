@@ -25,7 +25,9 @@ struct AccountBar: View {
         let all = Array(store.accounts.enumerated())
         // The open account's chip takes its name's width on top of an avatar's slot.
         let chip = store.selected.map { AccountButton.nameRoom(for: $0) } ?? 0
-        let fits = max(1, Int((max(sidebar.width, 280) - Self.reserved - chip) / Self.slot))
+        // And the Reminders button, while the open account has reminders.
+        let reminders = store.selected?.reminders.isEmpty == false ? RemindersButton.width : 0
+        let fits = max(1, Int((max(sidebar.width, 280) - Self.reserved - reminders - chip) / Self.slot))
         guard all.count > fits else { return (all, []) }
         // One slot goes to the "+N" button.
         var shown = Array(all.prefix(max(0, fits - 1)))

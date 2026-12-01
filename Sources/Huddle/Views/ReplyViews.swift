@@ -19,6 +19,10 @@ struct MessageActions {
     var forward: (MessageRow) -> Void
     /// Asks whether to ignore whoever sent a message, and does.
     var ignore: (MessageRow) -> Void
+    /// Sets a reminder for a message at a time, or (nil) takes it off (Reminders.swift).
+    var remind: (MessageRow, Date?) -> Void = { _, _ in }
+    /// Asks when to be reminded of a message (Remind Me About This ▸ Custom…).
+    var remindAtTime: (MessageRow) -> Void = { _ in }
 }
 
 /// The message being answered, shown above a reply: a bar in the sender's colour, their name,

@@ -9,11 +9,15 @@ extension Notifier {
     nonisolated static let messageCategory = "message"
     nonisolated static let replyAction = "reply"
 
-    /// The kinds of alert with actions of their own: a message's, with Reply.
+    /// The kinds of alert with actions of their own: a message's, with Reply; and a reminder's.
     static var categories: Set<UNNotificationCategory> {
         let reply = UNTextInputNotificationAction(identifier: replyAction, title: "Reply", options: [],
                                                   textInputButtonTitle: "Send", textInputPlaceholder: "Message")
-        return [UNNotificationCategory(identifier: messageCategory, actions: [reply], intentIdentifiers: [], options: [])]
+        return [UNNotificationCategory(identifier: messageCategory, actions: [reply], intentIdentifiers: [], options: []),
+                // A reminder's: Done, or later again (ReminderAlerts.swift). Dismissing it is
+                // heard too, to leave it be.
+                UNNotificationCategory(identifier: reminderCategory, actions: reminderActions,
+                                       intentIdentifiers: [], options: [.customDismissAction])]
     }
 
     /// Sends a reply typed into a notification. Huddle may only just have been started to send

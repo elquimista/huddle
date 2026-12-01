@@ -55,11 +55,14 @@ import Foundation
 ///                        from outside don't reach a window in the background; these are handed to the app
 ///                        from within, past its event monitors, as the reader's are.
 ///   HUDDLE_DEV_CLICK     click when asked from outside: the "app.huddle.dev.click" distributed
-///                        notification, its object "left,x,y", "right,x,y" or "double,x,y" in points from the main window's
+///                        notification, its object "left,x,y", "right,x,y", "single,x,y" or "double,x,y" (those two
+///                        through the event queue, as real ones come) in points from (a sheet's, if one is up) the main window's
 ///                        top left. Clicks posted from outside don't reach a window in the background either;
 ///                        these go to the window as a real click does. A right one writes the view it lands
 ///                        on to the log first ("DEV_RIGHT_CLICK …"); its menu is left for the test to read
 ///                        and close, through Accessibility.
+///                        With it, "app.huddle.dev.reminder" answers the open account's soonest reminder as
+///                        its alert would be: "open", "done", "later:<seconds>" or "later:tomorrow".
 ///   HUDDLE_DEV_POINTER   where the room list takes the pointer to be, when asked from outside: the
 ///                        "app.huddle.dev.pointer" distributed notification, its object "x,y" in points from the
 ///                        main window's top left, or "none" for the real pointer again (which is left alone)
@@ -289,7 +292,11 @@ enum DevHooks {
             let parts = (note.object as? String ?? "").split(separator: ",")
             guard parts.count == 3, let x = Double(parts[1]), let y = Double(parts[2]) else { return }
             MainActor.assumeIsolated {
-                if parts[0] == "double" { doubleClick(x: x, y: y) } else { click(right: parts[0] == "right", x: x, y: y) }
+                switch parts[0] {
+                case "double": queuedClick(x: x, y: y, times: 2)
+                case "single": queuedClick(x: x, y: y, times: 1)
+                default: click(right: parts[0] == "right", x: x, y: y)
+                }
             }
         }
     }
@@ -298,7 +305,9 @@ enum DevHooks {
     /// system sends a real one. A right click first writes the view it lands on to the log
     /// (DEV_RIGHT_CLICK); its menu, if any, is left open for the test to read and close.
     private static func click(right: Bool, x: Double, y: Double) {
-        guard let window = MainWindow.window else { return }
+        guard let main = MainWindow.window else { return }
+        // Points from the sheet's top left, when one is up.
+        let window = main.attachedSheet ?? main
         let location = NSPoint(x: x, y: window.frame.height - y)
         if right, let frame = window.contentView?.superview {
             var chain: [String] = []
@@ -319,17 +328,40 @@ enum DevHooks {
         }
     }
 
-    /// A double click at `x`, `y`, as a real one comes: into the app's queue, so text that tracks
-    /// the mouse while it's down (to select) reads the button coming up, and selects a word.
-    private static func doubleClick(x: Double, y: Double) {
-        guard let window = MainWindow.window else { return }
+    /// A click or double click at `x`, `y` in the main window, or the sheet on it, as a real
+    /// one comes: into the app's queue, so a view that tracks the mouse while it's down (text, to
+    /// select; a list) reads the button coming up.
+    private static func queuedClick(x: Double, y: Double, times: Int) {
+        guard let main = MainWindow.window else { return }
+        // Points from the sheet's top left, when one is up.
+        let window = main.attachedSheet ?? main
         let location = NSPoint(x: x, y: window.frame.height - y)
-        for (type, count) in [(NSEvent.EventType.leftMouseDown, 1), (.leftMouseUp, 1), (.leftMouseDown, 2), (.leftMouseUp, 2)] {
+        let clicks = (1...times).flatMap { [(NSEvent.EventType.leftMouseDown, $0), (.leftMouseUp, $0)] }
+        for (type, count) in clicks {
             guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
                                                  timestamp: ProcessInfo.processInfo.systemUptime,
                                                  windowNumber: window.windowNumber, context: nil,
                                                  eventNumber: 0, clickCount: count, pressure: 1) else { return }
             NSApp.postEvent(event, atStart: false)
+        }
+    }
+
+    /// Answers the open account's soonest reminder as its alert would be answered, when asked from
+    /// outside: the "app.huddle.dev.reminder" distributed notification, its object "open", "done",
+    /// or "later:<seconds>" / "later:tomorrow". Opening it doesn't bring Huddle to the front.
+    private static func listenForReminderAnswers() {
+        DistributedNotificationCenter.default().addObserver(forName: .init("app.huddle.dev.reminder"), object: nil,
+                                                            queue: .main) { note in
+            let answer = note.object as? String ?? ""
+            MainActor.assumeIsolated {
+                guard let account = Notifier.shared.store?.selected, let reminder = account.reminders.first else { return }
+                let action = switch answer {
+                case "done": Notifier.reminderDoneAction
+                case let later where later.hasPrefix("later:"): Notifier.reminderLaterAction + later.dropFirst(6)
+                default: "open"
+                }
+                Notifier.shared.answerReminder(reminder.id, accountID: account.id, action: action, activates: false)
+            }
         }
     }
 
@@ -401,7 +433,10 @@ enum DevHooks {
         let env = ProcessInfo.processInfo.environment
         if env["HUDDLE_DEV_WHEEL"] != nil { listenForWheel() }
         if env["HUDDLE_DEV_POINTER"] != nil { listenForPointer() }
-        if env["HUDDLE_DEV_CLICK"] != nil { listenForClicks() }
+        if env["HUDDLE_DEV_CLICK"] != nil {
+            listenForClicks()
+            listenForReminderAnswers()
+        }
 
         if let server = env["HUDDLE_DEV_SERVER"], let password = env["HUDDLE_DEV_PASSWORD"] {
             let names = (env["HUDDLE_DEV_ACCOUNTS"] ?? "").split(separator: ",").map(String.init)

@@ -217,6 +217,15 @@ final class AccountSession: Identifiable {
     @PerceptionIgnored private lazy var savedDraftTexts: [String: String] =
         draftsFile.readMoving(fromDefaultsKey: "drafts.\(id)")
     @PerceptionIgnored private var draftSave: DispatchWorkItem?
+    /// Messages to be reminded of, on this Mac (Reminders.swift, ReminderAlerts.swift), soonest
+    /// first, and where they're kept.
+    var reminders: [Reminder] = []
+    @PerceptionIgnored let remindersFile: RemindersFile
+    /// Goes up as a reminder comes due while Huddle is open, for what shows reminders to say so.
+    var remindersCameDue = 0
+    @PerceptionIgnored var reminderWatch: Task<Void, Never>?
+    /// A reply in a thread to show, for the thread's panel to take as it opens, or while open.
+    var threadJump: ThreadJump?
     /// Hears Huddle quitting, to write out drafts still waiting (`saveDraftsNow`).
     @PerceptionIgnored private var quitObserver: NSObjectProtocol?
     /// What each room's row says of an unsent message there, by room. Not for the open room,
@@ -379,11 +388,13 @@ final class AccountSession: Identifiable {
     /// Rooms on screen kept subscribed at once: a full window's worth, with room to spare.
     private static let maxSubscribedRooms = 30
 
-    init(id: String, userID: String, client: Client, drafts: DraftsFile) {
+    init(id: String, userID: String, client: Client, drafts: DraftsFile, remindersFile: RemindersFile) {
         self.id = id
         self.userID = userID
         self.client = client
         self.draftsFile = drafts
+        self.remindersFile = remindersFile
+        reminders = remindersFile.read().sorted { $0.due < $1.due }
         self.media = MediaLoader(client: client)
         self.presence = PresenceTracker(client: client)
         self.ownPresence = OwnPresence(client: client)
@@ -412,6 +423,8 @@ final class AccountSession: Identifiable {
                                                               object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.saveDraftsNow() }
         }
+        // Their alerts handed to macOS again, in case it has lost any, and watched for here.
+        Task { @MainActor [weak self] in self?.startReminders() }
     }
 
     /// A request to verify came in: shown at once unless something else is open, when the room
@@ -557,6 +570,9 @@ final class AccountSession: Identifiable {
         // them back.
         draftSave?.cancel()
         draftSave = nil
+        // Signing out: the reminders go with the account's folder, and their alerts with them.
+        reminderWatch?.cancel()
+        Notifier.shared.unscheduleReminders(accountID: id)
         if let quitObserver { NotificationCenter.default.removeObserver(quitObserver) }
         quitObserver = nil
         sectionsTask?.cancel()
@@ -1668,6 +1684,7 @@ final class AccountSession: Identifiable {
         timeline.sharesTyping = { [weak self] in self?.sharesTyping ?? false }
         timeline.contactName = { [weak self] in self?.contactNames[$0] }
         timeline.isThisMacVerified = { [weak self] in self?.verification == .verified }
+        markReminders(on: timeline)
         madeTimelines.add(timeline)
         return timeline
     }
@@ -2146,6 +2163,10 @@ enum AccountSheet: Identifiable, Equatable {
     case verify
     /// Setting up the recovery key, or changing it.
     case recoveryKey
+    /// Choosing when to be reminded of a message (Remind Me About This ▸ Custom…).
+    case reminder(ReminderSubject)
+    /// The reminders set, due and to come.
+    case reminders
 
     var id: String {
         switch self {
@@ -2160,6 +2181,8 @@ enum AccountSheet: Identifiable, Equatable {
         case .devices: "devices"
         case .verify: "verify"
         case .recoveryKey: "recoveryKey"
+        case .reminder(let subject): "reminder-\(subject.eventID)"
+        case .reminders: "reminders"
         }
     }
 }

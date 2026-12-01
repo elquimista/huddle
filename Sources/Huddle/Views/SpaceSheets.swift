@@ -21,6 +21,8 @@ struct AccountSheetView: View {
         case .newRoom(let spaceID): NewRoomSheet(account: account, spaceID: spaceID)
         case .addRooms(let spaceID): AddRoomsSheet(account: account, spaceID: spaceID)
         case .leaveSpace(let spaceID): LeaveSpaceSheet(account: account, spaceID: spaceID)
+        case .reminder(let subject): ReminderSheet(account: account, subject: subject)
+        case .reminders: RemindersSheet(account: account)
         }
     } }
 }

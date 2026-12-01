@@ -251,12 +251,22 @@ private struct ThreadTimelineHost: View {
         }
         .onAppear {
             if timeline == nil { timeline = account.threadTimeline(roomID: roomID, root: root) }
+            takeJump()
         }
+        // A reply to go to (a reminder's), for this thread, while it's open.
+        .onChanged(of: account.threadJump) { takeJump() }
         .onDisappear {
             timeline?.stop()
             timeline = nil
         }
     } }
+
+    /// Goes to the reply asked for, if it's in this thread.
+    private func takeJump() {
+        guard let jump = account.threadJump, jump.roomID == roomID, jump.root == root, let timeline else { return }
+        account.threadJump = nil
+        timeline.requestedJump = jump.eventID
+    }
 }
 
 private struct ThreadListView: View {

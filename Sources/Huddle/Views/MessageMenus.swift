@@ -2,16 +2,65 @@ import AppKit
 import SwiftUI
 import Perception
 
-/// One thing that can be done to a message, as a menu item. The same list makes the message's
-/// context menu and the menu behind its "More" button, so the two always agree.
+/// One thing that can be done to a message, as a menu item: or a submenu of them, a line that
+/// only says something, or a line between groups in a submenu. The same list makes the
+/// message's context menu and the menu behind its "More" button, so the two always agree.
 struct MessageMenuItem: Identifiable {
     let title: String
     let action: () -> Void
+    /// A submenu's items.
+    var children: [MessageMenuItem] = []
+    var isEnabled = true
+    var isSeparator = false
     var id: String { title }
 
     init(_ title: String, action: @escaping () -> Void) {
         self.title = title
         self.action = action
+    }
+
+    init(_ title: String, children: [MessageMenuItem]) {
+        self.title = title
+        action = {}
+        self.children = children
+    }
+
+    /// A line that says something, and can't be chosen.
+    init(_ title: String, isEnabled: Bool) {
+        self.title = title
+        action = {}
+        self.isEnabled = isEnabled
+    }
+
+    static let separator: MessageMenuItem = {
+        var item = MessageMenuItem("—", isEnabled: false)
+        item.isSeparator = true
+        return item
+    }()
+
+    /// For VoiceOver, which has no submenus: each of a submenu's items an action of its own,
+    /// named with the submenu ("Remind Me About This: In 1 Hour").
+    var accessibilityActions: [MessageMenuItem] {
+        guard !children.isEmpty else { return isEnabled && !isSeparator ? [self] : [] }
+        return children.flatMap(\.accessibilityActions).map { child in
+            MessageMenuItem("\(title): \(child.title)", action: child.action)
+        }
+    }
+
+    /// As an AppKit menu item, submenus and all.
+    var menuItem: NSMenuItem {
+        if isSeparator { return .separator() }
+        guard children.isEmpty else {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let submenu = NSMenu(title: title)
+            submenu.autoenablesItems = false
+            for child in children { submenu.addItem(child.menuItem) }
+            item.submenu = submenu
+            return item
+        }
+        let item = ClosureMenuItem(title: title, handler: action)
+        item.isEnabled = isEnabled
+        return item
     }
 }
 
@@ -23,10 +72,30 @@ struct MessageContextMenu: View {
         ForEach(Array(sections.enumerated()), id: \.offset) { index, section in WithPerceptionTracking {
             if index > 0 { Divider() }
             ForEach(section) { item in WithPerceptionTracking {
-                Button(item.title, action: item.action)
+                MessageMenuEntry(item: item)
             } }
         } }
     } }
+}
+
+/// One item of a message's context menu, or a submenu of them.
+private struct MessageMenuEntry: View {
+    let item: MessageMenuItem
+
+    var body: some View {
+        if item.isSeparator {
+            Divider()
+        } else if item.children.isEmpty {
+            Button(item.title, action: item.action)
+                .disabled(!item.isEnabled)
+        } else {
+            Menu(item.title) {
+                ForEach(Array(item.children.enumerated()), id: \.offset) { _, child in
+                    MessageMenuEntry(item: child)
+                }
+            }
+        }
+    }
 }
 
 /// The "More" button at the end of a message's hover actions. Its menu is an AppKit menu
@@ -59,7 +128,7 @@ struct MoreActionsButton: View {
         menu.autoenablesItems = false
         for (index, section) in sections().enumerated() {
             if index > 0 { menu.addItem(.separator()) }
-            for item in section { menu.addItem(ClosureMenuItem(title: item.title, handler: item.action)) }
+            for item in section { menu.addItem(item.menuItem) }
         }
         isOpen = true
         // Hangs from the button's bottom edge, lined up with its left side. Returns once the
