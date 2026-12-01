@@ -192,6 +192,7 @@ struct PinnedListView: View {
                             bannerNote
                         }
                         .environment(\.messageContentWidth, contentWidth)
+                        .environment(\.mediaLoader, account.media)
                     }
                     .onGeometryChange(for: CGFloat.self, of: { max($0.size.width - PinnedRow.margin * 2, 120) }) {
                         contentWidth = $0
