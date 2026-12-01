@@ -1,0 +1,38 @@
+diff --git a/crates/matrix-sdk-ui/src/timeline/pagination.rs b/crates/matrix-sdk-ui/src/timeline/pagination.rs
+index 2ab57601e..9f7556ce9 100644
+--- a/crates/matrix-sdk-ui/src/timeline/pagination.rs
++++ b/crates/matrix-sdk-ui/src/timeline/pagination.rs
+@@ -57,11 +57,28 @@ impl super::Timeline {
+                 Ok(event_cache.paginate_backwards(num_events).await?.hit_end_of_timeline)
+             }
+ 
+-            TimelineFocusKind::Thread { event_cache, .. } => Ok(event_cache
+-                .pagination()
+-                .run_backwards_once(num_events)
+-                .await
+-                .map(|outcome| outcome.reached_start)?),
++            TimelineFocusKind::Thread { event_cache, .. } => {
++                // A page's worth, as the live timeline gives: one run can bring
++                // back only a few events, or none, when the thread is kept in
++                // small pieces with gaps between them (the room's history,
++                // back-paginated, files its thread replies as it meets them),
++                // so a caller asking for a page got a reply or two per call.
++                // Bounded, so a server answering with empty pages hands control
++                // back now and then.
++                let pagination = event_cache.pagination();
++                let mut loaded = 0;
++                for _ in 0..10 {
++                    let outcome = pagination.run_backwards_once(num_events).await?;
++                    if outcome.reached_start {
++                        return Ok(true);
++                    }
++                    loaded += outcome.events.len();
++                    if loaded >= usize::from(num_events) {
++                        break;
++                    }
++                }
++                Ok(false)
++            }
+ 
+             TimelineFocusKind::PinnedEvents { .. } => Err(Error::PaginationError(NotSupported)),
+         }

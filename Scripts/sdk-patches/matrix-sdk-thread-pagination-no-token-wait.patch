@@ -1,0 +1,31 @@
+diff --git a/crates/matrix-sdk/src/event_cache/caches/thread/pagination.rs b/crates/matrix-sdk/src/event_cache/caches/thread/pagination.rs
+index 6ce07d217..68439904d 100644
+--- a/crates/matrix-sdk/src/event_cache/caches/thread/pagination.rs
++++ b/crates/matrix-sdk/src/event_cache/caches/thread/pagination.rs
+@@ -16,6 +16,7 @@ use std::{fmt, iter::empty, sync::Arc};
+ 
+ use eyeball::SharedObservable;
+ use matrix_sdk_base::{
++    ThreadingSupport,
+     event_cache::{Event, Gap},
+     linked_chunk::{ChunkContent, LinkedChunkId, Update},
+ };
+@@ -256,7 +257,17 @@ impl PaginatedCache for ThreadEventCacheWrapper {
+     }
+ 
+     async fn wait_for_prev_token(&self) {
+-        self.cache.pagination_batch_token_notifier.notified().await
++        // Only with the client's thread support on, the one way sync hands a
++        // thread a token. With it off, none ever comes, and the first page of
++        // every thread not yet in the cache waited the full timeout for
++        // nothing: a thread's history comes from `/relations`, which starts at
++        // its newest reply without a token.
++        let thread_support = self.cache.weak_room.get().is_some_and(|room| {
++            matches!(room.client().base_client().threading_support, ThreadingSupport::Enabled { .. })
++        });
++        if thread_support {
++            self.cache.pagination_batch_token_notifier.notified().await
++        }
+     }
+ 
+     async fn paginate_backwards_with_network(
