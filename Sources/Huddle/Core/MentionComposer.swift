@@ -42,11 +42,12 @@ struct ComposedMention: Equatable {
 }
 
 enum MentionComposer {
-    /// The event to send: its text as typed, with HTML too if it has formatting (Markdown) or
-    /// mentions, the HTML linking each mentioned person and the message naming them, so their
-    /// client notifies them.
-    static func content(for text: String, mentions: [ComposedMention]) -> RoomMessageEventContentWithoutRelation {
-        content(from: parts(for: text, mentions: mentions))
+    /// The event to send: its text as typed, with HTML too if it has formatting (Markdown),
+    /// mentions or custom emoji, the HTML linking each mentioned person and the message naming
+    /// them, so their client notifies them, and showing each custom emoji's picture.
+    static func content(for text: String, mentions: [ComposedMention],
+                        emoticons: Emoticons = .none) -> RoomMessageEventContentWithoutRelation {
+        content(from: parts(for: text, mentions: mentions, emoticons: emoticons))
     }
 
     /// The event for a message's pieces: plain text, HTML if any, and who's mentioned.
@@ -64,8 +65,9 @@ enum MentionComposer {
     }
 
     /// The same for an emote: /me, or an edited one.
-    static func emoteContent(for text: String, mentions: [ComposedMention]) -> RoomMessageEventContentWithoutRelation {
-        let parts = parts(for: text, mentions: mentions)
+    static func emoteContent(for text: String, mentions: [ComposedMention],
+                             emoticons: Emoticons = .none) -> RoomMessageEventContentWithoutRelation {
+        let parts = parts(for: text, mentions: mentions, emoticons: emoticons)
         let content: RoomMessageEventContentWithoutRelation
         if let html = parts.html {
             content = messageEventContentFromHtmlAsEmote(body: parts.plain, htmlBody: html)
@@ -120,29 +122,44 @@ enum MentionComposer {
     }
 
     /// The pieces of a message (or a picture's caption): its plain text, as typed with each
-    /// mention by name; HTML if formatting (Markdown) or a mention calls for it; and who is
-    /// mentioned.
-    static func parts(for text: String, mentions: [ComposedMention]) -> Parts {
-        var used: [ComposedMention] = []
+    /// mention by name; HTML if formatting (Markdown), a mention or a custom emoji (its
+    /// ":name:", typed for one of `emoticons`) calls for it; and who is mentioned.
+    static func parts(for text: String, mentions: [ComposedMention], emoticons: Emoticons = .none) -> Parts {
+        /// What each token in the Markdown stands for.
+        enum Token { case mention(ComposedMention), emoticon(Emoticon) }
+        var tokens: [Token] = []
         var plain = ""
-        // The text to read as Markdown: each mention a token, which nothing in Markdown can split.
+        // The text to read as Markdown: each mention and custom emoji a token, which nothing in
+        // Markdown can split.
         var markdown = ""
         for piece in pieces(of: text, mentions: mentions) {
             switch piece {
             case .text(let run):
                 plain += run
-                markdown += run.filter { $0 != MarkdownHTML.tokenStart && $0 != MarkdownHTML.tokenEnd }
+                for part in emoticons.pieces(of: run) {
+                    switch part {
+                    case .text(let typed):
+                        markdown += typed.filter { $0 != MarkdownHTML.tokenStart && $0 != MarkdownHTML.tokenEnd }
+                    case .emoticon(let emoticon):
+                        tokens.append(.emoticon(emoticon))
+                        markdown += MarkdownHTML.token(tokens.count - 1)
+                    }
+                }
             case .mention(let mention):
                 plain += sentName(of: mention)
-                if !used.contains(mention) { used.append(mention) }
-                markdown += MarkdownHTML.token(used.firstIndex(of: mention) ?? 0)
+                tokens.append(.mention(mention))
+                markdown += MarkdownHTML.token(tokens.count - 1)
             }
         }
         var userIDs: [String] = []
         var mentionsRoom = false
         let html = MarkdownHTML.html(from: markdown) { number, literal in
-            let mention = used[number]
-            // In code, or a link's text, it's only what was typed.
+            // In code, or a link's text, either is only what was typed.
+            let mention: ComposedMention
+            switch tokens[number] {
+            case .emoticon(let emoticon): return literal ? escape(emoticon.code) : emoticon.html
+            case .mention(let found): mention = found
+            }
             guard !literal else { return escape(mention.label) }
             guard let userID = mention.userID else {
                 mentionsRoom = true
@@ -190,14 +207,15 @@ enum MentionComposer {
     }
 
     /// A message hidden until it's clicked (/spoiler), Markdown and mentions and all.
-    static func spoilerContent(for text: String, mentions: [ComposedMention]) -> RoomMessageEventContentWithoutRelation {
-        content(from: spoilerParts(for: text, mentions: mentions))
+    static func spoilerContent(for text: String, mentions: [ComposedMention],
+                               emoticons: Emoticons = .none) -> RoomMessageEventContentWithoutRelation {
+        content(from: spoilerParts(for: text, mentions: mentions, emoticons: emoticons))
     }
 
     /// Its pieces. Its plain text says only that there's a spoiler, as the spec asks: plain text
     /// is what notifications, and apps without HTML, show.
-    static func spoilerParts(for text: String, mentions: [ComposedMention]) -> Parts {
-        let parts = parts(for: text, mentions: mentions)
+    static func spoilerParts(for text: String, mentions: [ComposedMention], emoticons: Emoticons = .none) -> Parts {
+        let parts = parts(for: text, mentions: mentions, emoticons: emoticons)
         let inner = parts.html ?? escape(parts.plain).replacingOccurrences(of: "\n", with: "<br>")
         return ("[Spoiler]", "<span data-mx-spoiler>\(inner)</span>", parts.mentions)
     }

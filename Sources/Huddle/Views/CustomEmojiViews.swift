@@ -115,3 +115,33 @@ private struct CustomEmojiLoader: ViewModifier {
         }
     }
 }
+
+/// A custom emoji's picture, fitted in a square `size` points on a side, loaded if need be: a
+/// faint square until it's in.
+struct EmoticonImage: View {
+    let url: String
+    let size: CGFloat
+    /// What loads it, if not the one the view is given.
+    var media: MediaLoader?
+    @Environment(\.mediaLoader) private var environmentMedia
+
+    var body: some View { WithPerceptionTracking {
+        Group {
+            if let picture = CustomEmojiImages.shared.images[url] {
+                Image(decorative: picture, scale: 1)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+            } else {
+                RoundedRectangle(cornerRadius: size / 6, style: .continuous)
+                    .fill(.quaternary)
+                    .padding(size / 8)
+            }
+        }
+        .frame(width: size, height: size)
+        .task(id: url) {
+            guard let media = media ?? environmentMedia else { return }
+            await CustomEmojiImages.shared.load([url], with: media)
+        }
+    } }
+}

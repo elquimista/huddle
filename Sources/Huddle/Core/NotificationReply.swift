@@ -109,7 +109,7 @@ extension AccountSession {
         // Only once there's a timeline, which makes the queue on the SDK's runtime: switching on
         // a room's queue before it's made makes it here, off the runtime, and crashes.
         room.enableSendQueue(enable: true)
-        _ = try await timeline.send(msg: MentionComposer.content(for: text, mentions: []))
+        _ = try await timeline.send(msg: MentionComposer.content(for: text, mentions: [], emoticons: emoticons(inRoom: roomID)))
         if let threadRoot {
             // Other messages in the room may still be unread; the thread has been answered.
             try? await timeline.markAsRead(receiptType: .read)

@@ -160,6 +160,10 @@ struct RoundActionButton<Label: View>: View {
 struct QuickReactionPicker: View {
     /// Your reactions to the message, marked in the picker: picking one again takes it back.
     var reacted: [String] = []
+    /// Custom emoji to offer too (EmojiPacks.swift), and what loads their pictures.
+    var custom: Emoticons = .none
+    var media: MediaLoader?
+    /// Given the emoji, or a custom one's picture's address.
     let onPick: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -179,7 +183,7 @@ struct QuickReactionPicker: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             Divider()
-            EmojiPicker(marked: marked, onPick: onPick)
+            EmojiPicker(marked: marked, custom: custom, media: media, onPick: onPick)
         }
     } }
 }

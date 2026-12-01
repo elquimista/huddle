@@ -1276,6 +1276,8 @@ struct TimelineView: View {
                             suggestionIndex = 0
                             if activeQuery != dismissedQuery { dismissedQuery = nil }
                             if mentionQuery != nil { Task { await timeline.loadMembers() } }
+                            // An emoji's name begun: your own sets read again, in case they've changed.
+                            if emojiQuery?.count == 2 { timeline.refreshEmoticons() }
                             noteTyping()
                         }
                 }
@@ -1332,7 +1334,7 @@ struct TimelineView: View {
                         .padding(.horizontal, 14)
                         .padding(.bottom, 4)
                 } else if !emojiSuggestions.isEmpty {
-                    EmojiSuggestions(entries: emojiSuggestions, selected: suggestionIndex) { pick(emoji: $0) }
+                    EmojiSuggestions(choices: emojiSuggestions, selected: suggestionIndex, media: media) { pick(emoji: $0) }
                         .padding(.horizontal, 14)
                         .padding(.bottom, 4)
                 } else if !commandSuggestions.isEmpty {
@@ -2082,9 +2084,10 @@ struct TimelineView: View {
         mentionQuery.map { "@" + $0 } ?? emojiQuery.map { ":" + $0 } ?? commandQuery.map { "/" + $0 }
     }
 
-    private var emojiSuggestions: [EmojiCatalog.Entry] {
+    /// Emoji for a name typed after a ":": Unicode's, and the custom ones to write with here.
+    private var emojiSuggestions: [EmojiChoice] {
         guard mentionQuery == nil, let query = emojiQuery, ":" + query != dismissedQuery else { return [] }
-        return EmojiCatalog.search(query, limit: 6)
+        return EmojiChoice.suggestions(for: query, custom: timeline.emoticons(), limit: 6)
     }
 
     /// How many suggestions are showing: people for an "@", emoji for a ":", or commands for a
@@ -2096,10 +2099,16 @@ struct TimelineView: View {
         return emoji > 0 ? emoji : commandSuggestions.count
     }
 
-    private func pick(emoji entry: EmojiCatalog.Entry) {
+    /// Puts the emoji picked in place of its name being typed: one of Unicode's as itself, a
+    /// custom one as its name in colons (":blobcat:"), which is sent as its picture.
+    private func pick(emoji choice: EmojiChoice) {
         guard let colon = emojiStart, let typed = typedBeforeCursor else { return }
-        replaceInDraft(NSRange(colon..<typed.endIndex, in: draft), with: entry.emoji)
-        EmojiCatalog.noteUse(of: entry.emoji)
+        let range = NSRange(colon..<typed.endIndex, in: draft)
+        switch choice {
+        case .unicode(let entry): replaceInDraft(range, with: entry.emoji)
+        case .custom(let emoticon): replaceInDraft(range, with: emoticon.code)
+        }
+        EmojiCatalog.noteUse(of: choice.key)
         composerFocused = true
     }
 
@@ -2138,6 +2147,8 @@ struct TimelineView: View {
         guard let colon = body.lastIndex(of: ":"), Self.opensShortcode(body, at: colon) else { return }
         let code = body[body.index(after: colon)...]
         guard !code.isEmpty, code.allSatisfy(Self.isShortcodeCharacter),
+              // A custom emoji's, for one to write with here, stays as typed: it's sent as its picture.
+              timeline.emoticons().emoticon(forShortcode: String(code)) == nil,
               let emoji = EmojiCatalog.emoji(forShortcode: String(code)) else { return }
         let range = NSRange(colon...closing, in: new)
         EmojiCatalog.noteUse(of: emoji)
@@ -2230,8 +2241,10 @@ struct TimelineView: View {
         let mentions = composedMentions
         let content: RoomMessageEventContentWithoutRelation
         switch action {
-        case .emote(let text): content = MentionComposer.emoteContent(for: text, mentions: mentions)
-        case .spoiler(let text): content = MentionComposer.spoilerContent(for: text, mentions: mentions)
+        case .emote(let text):
+            content = MentionComposer.emoteContent(for: text, mentions: mentions, emoticons: timeline.emoticons())
+        case .spoiler(let text):
+            content = MentionComposer.spoilerContent(for: text, mentions: mentions, emoticons: timeline.emoticons())
         case .plain(let text): content = MentionComposer.plainContent(for: text, mentions: mentions)
         case .html(let html): content = MentionComposer.htmlContent(html)
         case .showTopic:
@@ -2335,7 +2348,11 @@ struct TimelineView: View {
                 guard let account else { return }
                 if await account.userExists(userID) == false { throw AccountSession.AddressError.nobody(userID) }
                 let roomID = try await account.directChat(with: userID)
-                if let text { try await account.send(MentionComposer.content(for: text, mentions: mentions), toRoom: roomID) }
+                if let text {
+                    let content = MentionComposer.content(for: text, mentions: mentions,
+                                                          emoticons: account.emoticons(inRoom: roomID))
+                    try await account.send(content, toRoom: roomID)
+                }
                 account.wantsComposerFocus = roomID
                 account.showRoom(roomID, atNewest: true)
             }
@@ -2888,7 +2905,9 @@ private struct MessageView: View {
             HStack(spacing: 4) {
                 if addsFirst, showsActions { addReactionChip }
                 ForEach(message.reactions) { reaction in WithPerceptionTracking {
-                    ReactionChipView(reaction: reaction, names: reactorNames(reaction)) {
+                    ReactionChipView(reaction: reaction, names: reactorNames(reaction),
+                                     emoticon: reaction.key.hasPrefix("mxc://")
+                                        ? timeline.emoticons().emoticon(forURL: reaction.key) : nil) {
                         Task { await timeline.toggleReaction(reaction.key, on: message.itemID) }
                     }
                 } }
@@ -2918,10 +2937,11 @@ private struct MessageView: View {
         AddReactionChip { showsReactionPicker = true }
             .popover(isPresented: $showsReactionPicker, arrowEdge: .bottom) { WithPerceptionTracking {
                 // The same picker as the hover actions' add-reaction button.
-                QuickReactionPicker(reacted: ownReactions) { emoji in
+                QuickReactionPicker(reacted: ownReactions, custom: timeline.emoticons(), media: media) { emoji in
                     showsReactionPicker = false
                     Task { await timeline.toggleReaction(emoji, on: message.itemID) }
                 }
+                .onAppear { timeline.refreshEmoticons() }
             } }
     }
 
@@ -3026,10 +3046,11 @@ private struct MessageView: View {
     private var reactButton: some View {
         RoundActionButton(help: "Add Reaction") { showsPicker = true } label: { AddReactionIcon() }
             .popover(isPresented: $showsPicker, arrowEdge: .bottom) { WithPerceptionTracking {
-                QuickReactionPicker(reacted: ownReactions) { emoji in
+                QuickReactionPicker(reacted: ownReactions, custom: timeline.emoticons(), media: media) { emoji in
                     showsPicker = false
                     Task { await timeline.toggleReaction(emoji, on: message.itemID) }
                 }
+                .onAppear { timeline.refreshEmoticons() }
             } }
     }
 
@@ -3157,10 +3178,11 @@ private struct MessageView: View {
             }
             .popover(isPresented: $showsPicker, arrowEdge: .bottom) { WithPerceptionTracking {
                 // All six on top, any not on the bar among them.
-                QuickReactionPicker(reacted: ownReactions) { emoji in
+                QuickReactionPicker(reacted: ownReactions, custom: timeline.emoticons(), media: media) { emoji in
                     showsPicker = false
                     Task { await timeline.toggleReaction(emoji, on: message.itemID) }
                 }
+                .onAppear { timeline.refreshEmoticons() }
             } }
             Divider().frame(height: 16).padding(.horizontal, 3)
             if let reply {
@@ -3419,26 +3441,41 @@ private struct CommandSuggestions: View {
 }
 
 private struct EmojiSuggestions: View {
-    let entries: [EmojiCatalog.Entry]
+    let choices: [EmojiChoice]
     let selected: Int
-    let onPick: (EmojiCatalog.Entry) -> Void
+    let media: MediaLoader
+    let onPick: (EmojiChoice) -> Void
 
     var body: some View { WithPerceptionTracking {
         VStack(spacing: 0) {
-            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in WithPerceptionTracking {
-                Button { onPick(entry) } label: {
+            ForEach(Array(choices.enumerated()), id: \.element.id) { index, choice in WithPerceptionTracking {
+                Button { onPick(choice) } label: {
                     HStack(spacing: 8) {
-                        Text(entry.emoji)
-                            .font(.system(size: 17))
-                            .frame(width: 22, height: 22)
-                        Text(entry.name.prefix(1).uppercased() + entry.name.dropFirst())
-                            .fontWeight(.medium)
-                            .lineLimit(1)
-                        if let code = EmojiCatalog.shortcode(for: entry.emoji) {
-                            Text(":\(code):")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
+                        switch choice {
+                        case .unicode(let entry):
+                            Text(entry.emoji)
+                                .font(.system(size: 17))
+                                .frame(width: 22, height: 22)
+                            Text(entry.name.prefix(1).uppercased() + entry.name.dropFirst())
+                                .fontWeight(.medium)
                                 .lineLimit(1)
+                            if let code = EmojiCatalog.shortcode(for: entry.emoji) {
+                                Text(":\(code):")
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        case .custom(let emoticon):
+                            EmoticonImage(url: emoticon.url, size: 22, media: media)
+                            Text(emoticon.code)
+                                .fontWeight(.medium)
+                                .lineLimit(1)
+                            if let body = emoticon.body, !body.isEmpty, body != emoticon.shortcode, body != emoticon.code {
+                                Text(body)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
                         }
                         Spacer(minLength: 0)
                     }
@@ -3449,7 +3486,7 @@ private struct EmojiSuggestions: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(entry.emoji) \(entry.name)")
+                .accessibilityLabel(label(of: choice))
             } }
         }
         .padding(4)
@@ -3457,6 +3494,15 @@ private struct EmojiSuggestions: View {
         .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator) }
         .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
     } }
+}
+
+extension EmojiSuggestions {
+    private func label(of choice: EmojiChoice) -> String {
+        switch choice {
+        case .unicode(let entry): "\(entry.emoji) \(entry.name)"
+        case .custom(let emoticon): "Custom emoji \(emoticon.code)"
+        }
+    }
 }
 
 private struct MentionSuggestions: View {
@@ -3524,14 +3570,29 @@ private struct ReactionChipView: View {
     let reaction: MessageRow.ReactionChip
     /// Who reacted, "You" first if you did.
     let names: [String]
+    /// The custom emoji it is, where it's one to write with here: its name.
+    var emoticon: Emoticon?
     let toggle: () -> Void
     @State private var isHovering = false
+
+    /// A custom emoji: its picture's address is the key.
+    private var isCustom: Bool { reaction.key.hasPrefix("mxc://") }
+
+    /// How it reads in words: the emoji, or a custom one's name.
+    private var shown: String {
+        guard isCustom else { return reaction.key }
+        return emoticon?.code ?? "a custom emoji"
+    }
 
     var body: some View { WithPerceptionTracking {
         Button(action: toggle) {
             HStack(spacing: 4) {
-                Text(reaction.key)
-                    .font(.system(size: 14))
+                if isCustom {
+                    EmoticonImage(url: reaction.key, size: 18)
+                } else {
+                    Text(reaction.key)
+                        .font(.system(size: 14))
+                }
                 Text("\(reaction.count)")
                     .font(.system(size: 12, weight: reaction.isOwn ? .bold : .medium))
                     .monospacedDigit()
@@ -3549,7 +3610,7 @@ private struct ReactionChipView: View {
         .buttonStyle(.plain)
         .onHoverInFrontWindow { isHovering = $0 }
         .help(summary)
-        .accessibilityLabel("\(reaction.key), \(reaction.count)")
+        .accessibilityLabel("\(isCustom ? emoticon?.code ?? "Custom emoji" : reaction.key), \(reaction.count)")
         .accessibilityValue(summary)
         .accessibilityHint(reaction.isOwn ? "Removes your reaction" : "Adds your reaction")
         .accessibilityAddTraits(reaction.isOwn ? .isSelected : [])
@@ -3569,7 +3630,7 @@ private struct ReactionChipView: View {
     private var summary: String {
         let shown = names.count > 4 ? Array(names.prefix(3)) + ["\(names.count - 3) others"] : names
         let who = shown.isEmpty ? "\(reaction.count) people" : shown.formatted(.list(type: .and))
-        return "\(who) reacted with \(reaction.key)"
+        return "\(who) reacted with \(shown)"
     }
 }
 
