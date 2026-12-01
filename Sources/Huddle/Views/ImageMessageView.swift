@@ -29,6 +29,8 @@ struct ImageMessageView: View {
     @State private var isAskedFor = false
     @State private var attempt = 0
     @State private var isOnScreen = false
+    /// Off where the Mac is set to keep animated images still (Accessibility ▸ Display).
+    @Environment(\.playsAnimatedImages) private var playsAnimatedImages
     /// Whether all of the picture is above the middle of what shows of the conversation, where
     /// what's being read is (`ReadingPlace`).
     @State private var isAboveReading = false
@@ -87,7 +89,7 @@ struct ImageMessageView: View {
                         .frame(width: size.width, height: size.height)
                         .clipped()
                     if let animation, sendState == nil {
-                        AnimatedImage(image: animation, isPlaying: isOnScreen)
+                        AnimatedImage(image: animation, isPlaying: isOnScreen && playsAnimatedImages)
                             .frame(width: size.width, height: size.height)
                     } else if let still {
                         Image(nsImage: still)

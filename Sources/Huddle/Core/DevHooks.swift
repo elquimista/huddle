@@ -70,6 +70,7 @@ import Foundation
 ///                        "app.huddle.dev.pointer" distributed notification, its object "x,y" in points from the
 ///                        main window's top left, or "none" for the real pointer again (which is left alone)
 ///   HUDDLE_DEV_CROP_THUMBNAILS  send images with a square thumbnail cropped from the middle, as some phone apps do
+///   HUDDLE_DEV_STILL_THUMBNAILS  ask for no moving thumbnails of custom emoji, as from a server that makes none
 ///   HUDDLE_DEV_SLOW_ANIMATIONS  slow the timeline's animations down by this factor, to inspect them
 ///   HUDDLE_DEV_PRESENCE_INTERVAL  seconds between presence checks, instead of 30 and 90
 ///   HUDDLE_DEV_NO_BROWSER  print the OAuth sign-in URL (DEV_OAUTH_URL ...) instead of opening it
@@ -263,6 +264,8 @@ enum DevHooks {
 
     nonisolated static let cropsThumbnails = AppEnvironment.isDev
         && ProcessInfo.processInfo.environment["HUDDLE_DEV_CROP_THUMBNAILS"] != nil
+    nonisolated static let stillThumbnails = AppEnvironment.isDev
+        && ProcessInfo.processInfo.environment["HUDDLE_DEV_STILL_THUMBNAILS"] != nil
 
     nonisolated static let imageLoadDelay: TimeInterval = AppEnvironment.isDev
         ? ProcessInfo.processInfo.environment["HUDDLE_DEV_IMAGE_DELAY"].flatMap(TimeInterval.init) ?? 0 : 0

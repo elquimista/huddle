@@ -349,3 +349,12 @@ extension NSApplication {
         if #available(macOS 14, *) { activate() } else { activate(ignoringOtherApps: true) }
     }
 }
+
+extension EnvironmentValues {
+    /// `accessibilityPlayAnimatedImages` (macOS 14): whether animated images play, as
+    /// Accessibility ▸ Display ▸ Play animated images has it. Always, on macOS 13, which has no
+    /// such setting.
+    var playsAnimatedImages: Bool {
+        if #available(macOS 14, *) { accessibilityPlayAnimatedImages } else { true }
+    }
+}

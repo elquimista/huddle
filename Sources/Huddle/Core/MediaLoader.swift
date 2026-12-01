@@ -282,6 +282,28 @@ final class MediaLoader: @unchecked Sendable {
         cache.object(forKey: "\(url)#\(size)" as NSString)
     }
 
+    /// A custom emoji's picture (or a sticker's, in a picker), no more than `pixels` on a side:
+    /// every frame, if it moves. The server's moving thumbnail if it makes them; where it makes
+    /// only still ones, the picture itself, if it's of a type that moves and small enough.
+    func emojiPicture(url: String, pixels: Int) async -> EmojiPicture? {
+        guard let source = try? MediaSource.fromUrl(url: url) else { return nil }
+        var data = await sizes.movingThumbnail(of: source, pixels: pixels, client: client)
+        if data == nil {
+            data = try? await client.getMediaThumbnail(mediaSource: source, width: UInt64(pixels), height: UInt64(pixels))
+        }
+        guard let data, Self.excessPixels(in: data) == nil, let picture = EmojiPicture(data, pixels: pixels) else { return nil }
+        guard !picture.isMoving,
+              let info = await sizes.info(of: source, client: client), let type = info.type,
+              EmojiPicture.movingTypes.contains(type), info.size <= Self.largestMovingEmoji,
+              let original = try? await imageFile(source: source), UInt64(original.count) <= Self.largestMovingEmoji,
+              let moving = EmojiPicture(original, pixels: pixels), moving.isMoving else { return picture }
+        return moving
+    }
+
+    /// The largest moving custom emoji downloaded whole, where the server's thumbnail of it
+    /// stands still.
+    static let largestMovingEmoji: UInt64 = 2 * 1024 * 1024
+
     func thumbnail(url: String, size: Int) async -> NSImage? {
         guard let source = try? MediaSource.fromUrl(url: url) else { return nil }
         return await thumbnail(source: source, size: size)

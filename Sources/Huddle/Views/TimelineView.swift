@@ -3319,8 +3319,10 @@ private struct MessageView: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case .emote(let text):
-            (Text("* \(message.senderName) ") + MessageText.text(styled(text)) + editedLabel)
-                .italic()
+            MovingEmojiText(sources: MessageText.emojiSources(in: styled(text))) { drawnOver in
+                (Text("* \(message.senderName) ") + MessageText.text(styled(text), movingDrawnOver: drawnOver) + editedLabel)
+                    .italic()
+            }
                 .linkActions(for: styled(text))
                 .loadsCustomEmoji(in: styled(text))
                 .textSelection(.enabled)
