@@ -75,24 +75,59 @@ struct MessageMarks: View {
 
 // MARK: - Custom…
 
-/// When to be reminded of a message, chosen on a calendar and a clock.
+/// When to be reminded of a message, or of reminders again, chosen on a calendar and a clock.
 struct ReminderSheet: View {
-    let account: AccountSession
-    let subject: ReminderSubject
+    private let title: String
+    private let action: String
+    /// The message, quoted; or, for several, how many.
+    private let quote: ReminderQuote?
+    private let count: Int
+    private let set: (Date) -> Void
     @State private var due: Date
     @Environment(\.dismiss) private var dismiss
 
+    /// From a message's menu: a reminder for it, or another time for the one it has.
     init(account: AccountSession, subject: ReminderSubject) {
-        self.account = account
-        self.subject = subject
-        _due = State(initialValue: subject.due.flatMap { $0 > .now ? $0 : nil } ?? ReminderTime.tomorrow.date())
+        title = subject.due == nil ? "Remind Me About This Message" : "Change Reminder"
+        action = subject.due == nil ? "Set Reminder" : "Change Reminder"
+        quote = ReminderQuote(senderName: subject.senderName, roomName: subject.roomName, text: subject.text)
+        count = 1
+        set = { account.remind(about: subject, at: $0) }
+        _due = State(initialValue: Self.start(subject.due))
+    }
+
+    /// From the reminders list: another time for those chosen, as their menu's times are. One
+    /// done with meanwhile (from its alert) stays done with.
+    init(account: AccountSession, reminders: [Reminder]) {
+        let ids = reminders.map(\.id)
+        let again = reminders.contains { $0.isDue() }
+        title = again ? "Remind Me Again" : reminders.count == 1 ? "Change Reminder" : "Change Reminders"
+        action = again ? (reminders.count == 1 ? "Set Reminder" : "Set Reminders")
+                       : (reminders.count == 1 ? "Change Reminder" : "Change Reminders")
+        quote = reminders.count == 1 ? reminders.first.map {
+            ReminderQuote(senderName: $0.senderName, roomName: $0.roomName, text: $0.text)
+        } : nil
+        count = reminders.count
+        set = { due in for id in ids { account.moveReminder(id, to: due) } }
+        _due = State(initialValue: Self.start(reminders.count == 1 ? reminders.first?.due : nil))
+    }
+
+    /// The time a reminder is for, while it's to come; otherwise tomorrow morning.
+    private static func start(_ due: Date?) -> Date {
+        due.flatMap { $0 > .now ? $0 : nil } ?? ReminderTime.tomorrow.date()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(subject.due == nil ? "Remind Me About This Message" : "Change Reminder")
-                .font(.headline)
-            ReminderQuote(senderName: subject.senderName, roomName: subject.roomName, text: subject.text)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.headline)
+                if quote == nil {
+                    Text("For \(count) messages")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if let quote { quote }
             DatePicker("Day", selection: $due, in: Date()..., displayedComponents: .date)
                 .datePickerStyle(.graphical)
                 .labelsHidden()
@@ -110,8 +145,8 @@ struct ReminderSheet: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button(subject.due == nil ? "Set Reminder" : "Change Reminder") {
-                    account.remind(about: subject, at: due)
+                Button(action) {
+                    set(due)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -198,7 +233,15 @@ struct RemindersButton: View {
 struct RemindersSheet: View {
     let account: AccountSession
     @State private var selection: Set<UUID> = []
+    /// Reminders their menu's Custom… asks another time for, on a sheet over the list: the
+    /// account's own sheet is the list.
+    @State private var asking: AskedTime?
     @Environment(\.dismiss) private var dismiss
+
+    private struct AskedTime: Identifiable {
+        let id = UUID()
+        let reminders: [Reminder]
+    }
 
     var body: some View {
         // Drawn again as one comes due.
@@ -268,6 +311,7 @@ struct RemindersSheet: View {
             .padding(14)
         }
         .frame(width: 460, height: 440)
+        .sheet(item: $asking) { ReminderSheet(account: account, reminders: $0.reminders) }
         // Escape, with no reminders.
         .onExitCommand { dismiss() }
         // One done with, or gone, is no longer selected.
@@ -282,6 +326,7 @@ struct RemindersSheet: View {
                 ForEach(ReminderTime.allCases, id: \.self) { time in
                     Button(time.title()) { account.moveReminder(reminder.id, to: time.date()) }
                 }
+                Button("Custom…") { asking = AskedTime(reminders: [reminder]) }
             }
             Divider()
             Button(reminder.isDue(at: now) ? "Done" : "Remove Reminder") { account.removeReminder(reminder.id) }
@@ -290,6 +335,7 @@ struct RemindersSheet: View {
                 ForEach(ReminderTime.allCases, id: \.self) { time in
                     Button(time.title()) { for reminder in chosen { account.moveReminder(reminder.id, to: time.date()) } }
                 }
+                Button("Custom…") { asking = AskedTime(reminders: chosen) }
             }
             Divider()
             Button("Remove \(chosen.count) Reminders") { remove(ids) }
