@@ -3630,8 +3630,8 @@ private struct ReactionChipView: View {
 
     /// "You and Bob reacted with 👍", "Bob, Carol and 3 others reacted with 🎉".
     private var summary: String {
-        let shown = names.count > 4 ? Array(names.prefix(3)) + ["\(names.count - 3) others"] : names
-        let who = shown.isEmpty ? "\(reaction.count) people" : shown.formatted(.list(type: .and))
+        let listed = names.count > 4 ? Array(names.prefix(3)) + ["\(names.count - 3) others"] : names
+        let who = listed.isEmpty ? "\(reaction.count) people" : listed.formatted(.list(type: .and))
         return "\(who) reacted with \(shown)"
     }
 }
