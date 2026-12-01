@@ -1,0 +1,15 @@
+diff --git a/crates/matrix-sdk-ui/src/room_list_service/mod.rs b/crates/matrix-sdk-ui/src/room_list_service/mod.rs
+index 96b9aada0..4ce96c81d 100644
+--- a/crates/matrix-sdk-ui/src/room_list_service/mod.rs
++++ b/crates/matrix-sdk-ui/src/room_list_service/mod.rs
+@@ -567,6 +567,10 @@ fn room_subscription_settings() -> http::request::RoomSubscription {
+                 (state_event.clone(), (*value).to_owned())
+             })
+         )
++        // A room's custom emoji and stickers (MSC2545), every pack of them, for
++        // the rooms subscribed to (the open ones among them): what to write with
++        // there, kept up to date as a pack changes.
++        .chain(std::iter::once((StateEventType::from("im.ponies.room_emotes"), "*".to_owned())))
+         .collect(),
+         timeline_limit: UInt::from(DEFAULT_ROOM_SUBSCRIPTION_TIMELINE_LIMIT),
+     })

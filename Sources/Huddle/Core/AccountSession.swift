@@ -226,6 +226,17 @@ final class AccountSession: Identifiable {
     @ObservationIgnored var reminderWatch: Task<Void, Never>?
     /// A reply in a thread to show, for the thread's panel to take as it opens, or while open.
     var threadJump: ThreadJump?
+    /// Custom emoji to write with (EmojiPacks.swift): your own set; the rooms' you've chosen to
+    /// have everywhere; and each open room's own, by room, as sync brings them.
+    var userEmojiPack: EmojiPack?
+    var everywhereEmojiPacks: [EmojiPack] = []
+    var roomEmojiPacks: [String: [EmojiPack]] = [:]
+    @ObservationIgnored var emojiPackWatches: [String: TaskHandle] = [:]
+    /// What `emoticons(inRoom:)` last made, by room.
+    @ObservationIgnored var emoticonsMade: [String: Emoticons] = [:]
+    @ObservationIgnored var ownEmojiPacksTask: Task<Void, Never>?
+    /// The rooms' sets last asked for, and when.
+    @ObservationIgnored var everywhereEmojiPacksAsked: (key: String, date: Date)?
     /// Hears Huddle quitting, to write out drafts still waiting (`saveDraftsNow`).
     @ObservationIgnored private var quitObserver: NSObjectProtocol?
     /// What each room's row says of an unsent message there, by room. Not for the open room,
@@ -591,6 +602,9 @@ final class AccountSession: Identifiable {
         searchBackfill = nil
         timelines.values.forEach { $0.stop() }
         timelines.removeAll()
+        emojiPackWatches.values.forEach { $0.cancel() }
+        emojiPackWatches.removeAll()
+        ownEmojiPacksTask?.cancel()
         returnViews.values.forEach { $0.stop() }
         returnViews.removeAll()
         bannerPinTimelines.values.forEach { $0.stop() }
@@ -1479,6 +1493,7 @@ final class AccountSession: Identifiable {
         try await handle.leave(roomIds: ordered.isEmpty ? [spaceID] : ordered)
         for roomID in leaving {
             timelines.removeValue(forKey: roomID)?.stop()
+            stopWatchingEmojiPacks(in: roomID)
             readingSpots[roomID] = nil
             dropBannerPins(for: roomID)
         }
@@ -1529,6 +1544,7 @@ final class AccountSession: Identifiable {
         timeline.setTypingUserIDs(typingUserIDs[roomID] ?? [])
         timeline.unreadThreadRoots = threadActivity[roomID].map { Set($0.unread.keys) } ?? []
         timelines[roomID] = timeline
+        watchEmojiPacks(in: room)
         // The open room reports its own reactions now; its probe goes on telling which of its
         // threads are unread.
         probes[roomID]?.reportsReactions = false
@@ -1689,6 +1705,9 @@ final class AccountSession: Identifiable {
     private func prepared(_ timeline: RoomTimeline) -> RoomTimeline {
         timeline.sharesTyping = { [weak self] in self?.sharesTyping ?? false }
         timeline.contactName = { [weak self] in self?.contactNames[$0] }
+        let roomID = timeline.roomID
+        timeline.emoticons = { [weak self] in self?.emoticons(inRoom: roomID) ?? .none }
+        timeline.refreshEmoticons = { [weak self] in self?.refreshOwnEmojiPacks() }
         timeline.isThisMacVerified = { [weak self] in self?.verification == .verified }
         markReminders(on: timeline)
         madeTimelines.add(timeline)
@@ -1964,6 +1983,7 @@ final class AccountSession: Identifiable {
         closedRooms.insert(roomID)
         guard let timeline = timelines[roomID], timeline.rows.count > Self.longestWarmTimeline else { return }
         timelines.removeValue(forKey: roomID)
+        stopWatchingEmojiPacks(in: roomID)
         dropBannerPins(for: roomID)
         timelineOrder.removeAll { $0 == roomID }
         timeline.stop()
@@ -2024,6 +2044,7 @@ final class AccountSession: Identifiable {
         while timelineOrder.count > Self.maxCachedTimelines {
             let evicted = timelineOrder.removeFirst()
             timelines.removeValue(forKey: evicted)?.stop()
+            stopWatchingEmojiPacks(in: evicted)
             dropBannerPins(for: evicted)
             // Still on screen, it needs a probe again; and its subscription may lapse.
             updateSubscriptions()
@@ -2037,6 +2058,7 @@ final class AccountSession: Identifiable {
     func leave(roomID: String) async throws {
         try await room(id: roomID)?.leave()
         timelines.removeValue(forKey: roomID)?.stop()
+        stopWatchingEmojiPacks(in: roomID)
         readingSpots[roomID] = nil
         dropBannerPins(for: roomID)
         if selectedRoomID == roomID { selectedRoomID = nil }

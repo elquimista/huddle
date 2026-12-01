@@ -1,5 +1,49 @@
 import SwiftUI
 
+/// An emoji to pick: one of Unicode's, or a custom one (EmojiPacks.swift).
+enum EmojiChoice: Identifiable {
+    case unicode(EmojiCatalog.Entry)
+    case custom(Emoticon)
+
+    var id: String {
+        switch self {
+        case .unicode(let entry): "u " + entry.emoji
+        case .custom(let emoticon): "c " + emoticon.id
+        }
+    }
+
+    /// What a reaction with it is: the emoji, or the custom one's picture's address.
+    var key: String {
+        switch self {
+        case .unicode(let entry): entry.emoji
+        case .custom(let emoticon): emoticon.url
+        }
+    }
+
+    /// For a name typed after a ":" in a message, best first: a custom emoji it names exactly,
+    /// then one of Unicode's, then other custom ones (up to three), then the rest of Unicode's.
+    @MainActor static func suggestions(for query: String, custom: Emoticons, limit: Int) -> [EmojiChoice] {
+        let mine = custom.search(query)
+        let unicode = EmojiCatalog.search(query, limit: limit)
+        var result: [EmojiChoice] = []
+        var customLeft = mine[...]
+        if let first = customLeft.first, first.shortcode.lowercased() == query.lowercased() {
+            result.append(.custom(first))
+            customLeft = customLeft.dropFirst()
+        }
+        var unicodeLeft = unicode[...]
+        if let exact = EmojiCatalog.emoji(forShortcode: query), unicodeLeft.first?.emoji == exact {
+            result.append(.unicode(unicodeLeft.removeFirst()))
+        }
+        let some = customLeft.prefix(max(0, 3 - result.count))
+        result += some.map(EmojiChoice.custom)
+        customLeft = customLeft.dropFirst(some.count)
+        result += unicodeLeft.map(EmojiChoice.unicode)
+        result += customLeft.map(EmojiChoice.custom)
+        return Array(result.prefix(limit))
+    }
+}
+
 /// A searchable grid of emoji, shown in a popover to pick a reaction.
 struct EmojiPicker: View {
     /// Whether what's picked counts as used, for Recently Used: a reaction does; an emoji chosen
@@ -8,6 +52,11 @@ struct EmojiPicker: View {
     /// Emoji to mark as chosen already: your reactions to the message, which picking again
     /// takes back.
     var marked: Set<String> = []
+    /// Custom emoji to offer too, a section for each set, after Recently Used; and what loads
+    /// their pictures.
+    var custom: Emoticons = .none
+    var media: MediaLoader?
+    /// Given the emoji, or a custom one's picture's address.
     let onPick: (String) -> Void
 
     @State private var query = ""
@@ -25,7 +74,8 @@ struct EmojiPicker: View {
                     .textFieldStyle(.plain)
                     .focused($searchFocused)
                     .onSubmit {
-                        if let first = matches.first { pick(first.emoji) }
+                        if let first = customMatches.first { pick(first.url) }
+                        else if let first = matches.first { pick(first.emoji) }
                     }
             }
             .padding(.horizontal, 10)
@@ -34,12 +84,17 @@ struct EmojiPicker: View {
             ScrollView {
                 LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 2, pinnedViews: []) {
                     if isSearching {
-                        cells(matches)
+                        cells(customMatches.map(EmojiChoice.custom) + matches.map(EmojiChoice.unicode))
                     } else {
-                        if !recents.isEmpty {
+                        if !recentChoices.isEmpty {
                             Section {
-                                cells(recents.map { EmojiCatalog.Entry(emoji: $0, name: "") }, in: "Recently Used")
+                                cells(recentChoices, in: "Recently Used")
                             } header: { header("Recently Used") }
+                        }
+                        ForEach(custom.packs) { pack in
+                            Section {
+                                cells(pack.emoticons.map(EmojiChoice.custom), in: "pack " + pack.id)
+                            } header: { header(pack.name) }
                         }
                         ForEach(EmojiCatalog.sections) { section in
                             Section { cells(section.entries, in: section.title) } header: { header(section.title) }
@@ -47,7 +102,7 @@ struct EmojiPicker: View {
                     }
                 }
                 .padding(8)
-                if isSearching, matches.isEmpty {
+                if isSearching, matches.isEmpty, customMatches.isEmpty {
                     Text("No emoji found")
                         .foregroundStyle(.secondary)
                         .padding(.top, 30)
@@ -62,14 +117,35 @@ struct EmojiPicker: View {
 
     private var matches: [EmojiCatalog.Entry] { EmojiCatalog.search(query) }
 
+    private var customMatches: [Emoticon] { custom.search(query) }
+
+    /// Emoji used lately: custom ones among them while they're in the sets offered here.
+    private var recentChoices: [EmojiChoice] {
+        recents.compactMap { recent in
+            guard recent.hasPrefix("mxc://") else { return .unicode(EmojiCatalog.Entry(emoji: recent, name: "")) }
+            return custom.emoticon(forURL: recent).map(EmojiChoice.custom)
+        }
+    }
+
     /// One emoji can be in two sections, Recently Used and its own: the grid draws only one of
     /// the cells it takes for the same, so each section's are told apart.
-    private func cells(_ entries: [EmojiCatalog.Entry], in section: String = "") -> some View {
-        ForEach(entries.map { (id: section + "/" + $0.emoji, entry: $0) }, id: \.id) { cell in
-            EmojiCell(entry: cell.entry, isMarked: marked.contains(EmojiCatalog.canonical(cell.entry.emoji))) {
-                pick(cell.entry.emoji)
+    private func cells(_ choices: [EmojiChoice], in section: String = "") -> some View {
+        ForEach(choices.map { (id: section + "/" + $0.id, choice: $0) }, id: \.id) { cell in
+            switch cell.choice {
+            case .unicode(let entry):
+                EmojiCell(entry: entry, isMarked: marked.contains(EmojiCatalog.canonical(entry.emoji))) {
+                    pick(entry.emoji)
+                }
+            case .custom(let emoticon):
+                CustomEmojiCell(emoticon: emoticon, media: media, isMarked: marked.contains(emoticon.url)) {
+                    pick(emoticon.url)
+                }
             }
         }
+    }
+
+    private func cells(_ entries: [EmojiCatalog.Entry], in section: String = "") -> some View {
+        cells(entries.map(EmojiChoice.unicode), in: section)
     }
 
     private func header(_ title: String) -> some View {
@@ -84,6 +160,29 @@ struct EmojiPicker: View {
     private func pick(_ emoji: String) {
         if recordsUse { EmojiCatalog.noteUse(of: emoji) }
         onPick(emoji)
+    }
+}
+
+/// A custom emoji in the grid: its picture, named as it's typed.
+private struct CustomEmojiCell: View {
+    let emoticon: Emoticon
+    let media: MediaLoader?
+    var isMarked = false
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            EmoticonImage(url: emoticon.url, size: 24, media: media)
+                .frame(width: 32, height: 32)
+                .background(isMarked ? Color.accentColor.opacity(isHovering ? 0.3 : 0.2)
+                                     : isHovering ? Color.primary.opacity(0.1) : .clear,
+                            in: RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .help(isMarked ? "Remove Your Reaction" : emoticon.code)
+        .accessibilityLabel(emoticon.code)
     }
 }
 

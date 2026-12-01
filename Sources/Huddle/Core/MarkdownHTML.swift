@@ -8,9 +8,9 @@ import Foundation
 /// A line break stays a line break, as in every Matrix client, rather than running the lines
 /// together as Markdown otherwise would. HTML typed into a message is shown as typed, not obeyed.
 enum MarkdownHTML {
-    /// A mention stands in the text as one of these while it's read, so no Markdown can take it
-    /// apart: its number between two private-use characters, which are taken out of what was
-    /// typed first.
+    /// A mention, or a custom emoji, stands in the text as one of these while it's read, so no
+    /// Markdown can take it apart: its number between two private-use characters, which are
+    /// taken out of what was typed first.
     static let tokenStart: Character = "\u{E000}"
     static let tokenEnd: Character = "\u{E001}"
 
@@ -18,8 +18,8 @@ enum MarkdownHTML {
 
     /// The HTML for `markdown`, or nil if it has no formatting: if its text, as typed, says all
     /// there is to it.
-    /// - Parameter mention: the HTML for the mention numbered so; `literal` where it stands in
-    ///   code or a link's text, where it can only be what was typed.
+    /// - Parameter mention: the HTML for the mention (or custom emoji) numbered so; `literal`
+    ///   where it stands in code or a link's text, where it can only be what was typed.
     static func html(from markdown: String, mention: (_ index: Int, _ literal: Bool) -> String = { _, _ in "" }) -> String? {
         let options = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible)
@@ -252,7 +252,7 @@ enum MarkdownHTML {
                    let end = text[index...].firstIndex(of: MarkdownHTML.tokenEnd),
                    let number = Int(text[text.index(after: index)..<end]) {
                     let shown = mention(number, literal)
-                    if shown.contains("<a ") { formatted = true }
+                    if shown.contains("<a ") || shown.contains("<img ") { formatted = true }
                     result += shown
                     index = text.index(after: end)
                 } else {

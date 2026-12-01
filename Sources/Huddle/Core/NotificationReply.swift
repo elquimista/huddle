@@ -153,7 +153,7 @@ extension AccountSession {
     /// would: Markdown, to the room or into a thread. Then marks what it answers as read.
     func sendReply(_ text: String, roomID: String, threadRoot: String?) async throws {
         let timeline = try await answeringTimeline(roomID: roomID, threadRoot: threadRoot)
-        _ = try await timeline.send(msg: MentionComposer.content(for: text, mentions: []))
+        _ = try await timeline.send(msg: MentionComposer.content(for: text, mentions: [], emoticons: emoticons(inRoom: roomID)))
         await markAnswered(roomID: roomID, threadRoot: threadRoot, timeline: timeline)
     }
 

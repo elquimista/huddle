@@ -208,7 +208,8 @@ struct ReactionPreview: Equatable {
         default: target = "a message"
         }
         let who = sender == ownUserID ? "You" : (name(sender) ?? sender.matrixLocalpart)
-        return ReactionPreview(text: "\(who) reacted \(reaction.key) to \(target)", date: date)
+        let what = reaction.key.hasPrefix("mxc://") ? "with a custom emoji" : reaction.key
+        return ReactionPreview(text: "\(who) reacted \(what) to \(target)", date: date)
     }
 }
 
@@ -850,6 +851,12 @@ final class RoomTimeline {
     /// Whether this Mac is verified (AccountSession): its own messages are marked as sent from an
     /// unverified device only once it is, as until then every one of them would be.
     @ObservationIgnored var isThisMacVerified: () -> Bool = { true }
+    /// The custom emoji to write with here (EmojiPacks.swift): `:name:` typed for one sends its
+    /// picture. Read where it's drawn, so suggestions and the reaction picker have them as they come.
+    @ObservationIgnored var emoticons: () -> Emoticons = { .none }
+    /// Reads your own sets again (the room's own come as they change), as the reaction picker
+    /// opens or an emoji's name is begun.
+    @ObservationIgnored var refreshEmoticons: () -> Void = {}
 
     /// The user's names for people changed: everything naming them, drawn again.
     func namesChanged() {
@@ -1045,7 +1052,7 @@ final class RoomTimeline {
 
     /// - Parameter replyTo: the event this message answers, to send it as a reply.
     func send(_ text: String, mentions: [ComposedMention] = [], replyTo: String? = nil) async {
-        await send(MentionComposer.content(for: text, mentions: mentions), replyTo: replyTo)
+        await send(MentionComposer.content(for: text, mentions: mentions, emoticons: emoticons()), replyTo: replyTo)
     }
 
     /// A message of any kind: text, an action (/me), a spoiler.
@@ -1113,7 +1120,8 @@ final class RoomTimeline {
     /// They are uploaded one at a time. Handed to the SDK together they upload side by side and
     /// arrive in whatever order they finish, which is rarely the order they were chosen in.
     func send(_ items: [StagedAttachment], caption: String, mentions: [ComposedMention] = [], replyTo: String? = nil) {
-        let captionParts = caption.isEmpty ? nil : MentionComposer.parts(for: caption, mentions: mentions)
+        let captionParts = caption.isEmpty ? nil : MentionComposer.parts(for: caption, mentions: mentions,
+                                                                        emoticons: emoticons())
         for (index, item) in items.enumerated() {
             imageQueue.append(QueuedImage(item: item, caption: index == 0 ? captionParts : nil,
                                           replyTo: index == 0 ? replyTo : nil))
@@ -1279,14 +1287,17 @@ final class RoomTimeline {
     func edit(_ itemID: EventOrTransactionId, kind: MessageRow.EditKind, to text: String,
               mentions: [ComposedMention]) async {
         guard let timeline else { return }
+        // The custom emoji it was sent with stay, though gone from the sets since.
+        let edited = rows.lazy.compactMap(\.message).first { $0.itemID == itemID }
+        let emoticons = emoticons().adding(Emoticons.used(inHTML: edited?.html))
         let content: EditedContent
         switch kind {
         case .text:
-            content = .roomMessage(content: MentionComposer.content(for: text, mentions: mentions))
+            content = .roomMessage(content: MentionComposer.content(for: text, mentions: mentions, emoticons: emoticons))
         case .emote:
-            content = .roomMessage(content: MentionComposer.emoteContent(for: text, mentions: mentions))
+            content = .roomMessage(content: MentionComposer.emoteContent(for: text, mentions: mentions, emoticons: emoticons))
         case .caption:
-            let parts = MentionComposer.parts(for: text, mentions: mentions)
+            let parts = MentionComposer.parts(for: text, mentions: mentions, emoticons: emoticons)
             content = .mediaCaption(caption: parts.plain.isEmpty ? nil : parts.plain,
                                     formattedCaption: parts.html.map { FormattedBody(format: .html, body: $0) },
                                     mentions: parts.mentions)
@@ -1342,8 +1353,28 @@ final class RoomTimeline {
     /// The user has read what went wrong.
     func dismissError() { error = nil }
 
+    /// Reacts with a custom emoji: its picture's address the key, as Cinny and Element send one,
+    /// and its name beside it, which they show where they don't draw it. Sent as it is, the SDK's
+    /// own way having no room for the name; it shows once the server has it, and taking it back
+    /// is as for any other.
+    private func react(withPicture url: String, to eventID: String) async throws {
+        var content: [String: Any] = ["m.relates_to": ["rel_type": "m.annotation", "event_id": eventID, "key": url]]
+        if let code = emoticons().emoticon(forURL: url)?.code {
+            content["shortcode"] = code
+            content["com.beeper.reaction.shortcode"] = code
+        }
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: content), as: UTF8.self)
+        _ = try await room.sendRaw(eventType: "m.reaction", content: json)
+    }
+
     func toggleReaction(_ key: String, on itemID: EventOrTransactionId) async {
         do {
+            if key.hasPrefix("mxc://"), case .eventId(let eventID) = itemID,
+               let message = rows.lazy.compactMap(\.message).first(where: { $0.itemID == itemID }),
+               !message.reactions.contains(where: { $0.key == key && $0.isOwn }) {
+                try await react(withPicture: key, to: eventID)
+                return
+            }
             _ = try await timeline?.toggleReaction(itemId: itemID, key: key)
         } catch {
             // Said under the composer, as other failures here are, rather than not at all.
