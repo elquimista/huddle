@@ -182,6 +182,33 @@ extension SyntaxHighlighter {
         }
 
         /// The grammar for a language as a code block names it ("swift", "js", "c++").
+        /// A language's name as it's written for people ("JavaScript" for "js"), for a block of
+        /// code's corner: the one it was named by, where that's a name of its own ("Bash", "JSX").
+        /// One this doesn't know, as its sender wrote it.
+        static func displayName(of name: String) -> String {
+            let names = [
+                "swift": "Swift", "js": "JavaScript", "javascript": "JavaScript", "jsx": "JSX", "mjs": "JavaScript",
+                "cjs": "JavaScript", "node": "JavaScript", "ts": "TypeScript", "typescript": "TypeScript",
+                "tsx": "TSX", "py": "Python", "python": "Python", "python3": "Python", "py3": "Python",
+                "rb": "Ruby", "ruby": "Ruby", "go": "Go", "golang": "Go", "rs": "Rust", "rust": "Rust",
+                "java": "Java", "kt": "Kotlin", "kotlin": "Kotlin", "kts": "Kotlin", "c": "C", "h": "C",
+                "cpp": "C++", "c++": "C++", "cc": "C++", "cxx": "C++", "hpp": "C++", "hh": "C++", "hxx": "C++",
+                "cs": "C#", "csharp": "C#", "c#": "C#", "objc": "Objective-C", "objective-c": "Objective-C",
+                "objectivec": "Objective-C", "m": "Objective-C", "mm": "Objective-C++",
+                "objective-c++": "Objective-C++", "php": "PHP", "sh": "Shell", "shell": "Shell", "bash": "Bash",
+                "zsh": "Zsh", "fish": "Fish", "ksh": "Ksh", "console": "Console", "shellsession": "Console",
+                "sql": "SQL", "mysql": "MySQL", "postgres": "PostgreSQL", "postgresql": "PostgreSQL",
+                "psql": "PostgreSQL", "sqlite": "SQLite", "plsql": "PL/SQL", "tsql": "T-SQL", "lua": "Lua",
+                "dart": "Dart", "scala": "Scala", "json": "JSON", "jsonc": "JSON", "json5": "JSON5",
+                "yaml": "YAML", "yml": "YAML", "toml": "TOML", "ini": "INI", "cfg": "Config", "conf": "Config",
+                "properties": "Properties", "dockerfile": "Dockerfile", "docker": "Dockerfile", "css": "CSS",
+                "scss": "SCSS", "sass": "Sass", "less": "Less", "html": "HTML", "htm": "HTML",
+                "xhtml": "XHTML", "xml": "XML", "svg": "SVG", "plist": "Property List", "vue": "Vue",
+                "xaml": "XAML", "diff": "Diff", "patch": "Diff",
+            ]
+            return names[name.lowercased()] ?? name
+        }
+
         static func named(_ name: String) -> Grammar? {
             switch name.lowercased() {
             case "swift": swift

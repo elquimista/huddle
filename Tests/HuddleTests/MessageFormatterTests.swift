@@ -136,7 +136,7 @@ final class MessageFormatterTests: XCTestCase {
         let text = render("<p>Run <code>ls</code>:</p><pre><code class=\"language-sh\">  ls -la\n\n  cd ..\n</code></pre><p>done</p>")
         let segments = MessageSegments.split(text)
         XCTAssertEqual(segments.count, 3)
-        guard case .text(let before) = segments[0], case .code(let code, let indent) = segments[1],
+        guard case .text(let before) = segments[0], case .code(let code, let indent, _) = segments[1],
               case .text(let after) = segments[2] else { return XCTFail("expected text, code, text") }
         XCTAssertEqual(String(before.characters), "Run ls:")
         XCTAssertEqual(String(code.characters), "  ls -la\n\n  cd ..")
@@ -154,7 +154,7 @@ final class MessageFormatterTests: XCTestCase {
         let listed = MessageSegments.split(render("<ol><li>Install:<pre><code>brew install x\n</code></pre></li>"
                                                   + "<li>Then<ul><li>run:<pre><code>x\n</code></pre></li></ul></li></ol>"))
         let indents = listed.compactMap { segment -> String? in
-            if case .code(_, let indent) = segment { indent } else { nil }
+            if case .code(_, let indent, _) = segment { indent } else { nil }
         }
         XCTAssertEqual(indents, ["1. ", "    •  "])
         let quoted = render("<blockquote><pre><code>a\nb\n</code></pre></blockquote>")
@@ -250,6 +250,21 @@ final class MessageFormatterTests: XCTestCase {
         XCTAssertNil(SenderColor.parse("red"))
         XCTAssertNil(SenderColor.parse("#12345"))
         XCTAssertNil(SenderColor.parse("#+12345"))
+    }
+
+    /// A block of code knows the language its sender named, for its corner, by its name for people.
+    func testCodeBlockLanguage() {
+        let html = "<p>See</p><pre><code class=\"language-js\">let a = 1\n</code></pre><pre><code>plain\n</code></pre>"
+        let text = MessageFormatter.render(text: "", html: html, mentionsRoom: false, ownUserID: "@me:x") { _ in nil }
+        let languages = MessageSegments.split(text).compactMap { segment -> String?? in
+            if case .code(_, _, let language) = segment { return language }
+            return nil
+        }
+        XCTAssertEqual(languages, ["js", nil])
+        XCTAssertEqual(SyntaxHighlighter.Grammar.displayName(of: "js"), "JavaScript")
+        XCTAssertEqual(SyntaxHighlighter.Grammar.displayName(of: "Bash"), "Bash")
+        XCTAssertEqual(SyntaxHighlighter.Grammar.displayName(of: "yml"), "YAML")
+        XCTAssertEqual(SyntaxHighlighter.Grammar.displayName(of: "elixir"), "elixir")
     }
 
     /// The people a message mentions, whose names its pills show: linked to, or written out.

@@ -26,8 +26,8 @@ struct RichMessageText: View {
                     case .table(let table):
                         MessageTableView(table: table)
                         if isLast, let trailing { trailing }
-                    case .code(let code, let indent):
-                        MessageCodeView(code: code, indent: indent)
+                    case .code(let code, let indent, let language):
+                        MessageCodeView(code: code, indent: indent, language: language)
                         if isLast, let trailing { trailing }
                     }
                 }
@@ -42,8 +42,9 @@ enum MessageSegments {
     enum Segment {
         case text(AttributedString)
         case table(Table)
-        /// A block of code, and the list item's bullet or number it lines up after, if any.
-        case code(AttributedString, indent: String)
+        /// A block of code, the list item's bullet or number it lines up after, if any, and the
+        /// language its sender named.
+        case code(AttributedString, indent: String, language: String?)
     }
 
     struct Table {
@@ -91,7 +92,9 @@ enum MessageSegments {
             code = nil
             // Its last line's break, and any blank lines round it; not its indentation.
             let trimmed = trimmingNewlines(found.text)
-            if !trimmed.characters.isEmpty { segments.append(.code(trimmed, indent: found.block.indent)) }
+            if !trimmed.characters.isEmpty {
+                segments.append(.code(trimmed, indent: found.block.indent, language: found.block.language))
+            }
         }
 
         for (cell, block, range) in marked {
@@ -180,11 +183,13 @@ struct MessageTableView: View {
 
 /// A block of code in a message: in its monospaced font, on a faint wash in a rounded frame, as
 /// wide as its longest line (its lines wrapping where there isn't the room). In a list, it lines
-/// up with its item's text. While the pointer is over the message, a button in its corner copies
-/// the code, in room of its own on the right, so it never covers the code.
+/// up with its item's text. In its top corner, the language its sender named ("Swift"); while
+/// the pointer is over the message, a button there instead, which copies the code. Either has
+/// room of its own on the right, so neither covers the code.
 struct MessageCodeView: View {
     let code: AttributedString
     let indent: String
+    var language: String?
     @Environment(\.messageIsHovered) private var messageIsHovered
     @State private var isHovering = false
     @State private var isOverButton = false
@@ -203,19 +208,27 @@ struct MessageCodeView: View {
                     .hidden()
                     .accessibilityHidden(true)
             }
-            Text(code)
-                .font(CodeStyle.font)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, 10)
-                .padding(.trailing, 6 + Self.buttonSize + Self.buttonInset)
-                .padding(.vertical, 7)
-                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.separator)
+            HStack(alignment: .top, spacing: 6) {
+                Text(code)
+                    .font(CodeStyle.font)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 10)
+                    .padding(.vertical, 7)
+                    .accessibilityAction(named: "Copy Code", copy)
+                    .accessibilityHint(language.map { "\(SyntaxHighlighter.Grammar.displayName(of: $0)) code" } ?? "")
+                ZStack(alignment: .topTrailing) {
+                    languageLabel
+                    copyButton
                 }
-                .overlay(alignment: .topTrailing) { copyButton.padding(Self.buttonInset) }
-                .onHoverInFrontWindow { isHovering = $0 }
-                .accessibilityAction(named: "Copy Code", copy)
+                .padding(.top, Self.buttonInset)
+                .padding(.trailing, Self.buttonInset)
+            }
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.separator)
+            }
+            .onHoverInFrontWindow { isHovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: showsButton)
         }
         .task(id: copied) {
             guard copied else { return }
@@ -225,6 +238,22 @@ struct MessageCodeView: View {
     }
 
     private var showsButton: Bool { messageIsHovered || isHovering || copied }
+
+    /// The language's name, while the button isn't showing in its place.
+    @ViewBuilder private var languageLabel: some View {
+        if let language {
+            Text(SyntaxHighlighter.Grammar.displayName(of: language))
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
+                .frame(height: Self.buttonSize)
+                .padding(.horizontal, 2)
+                .opacity(showsButton ? 0 : 1)
+                // Said with the code, as its hint.
+                .accessibilityHidden(true)
+        }
+    }
 
     private var copyButton: some View {
         Button(action: copy) {
