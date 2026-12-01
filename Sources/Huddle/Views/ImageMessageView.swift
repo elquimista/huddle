@@ -106,7 +106,7 @@ struct ImageMessageView: View {
             // Not `.disabled`: SwiftUI dims part of a disabled button's picture, leaving a dark band.
             .allowsHitTesting(sendState == nil)
             .accessibilityLabel(accessibilityLabel)
-            .help(hasFailed ? "Try again" : (withheld == nil || still != nil ? ""
+            .help(hasFailed ? "Try again" : (withheld == nil || still != nil ? shownName
                 : withheld?.canBeShown == true ? "Download and show this picture" : "Too large to show here: open it to save it"))
 
             if hasFailed {
@@ -299,6 +299,12 @@ struct ImageMessageView: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
             .background(.black.opacity(0.55), in: Capsule())
+    }
+
+    /// What a sticker shows (its name, or a Telegram pack's emoji), on hover, as its picture
+    /// may not say: as a custom emoji's name shows in a message. A picture's own needs no name.
+    private var shownName: String {
+        image.isSticker ? AttachmentText.stickerName(image.filename) : ""
     }
 
     private var accessibilityLabel: String {

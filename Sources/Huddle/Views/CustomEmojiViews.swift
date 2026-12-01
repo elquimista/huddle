@@ -7,7 +7,7 @@ import SwiftUI
 /// One that moves (a GIF) moves wherever it's shown: a clock moves each one being shown on to
 /// its next frame when it's due, every copy of it to the same frame. Nothing the conversation
 /// lays out changes as it does, as laying it out again costs far more than drawing: text leaves
-/// a space for it, and a copy of the text over it draws its frames there (`MovingEmojiText`);
+/// a space for it, and a copy of the text over it draws its frames there (`CustomEmojiText`);
 /// an emoji on its own is a layer given each frame (`EmojiLayerView`). The clock stops while
 /// none that move are shown, or Huddle's windows can't be seen.
 @MainActor @Observable
@@ -60,7 +60,7 @@ final class CustomEmojiImages {
 
     /// The emoji's picture, `height` points tall, if it's loaded: for one that moves, its first
     /// frame, or with `clearIfMoving`, nothing the same size, for its frames to be drawn over
-    /// (MovingEmojiText).
+    /// (CustomEmojiText).
     func image(for emoji: CustomEmoji, height: CGFloat, clearIfMoving: Bool = false) -> Image? {
         guard var picture = images[emoji.source], picture.height > 0 else { return nil }
         if clearIfMoving, animations[emoji.source] != nil, let clear = Self.clear(width: picture.width, height: picture.height) {
@@ -80,12 +80,6 @@ final class CustomEmojiImages {
                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
         clearImages[key] = clear
         return clear
-    }
-
-    /// Whether any of `sources` moves, once loaded: read where it's drawn, so it knows once
-    /// they are.
-    func anyMoves(_ sources: [String]) -> Bool {
-        sources.contains { images[$0] != nil && animations[$0] != nil }
     }
 
     /// The frames those among `sources` that move are at, for text to draw: read where it's
@@ -181,7 +175,7 @@ enum MessageText {
     /// picture is lowered), as a line with an emoji does: this one, a couple of points.
     nonisolated static let emojiHeight: CGFloat = 14
 
-    /// - Parameter movingDrawnOver: whether those that move are drawn over it (MovingEmojiText),
+    /// - Parameter movingDrawnOver: whether those that move are drawn over it (CustomEmojiText),
     ///   leaving a space for them here.
     static func text(_ text: AttributedString, emojiHeight: CGFloat = emojiHeight, movingDrawnOver: Bool = false) -> Text {
         let runs = text.runs[CustomEmojiAttribute.self]
@@ -192,8 +186,11 @@ enum MessageText {
             if let emoji, let image = CustomEmojiImages.shared.image(for: emoji, height: emojiHeight, clearIfMoving: movingDrawnOver) {
                 // Its middle on the text's, as an emoji's is, rather than standing on the baseline.
                 var picture = Text(image).baselineOffset(-emojiHeight * 0.1)
-                // Where one that moves is, for its frames to be drawn there (MovingEmojiText).
-                if #available(macOS 15, *) { picture = picture.customAttribute(EmojiRun(source: emoji.source)) }
+                // Where it is, for its frames to be drawn there if it moves, and its name to show
+                // on hover (CustomEmojiText).
+                if #available(macOS 15, *) {
+                    picture = picture.customAttribute(EmojiRun(source: emoji.source, name: emoji.name))
+                }
                 piece = picture
             } else {
                 piece = Text(AttributedString(text[range]))
@@ -263,34 +260,39 @@ private struct CustomEmojiLoader: ViewModifier {
     }
 }
 
-/// Where a custom emoji is in a Text, for its frames to be drawn there.
+/// Where a custom emoji is in a Text, and its name, for its frames to be drawn there and its
+/// name to show on hover.
 @available(macOS 15, *)
 struct EmojiRun: TextAttribute {
     let source: String
+    let name: String
 }
 
-/// Text with custom emoji in it, those that move moving: a copy of the text over it draws
-/// their frames, in the spaces the text leaves for them (MessageText's `movingDrawnOver`). The
-/// text below is the one read, selected and clicked (selectable text draws as it is, not through
-/// a renderer); the copy draws nothing else. As a frame changes, only the copy draws again: it's
-/// laid out the same, and being over the text, nothing else is laid out again with it, where the
-/// text itself changing would lay out the whole conversation again.
+/// Text with custom emoji in it: those that move moving, and each one's name (":blobcat:")
+/// showing on hover, as it does in Slack, Discord and Element, its picture not saying what it's
+/// called, nor what to type for it.
 ///
-/// Not where the Mac keeps animated images still (Accessibility ▸ Display), nor before macOS 15,
-/// which has no way to draw text's pieces: there they stand still.
-struct MovingEmojiText: View {
+/// A copy of the text over it draws the frames of those that move, in the spaces the text leaves
+/// for them (MessageText's `movingDrawnOver`), and finds where each emoji is, for the names. The
+/// text below is the one read, selected and clicked (selectable text draws as it is, not through
+/// a renderer); the copy draws nothing else, nor takes the pointer. As a frame changes, only the
+/// copy draws again: it's laid out the same, and being over the text, nothing else is laid out
+/// again with it, where the text itself changing would lay out the whole conversation again.
+///
+/// Not before macOS 15, which has no way to draw text's pieces or say where they are: there they
+/// stand still, without names. Nor do they move where the Mac keeps animated images still
+/// (Accessibility ▸ Display).
+struct CustomEmojiText: View {
     let sources: [String]
     /// The text, given whether those that move are drawn over it.
     let text: (_ movingDrawnOver: Bool) -> Text
     @Environment(\.accessibilityPlayAnimatedImages) private var playsAnimatedImages
 
     var body: some View {
-        if #available(macOS 15, *), !sources.isEmpty, playsAnimatedImages {
-            let shown = text(true)
+        if #available(macOS 15, *), !sources.isEmpty {
+            let shown = text(playsAnimatedImages)
             shown.overlay {
-                if CustomEmojiImages.shared.anyMoves(sources) {
-                    EmojiFrames(text: shown, sources: sources)
-                }
+                EmojiOverText(text: shown, sources: sources, plays: playsAnimatedImages)
             }
         } else {
             text(false)
@@ -298,19 +300,25 @@ struct MovingEmojiText: View {
     }
 }
 
-/// The copy over the text: its moving emoji at the frames they're at, and nothing else.
+/// The copy over the text: its moving emoji at the frames they're at, and nothing else; and
+/// over that, where each emoji is, for its name on hover.
 @available(macOS 15, *)
-private struct EmojiFrames: View {
+private struct EmojiOverText: View {
     let text: Text
     let sources: [String]
+    let plays: Bool
+    @State private var places = EmojiPlaces()
 
     var body: some View {
         text
-            .textRenderer(EmojiFrameRenderer(frames: CustomEmojiImages.shared.frames(for: sources)))
+            .textRenderer(EmojiFrameRenderer(frames: plays ? CustomEmojiImages.shared.frames(for: sources) : [:],
+                                             places: places))
             .textSelection(.disabled)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+            .overlay { EmojiNames(places: places) }
             .task(id: sources) {
+                guard plays else { return }
                 CustomEmojiImages.shared.play(sources)
                 // Shown until the task is cancelled: gone from the screen, or showing others.
                 while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
@@ -322,15 +330,104 @@ private struct EmojiFrames: View {
 @available(macOS 15, *)
 private struct EmojiFrameRenderer: TextRenderer {
     let frames: [String: CGImage]
+    let places: EmojiPlaces
 
-    /// Only the emoji that move, at the frame they're at: the text below draws the rest.
+    /// Only the emoji that move, at the frame they're at: the text below draws the rest. And
+    /// where each emoji is, for its name.
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        var found: [EmojiPlace] = []
         for line in layout {
             for run in line {
-                guard let emoji = run[EmojiRun.self], let frame = frames[emoji.source] else { continue }
-                context.draw(Image(decorative: frame, scale: 1), in: run.typographicBounds.rect)
+                guard let emoji = run[EmojiRun.self] else { continue }
+                let rect = run.typographicBounds.rect
+                found.append(EmojiPlace(rect: rect, name: emoji.name))
+                if let frame = frames[emoji.source] {
+                    context.draw(Image(decorative: frame, scale: 1), in: rect)
+                }
             }
         }
+        places.record(found)
+    }
+}
+
+/// A custom emoji's place in a text, and its name.
+struct EmojiPlace: Equatable {
+    let rect: CGRect
+    let name: String
+}
+
+/// Where a text's custom emoji are, as its copy lays them out (in its own points, from its top
+/// left), for the view that shows their names. Written as the copy is drawn, which may not be on
+/// the main thread.
+final class EmojiPlaces: @unchecked Sendable {
+    private let lock = NSLock()
+    private var places: [EmojiPlace] = []
+    @MainActor private weak var view: EmojiNamesView?
+
+    var current: [EmojiPlace] { lock.withLock { places } }
+
+    func record(_ found: [EmojiPlace]) {
+        let changed = lock.withLock {
+            guard found != places else { return false }
+            places = found
+            return true
+        }
+        guard changed else { return }
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.view?.show(self.current)
+            }
+        }
+    }
+
+    @MainActor func attach(_ view: EmojiNamesView) {
+        self.view = view
+        view.show(current)
+    }
+}
+
+/// The names of a text's custom emoji, on hover.
+private struct EmojiNames: NSViewRepresentable {
+    let places: EmojiPlaces
+
+    func makeNSView(context: Context) -> EmojiNamesView {
+        EmojiNamesView()
+    }
+
+    func updateNSView(_ view: EmojiNamesView, context: Context) {
+        places.attach(view)
+    }
+}
+
+/// Shows each custom emoji's name while the pointer rests on it: AppKit's tooltips for parts of
+/// a view, the text's own being one piece. Takes no clicks: they go to the text below, to select
+/// it or follow its links.
+final class EmojiNamesView: NSView, NSViewToolTipOwner {
+    private var places: [EmojiPlace] = []
+
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func show(_ places: [EmojiPlace]) {
+        guard places != self.places else { return }
+        self.places = places
+        removeAllToolTips()
+        for place in places { addToolTip(place.rect, owner: self, userData: nil) }
+        if DevHooks.showsEmojiNames { needsDisplay = true }
+    }
+
+    func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint,
+              userData data: UnsafeMutableRawPointer?) -> String {
+        places.first { $0.rect.contains(point) }?.name ?? ""
+    }
+
+    /// Where the names show, outlined, to check they're over their emoji (HUDDLE_DEV_EMOJI_NAMES).
+    override func draw(_ dirtyRect: NSRect) {
+        guard DevHooks.showsEmojiNames else { return }
+        NSColor.systemRed.setStroke()
+        for place in places { NSBezierPath(rect: place.rect.insetBy(dx: 0.5, dy: 0.5)).stroke() }
     }
 }
 
