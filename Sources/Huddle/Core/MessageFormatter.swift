@@ -235,10 +235,12 @@ enum TableCellAttribute: AttributedStringKey {
 
 /// A block of code (`<pre>`), for the timeline to draw in a box of its own (MessageSegments):
 /// its number in the message, and, in a list, the bullet or number of the item it's in, to line
-/// up with that item's text. In a quote or a table, code keeps to their lines, unmarked.
+/// up with that item's text; and the language its sender named, for its corner. In a quote or
+/// a table, code keeps to their lines, unmarked.
 struct CodeBlock: Hashable {
     var number: Int
     var indent: String
+    var language: String?
 }
 
 enum CodeBlockAttribute: AttributedStringKey {
@@ -575,6 +577,7 @@ private struct HTMLParser {
             if isClosing {
                 pre = max(0, pre - 1)
                 if pre == 0 {
+                    nameLanguage()
                     colorCode()
                     codeBlock = nil
                 }
@@ -720,6 +723,16 @@ private struct HTMLParser {
         default:
             break   // anything unknown: keep the text, drop the tag
         }
+    }
+
+    /// The block of code just ended, marked with the language its sender named, which comes only
+    /// after it has begun (`<pre><code class="language-swift">`).
+    private mutating func nameLanguage() {
+        guard let start = codeBlockStart, let language = codeLanguage, var block = codeBlock,
+              start < output.characters.count else { return }
+        block.language = language
+        let lower = output.characters.index(output.startIndex, offsetBy: start)
+        output[lower...][CodeBlockAttribute.self] = block
     }
 
     /// The block of code just ended in its language's colours, if its sender named one this
