@@ -221,6 +221,28 @@ enum AttachmentText {
     }
 }
 
+/// A custom emoji (`<img data-mx-emoticon>`, from a room's or a person's own set): its picture
+/// on the server, drawn in place of its name once loaded (MessageText), and its name
+/// (":blobcat:"), the text it is everywhere else: previews, notifications, copies.
+struct CustomEmoji: Hashable {
+    var source: String
+    var name: String
+    /// Its place among the message's custom emoji: the same emoji twice running is two, not one
+    /// run of text, which would be drawn as one picture.
+    var number = 0
+
+    /// For VoiceOver: the name without its colons.
+    var label: String {
+        let bare = name.trimmingCharacters(in: CharacterSet(charactersIn: ":"))
+        return bare.isEmpty ? "Custom emoji" : bare
+    }
+}
+
+enum CustomEmojiAttribute: AttributedStringKey {
+    typealias Value = CustomEmoji
+    static let name = "huddle.customEmoji"
+}
+
 /// Marks a run as a mention pill, so later passes leave it alone.
 enum MentionAttribute: AttributedStringKey {
     typealias Value = Bool
@@ -404,6 +426,8 @@ private struct HTMLParser {
     /// Where the boxed block's text began in `output`, in characters, and the language its
     /// sender named (`<code class="language-swift">`), to colour it once it ends.
     private var codeBlockStart: Int?
+    /// Custom emoji so far, to number each.
+    private var emojiCount = 0
     private var codeLanguage: String?
     /// The link being read, if any: where it goes, and where its text began in `output`, in
     /// characters, to check the text against where the link goes once it ends.
@@ -728,7 +752,23 @@ private struct HTMLParser {
                 openLink = (href.flatMap { URL(string: $0) }, output.characters.count)
             }
         case "img":
-            if let alt = Self.attribute("alt", in: body), !alt.isEmpty { handleText(alt) }
+            let alt = Self.attribute("alt", in: body) ?? ""
+            if !keepsLinkText, Self.hasAttribute("data-mx-emoticon", in: body),
+               let source = Self.attribute("src", in: body).map(Self.decodeEntities), source.hasPrefix("mxc://") {
+                // Its name, marked as the emoji it stands for.
+                let name = Self.decodeEntities(alt).trimmingCharacters(in: .whitespacesAndNewlines)
+                let shown = name.isEmpty ? Self.decodeEntities(Self.attribute("title", in: body) ?? ":emoji:") : name
+                let before = output.characters.count
+                handleText(shown)
+                let added = output.characters.count - before
+                if added > 0, String(output.characters.suffix(added)).hasSuffix(shown) {
+                    let lower = output.characters.index(output.endIndex, offsetBy: -shown.count)
+                    output[lower...][CustomEmojiAttribute.self] = CustomEmoji(source: source, name: shown, number: emojiCount)
+                    emojiCount += 1
+                }
+            } else if !alt.isEmpty {
+                handleText(alt)
+            }
         default:
             break   // anything unknown: keep the text, drop the tag
         }
@@ -853,7 +893,7 @@ private struct HTMLParser {
     /// Made once each, rather than for every tag of every message. A name is a whole one:
     /// "color" isn't the end of "data-mx-color".
     private static let attributePatterns: [String: NSRegularExpression] = Dictionary(uniqueKeysWithValues:
-        ["href", "alt", "data-mx-spoiler", "data-mx-color", "data-mx-bg-color", "color", "class"].compactMap { name in
+        ["href", "alt", "src", "title", "data-mx-spoiler", "data-mx-color", "data-mx-bg-color", "color", "class"].compactMap { name in
             (try? NSRegularExpression(pattern: "(?<![-\\w])\(name)\\s*=\\s*(\"([^\"]*)\"|'([^']*)')", options: .caseInsensitive))
                 .map { (name, $0) }
         })

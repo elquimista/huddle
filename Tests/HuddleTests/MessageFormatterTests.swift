@@ -267,6 +267,39 @@ final class MessageFormatterTests: XCTestCase {
         XCTAssertEqual(SyntaxHighlighter.Grammar.displayName(of: "elixir"), "elixir")
     }
 
+    /// A custom emoji is marked with its picture, for the timeline to draw; everywhere else it's
+    /// its name.
+    @MainActor func testCustomEmoji() {
+        let blob = "<img data-mx-emoticon src=\"mxc://x/blob\" alt=\":blob:\" height=\"32\">"
+        let html = "Hi \(blob) and <img src=\"https://e.com/a.png\" alt=\"a picture\"> \(blob)"
+        let text = MessageFormatter.render(text: "", html: html, mentionsRoom: false, ownUserID: "@me:x") { _ in nil }
+        XCTAssertEqual(String(text.characters), "Hi :blob: and a picture :blob:")
+        let marked = text.runs[CustomEmojiAttribute.self].compactMap { emoji, range in
+            emoji.map { "\($0.source) \(String(text[range].characters))" }
+        }
+        XCTAssertEqual(marked, ["mxc://x/blob :blob:", "mxc://x/blob :blob:"])
+        XCTAssertEqual(MessageText.emojiSources(in: text), ["mxc://x/blob"])
+        // The same one twice running is two pictures.
+        let twice = MessageFormatter.render(text: "", html: blob + blob, mentionsRoom: false, ownUserID: "@me:x") { _ in nil }
+        XCTAssertEqual(twice.runs[CustomEmojiAttribute.self].filter { $0.0 != nil }.count, 2)
+        XCTAssertEqual(CustomEmoji(source: "", name: ":blob:").label, "blob")
+
+        // Plain text, as previews and notifications have it: the name, nothing to draw.
+        let plain = MessageFormatter.render(text: "", html: html, mentionsRoom: false, ownUserID: "@me:x",
+                                            keepsLinkText: true) { _ in nil }
+        XCTAssertTrue(plain.runs[CustomEmojiAttribute.self].allSatisfy { $0.0 == nil })
+
+        // Nothing but a few emoji, custom ones among them, is drawn large.
+        func only(_ html: String) -> Bool {
+            MessageText.isOnlyEmoji(MessageFormatter.render(text: "", html: html, mentionsRoom: false, ownUserID: "@me:x") { _ in nil })
+        }
+        XCTAssertTrue(only("\(blob) \(blob)"))
+        XCTAssertTrue(only("\(blob) 🎉"))
+        XCTAssertFalse(only("\(blob) yes"))
+        XCTAssertFalse(only("🎉"))
+        XCTAssertFalse(only(String(repeating: blob, count: Emoji.largeLimit + 1)))
+    }
+
     /// The people a message mentions, whose names its pills show: linked to, or written out.
     func testMentionedUserIDs() {
         let html = "<a href=\"https://matrix.to/#/@bob:localhost\">Bob</a>, ping "

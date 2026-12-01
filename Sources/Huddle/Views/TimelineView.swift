@@ -487,6 +487,7 @@ struct TimelineView: View {
                 }
                 .environment(\.messageLayout, forcedLayout ?? chosenLayout)
                 .environment(\.emojiSize, emojiSize)
+                .environment(\.mediaLoader, media)
                 .environment(\.ircNameWidth, nameWidth)
                 .environment(\.messageHover, hoverState)
                 .environment(\.readingPlace, place)
@@ -3140,6 +3141,13 @@ private struct MessageView: View {
         return Emoji.isLargeOnly(text)
     }
 
+    /// Whether it's nothing but a few emoji, custom ones among them: drawn large too.
+    private var isLargeCustomEmoji: Bool {
+        guard emojiSize.pointSize != nil, case .text(let text) = message.body,
+              message.html?.contains("data-mx-emoticon") == true else { return false }
+        return MessageText.isOnlyEmoji(styled(text))
+    }
+
     /// " (edited)" after a message that has been changed since it was sent.
     private var editedLabel: Text {
         Text(message.isEdited ? " (edited)" : "").font(.caption).foregroundColor(.secondary)
@@ -3175,14 +3183,22 @@ private struct MessageView: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 1)
+        case .text(let text) where isLargeCustomEmoji:
+            let size = emojiSize.pointSize ?? 30
+            RichMessageText(text: styled(text), trailing: message.isEdited ? editedLabel : nil, emojiHeight: size * 1.2)
+                .font(.system(size: size))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 1)
         case .text(let text):
             RichMessageText(text: styled(text), trailing: message.isEdited ? editedLabel : nil)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case .emote(let text):
-            (Text("* \(message.senderName) ") + Text(styled(text)) + editedLabel)
+            (Text("* \(message.senderName) ") + MessageText.text(styled(text)) + editedLabel)
                 .italic()
                 .linkActions(for: styled(text))
+                .loadsCustomEmoji(in: styled(text))
                 .textSelection(.enabled)
         case .image(let image):
             VStack(alignment: .leading, spacing: 4) {

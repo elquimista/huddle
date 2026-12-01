@@ -1,27 +1,34 @@
+import Perception
 import SwiftUI
 
 /// A message's text as the timeline shows it: one Text, or, for a message holding a table or a
 /// block of code, its pieces in turn, each table drawn as a grid and each block of code in a box.
-/// `trailing` (" (edited)"), if any, follows the last of them.
+/// `trailing` (" (edited)"), if any, follows the last of them. Custom emoji are their pictures,
+/// `emojiHeight` points tall, once loaded.
 struct RichMessageText: View {
     let text: AttributedString
     let trailing: Text?
+    var emojiHeight: CGFloat = MessageText.emojiHeight
 
-    var body: some View {
-        content.linkActions(for: text)
-    }
+    var body: some View { WithPerceptionTracking {
+        content
+            .linkActions(for: text)
+            .loadsCustomEmoji(in: text)
+    } }
 
     @ViewBuilder private var content: some View {
         let segments = MessageSegments.split(text)
         if segments.count == 1, case .text(let only)? = segments.first {
-            trailing.map { Text(only) + $0 } ?? Text(only)
+            let shown = MessageText.text(only, emojiHeight: emojiHeight)
+            trailing.map { shown + $0 } ?? shown
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
                     let isLast = index == segments.count - 1
                     switch segment {
                     case .text(let piece):
-                        (isLast ? trailing.map { Text(piece) + $0 } ?? Text(piece) : Text(piece))
+                        let shown = MessageText.text(piece, emojiHeight: emojiHeight)
+                        (isLast ? trailing.map { shown + $0 } ?? shown : shown)
                             .fixedSize(horizontal: false, vertical: true)
                     case .table(let table):
                         MessageTableView(table: table)
@@ -156,7 +163,7 @@ enum MessageSegments {
 struct MessageTableView: View {
     let table: MessageSegments.Table
 
-    var body: some View {
+    var body: some View { WithPerceptionTracking {
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
             ForEach(table.rows.indices, id: \.self) { row in
                 if row > 0 {
@@ -167,7 +174,7 @@ struct MessageTableView: View {
                 }
                 GridRow {
                     ForEach(0..<table.columns, id: \.self) { column in
-                        Text(table.rows[row][column])
+                        MessageText.text(table.rows[row][column])
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -178,7 +185,7 @@ struct MessageTableView: View {
         .overlay {
             RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.separator)
         }
-    }
+    } }
 }
 
 /// A block of code in a message: in its monospaced font, on a faint wash in a rounded frame, as
