@@ -45,7 +45,8 @@ import Foundation
 ///   HUDDLE_DEV_STAGE         comma-separated paths of pictures or files to put in the composer at launch,
 ///                        as if dropped there (in the room HUDDLE_DEV_SELECT names)
 ///   HUDDLE_DEV_PASTEBOARD    the name of a pasteboard that pasting (⌘V) in a message field takes from,
-///                        in place of the clipboard, which tests then needn't touch
+///                        and copying a message or its code puts on, in place of the clipboard, which
+///                        tests then needn't touch
 ///   HUDDLE_DEV_DOWNLOAD_TO   a folder each file shown in a conversation is downloaded into, as Save File As would
 ///   HUDDLE_DEV_FREE_SCROLL   treat scrolling done through accessibility as the user's, so tests can scroll up
 ///   HUDDLE_DEV_WHEEL     scroll the conversation when asked from outside, as a trackpad would: the
@@ -199,7 +200,8 @@ enum DevHooks {
 
     static let hoverText: String? = AppEnvironment.isDev ? ProcessInfo.processInfo.environment["HUDDLE_DEV_HOVER"] : nil
 
-    /// The pasteboard message fields paste from, in place of the clipboard (HUDDLE_DEV_PASTEBOARD).
+    /// The pasteboard message fields paste from and messages are copied to, in place of the
+    /// clipboard (HUDDLE_DEV_PASTEBOARD).
     static let pasteboard: NSPasteboard? = AppEnvironment.isDev
         ? ProcessInfo.processInfo.environment["HUDDLE_DEV_PASTEBOARD"].flatMap { $0.isEmpty ? nil : NSPasteboard(name: .init($0)) }
         : nil

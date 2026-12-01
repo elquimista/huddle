@@ -214,6 +214,55 @@ final class PastedTextTests: XCTestCase {
             + "<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td><em>2</em></td></tr></tbody></table>")
     }
 
+    // MARK: Copied from Huddle
+
+    func testCopiedHTML() {
+        let reply = "<mx-reply><blockquote><a href=\"https://matrix.to/#/!r:x/$e\">In reply to</a> quoted</blockquote></mx-reply><b>answer</b>"
+        XCTAssertEqual(MessageClipboard.copiedHTML(reply), "<meta charset=\"utf-8\"><b>answer</b>")
+        XCTAssertEqual(MessageClipboard.copiedHTML("hi <img data-mx-emoticon src=\"mxc://x/y\" alt=\":blobcat:\"> <img src='mxc://x/z'>"),
+                       "<meta charset=\"utf-8\">hi :blobcat: ")
+        XCTAssertNil(MessageClipboard.copiedHTML("<mx-reply>only the quote</mx-reply>"))
+    }
+
+    /// Text selected and copied leaves the colours it was drawn in behind (white, in dark mode),
+    /// and keeps the rest.
+    @MainActor func testCopiedSelectionLosesItsColours() throws {
+        let bold = NSFont.boldSystemFont(ofSize: 13)
+        let text = NSMutableAttributedString(string: "Bold", attributes: [.font: bold, .foregroundColor: NSColor.white])
+        text.append(NSAttributedString(string: " link", attributes: [.link: URL(string: "https://e.com")!,
+                                                                    .foregroundColor: NSColor.systemBlue]))
+        text.append(NSAttributedString(string: " code", attributes: [.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
+                                                                    .backgroundColor: NSColor.white.withAlphaComponent(0.1)]))
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("app.huddle.tests.\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        pasteboard.setData(text.rtf(from: NSRange(location: 0, length: text.length), documentAttributes: [:]), forType: .rtf)
+        pasteboard.setString("Bold link code", forType: .string)
+        CopyWithoutColours.takeColoursOut(of: pasteboard)
+
+        XCTAssertEqual(pasteboard.string(forType: .string), "Bold link code")
+        let copied = try XCTUnwrap(pasteboard.data(forType: .rtf).flatMap { NSAttributedString(rtf: $0, documentAttributes: nil) })
+        let whole = NSRange(location: 0, length: copied.length)
+        var colours = 0
+        copied.enumerateAttributes(in: whole) { attributes, _, _ in
+            if attributes[.foregroundColor] != nil || attributes[.backgroundColor] != nil { colours += 1 }
+        }
+        XCTAssertEqual(colours, 0)
+        XCTAssertTrue((copied.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) == true)
+        XCTAssertNotNil(copied.attribute(.link, at: 6, effectiveRange: nil))
+        XCTAssertTrue((copied.attribute(.font, at: 11, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits.contains(.monoSpace) == true)
+    }
+
+    /// A message copied in Huddle pastes back as it was written, its mention a mention.
+    func testCopiedMessagePastesBack() throws {
+        let written = "Hi @Bob, **look**:\n\n```swift\nlet a = 1\nlet b = 2\n```"
+        let sent = MentionComposer.parts(for: written, mentions: [ComposedMention(label: "@Bob", userID: "@bob:localhost", name: "Bob")])
+        let copied = try XCTUnwrap(MessageClipboard.copiedHTML(try XCTUnwrap(sent.html)))
+        let pasted = PastedText.markdown(fromHTML: copied)
+        XCTAssertEqual(pasted?.markdown, written)
+        XCTAssertEqual(pasted?.mentions, [PastedText.Mention(label: "@Bob", userID: "@bob:localhost", name: "Bob")])
+    }
+
     // MARK: Rich text
 
     private func rtf(_ text: NSAttributedString) -> NSAttributedString {
