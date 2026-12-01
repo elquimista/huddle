@@ -154,6 +154,9 @@ struct TimelineView: View {
     @State private var historyEdgeVisible = false
     /// The same, without the slack: really in view, so the room doesn't reach the top of it.
     @State private var historyEdgeInView = false
+    /// How many times each edge has come on screen (`HistoryTrigger.arrivals`).
+    @State private var historyEdgeArrivals = 0
+    @State private var bottomArrivals = 0
     private static let bottomID = "timeline-bottom"
     @Environment(\.timelineWidth) private var timelineWidth
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -190,6 +193,11 @@ struct TimelineView: View {
         let finishedRequests: Int
         var shown = 0
         var edgeInView = false
+        /// Each time the edge has come on screen, so its coming back is always a change. SwiftUI
+        /// may not run the task again for the values it last ran it for, when they changed twice
+        /// in one update (a page of messages arriving pushes the edge off just as it's drawn):
+        /// scrolled back up to it, the view then never asked for more, its spinner turning for good.
+        var arrivals = 0
     }
 
     /// While following the newest message, a room that doesn't reach the top of the view is
@@ -261,7 +269,10 @@ struct TimelineView: View {
                             .controlSize(.small)
                             .frame(maxWidth: .infinity)
                             .padding(12)
-                            .onGeometryChange(for: Bool.self, of: Self.isOnScreen) { historyEdgeVisible = $0 }
+                            .onGeometryChange(for: Bool.self, of: Self.isOnScreen) { visible in
+                                if visible, !historyEdgeVisible { historyEdgeArrivals += 1 }
+                                historyEdgeVisible = visible
+                            }
                             .onGeometryChange(for: Bool.self, of: Self.isInView) { historyEdgeInView = $0 }
                     }
                     ForEach(shownRows) { row in
@@ -312,6 +323,7 @@ struct TimelineView: View {
                         .id(Self.bottomID)
                         .onGeometryChange(for: EndPlace.self, of: Self.endPlace) { end in
                             let visible = end != .away
+                            if visible, !isAtBottom { bottomArrivals += 1 }
                             isAtBottom = visible
                             if visible { readSoon() }
                             isAtEnd = end == .atEnd
@@ -564,36 +576,50 @@ struct TimelineView: View {
             }
             // Fetches history while its top edge is on screen, again after each request finishes.
             .task(id: HistoryTrigger(edgeVisible: historyEdgeVisible, finishedRequests: timeline.historyRequests,
-                                     shown: shownRows.count, edgeInView: historyEdgeInView)) {
-                guard historyEdgeVisible else { return }
-                // What was just drawn or loaded takes its place first. Asked again before the
-                // layout caught up, the edge would still look in view, and a room opening with a
-                // few messages loaded would draw a hundred or more, scrolling itself all the while.
-                try? await Task.sleep(for: .milliseconds(120))
-                guard !Task.isCancelled else { return }
-                // Filling a room that doesn't reach the top of the view: only while the edge is
-                // really in view, and only so far. The reader scrolling up to it asks for more,
-                // a little before it's reached.
-                if followsNewest, timeline.focusedEvent == nil {
-                    guard historyEdgeInView, shownRows.count < Self.mostRowsToFill else { return }
-                }
-                // Not while the view is on its way to a message just chosen: rows drawn above
-                // it then would move it from under the view as it gets there.
-                let wait = showingRowUntil.timeIntervalSinceNow
-                if wait > 0 {
-                    try? await Task.sleep(for: .seconds(wait))
+                                     shown: shownRows.count, edgeInView: historyEdgeInView,
+                                     arrivals: historyEdgeArrivals)) {
+                // Step after step while the edge stays on screen: what one step draws or loads can
+                // leave it there (a short thread, all of it in view), and SwiftUI doesn't always
+                // run this again for the change, which left the spinner turning with nothing asked.
+                while historyEdgeVisible, !Task.isCancelled {
+                    // What was just drawn or loaded takes its place first. Asked again before the
+                    // layout caught up, the edge would still look in view, and a room opening with
+                    // a few messages loaded would draw a hundred or more, scrolling itself all the
+                    // while.
+                    try? await Task.sleep(for: .milliseconds(120))
                     guard !Task.isCancelled, historyEdgeVisible else { return }
-                }
-                if hasUndrawnRows {
-                    // Already loaded: drawn at once, no need to ask the server.
-                    drawEarlierRows(proxy)
-                } else if timeline.hasMoreHistory {
-                    await timeline.loadOlder()
+                    // Filling a room that doesn't reach the top of the view: only while the edge
+                    // is really in view, and only so far. The reader scrolling up to it asks for
+                    // more, a little before it's reached.
+                    if followsNewest, timeline.focusedEvent == nil {
+                        guard historyEdgeInView, shownRows.count < Self.mostRowsToFill else { return }
+                    }
+                    // Not while the view is on its way to a message just chosen: rows drawn above
+                    // it then would move it from under the view as it gets there.
+                    let wait = showingRowUntil.timeIntervalSinceNow
+                    if wait > 0 {
+                        try? await Task.sleep(for: .seconds(wait))
+                        guard !Task.isCancelled, historyEdgeVisible else { return }
+                    }
+                    if hasUndrawnRows {
+                        // Already loaded: drawn at once, no need to ask the server.
+                        drawEarlierRows(proxy)
+                    } else if timeline.hasMoreHistory {
+                        await timeline.loadOlder()
+                    } else {
+                        return
+                    }
                 }
             }
             // A view around an older message fills in newer ones as its end comes into sight.
-            .task(id: HistoryTrigger(edgeVisible: isAtBottom, finishedRequests: timeline.newerRequests)) {
-                if timeline.focusedEvent != nil, isAtBottom, timeline.hasMoreNewer { await timeline.loadNewer() }
+            .task(id: HistoryTrigger(edgeVisible: isAtBottom, finishedRequests: timeline.newerRequests,
+                                     arrivals: bottomArrivals)) {
+                // As many as it takes for the end to leave the view, as history is above.
+                while timeline.focusedEvent != nil, isAtBottom, timeline.hasMoreNewer, !Task.isCancelled {
+                    await timeline.loadNewer()
+                    // The newer messages take their place before the end is looked at again.
+                    try? await Task.sleep(for: .milliseconds(120))
+                }
             }
             .overlay(alignment: .bottomTrailing) {
                 // Each fades in growing a little (only fading, with Reduce Motion), and out again.
