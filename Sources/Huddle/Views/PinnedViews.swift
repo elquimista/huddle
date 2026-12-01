@@ -315,10 +315,7 @@ private struct PinnedRow: View {
         .contextMenu {
             Button(message.threadRootID == nil ? "Go to Message" : "Show in Thread", action: go)
             if let text = copyableText {
-                Button("Copy Text") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
-                }
+                Button("Copy Text") { MessageClipboard.copy(text: text, html: message.html) }
             }
             if canUnpin {
                 Divider()

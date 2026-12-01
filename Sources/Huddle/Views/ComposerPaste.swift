@@ -5,9 +5,8 @@ import AppKit
 /// the field pastes as it does; Paste and Match Style (⇧⌘V) pastes any as plain text.
 @MainActor
 enum ComposerPaste {
-    /// Where pastes come from: the clipboard, or in the Dev build a pasteboard of its own that a
-    /// test names (HUDDLE_DEV_PASTEBOARD), so tests needn't touch the clipboard.
-    static var pasteboard: NSPasteboard { DevHooks.pasteboard ?? .general }
+    /// Where pastes come from: the clipboard, or the Dev build's test pasteboard (MessageClipboard).
+    static var pasteboard: NSPasteboard { MessageClipboard.pasteboard }
 
     /// Pastes what's copied into `editor`, formatted: the people it mentions, or nil for the
     /// field to paste it as text.

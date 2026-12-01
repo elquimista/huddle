@@ -283,8 +283,7 @@ struct MessageCodeView: View {
     }
 
     private func copy() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(plain, forType: .string)
+        MessageClipboard.copy(plain)
         copied = true
     }
 }

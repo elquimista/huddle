@@ -2628,10 +2628,7 @@ private struct MessageView: View {
         if message.canForward { share.append(.init("Forward…") { actions.forward(message) }) }
         switch message.body {
         case .text(let text), .emote(let text):
-            share.append(.init("Copy Text") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
-            })
+            share.append(.init("Copy Text") { MessageClipboard.copy(text: text, html: message.html) })
         case .image(let image) where message.sendState == nil:
             share.append(.init("Open") { actions.openImage(image, nil) })
             share.append(.init("Copy Image") {

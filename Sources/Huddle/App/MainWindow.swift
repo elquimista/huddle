@@ -92,7 +92,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        MainActor.assumeIsolated { PasteAndMatchStyle.shared.install() }
+        MainActor.assumeIsolated {
+            PasteAndMatchStyle.shared.install()
+            CopyWithoutColours.shared.install()
+        }
         // By now macOS has put back what windows it could. If Huddle's isn't among them, it
         // never will be, and the app would sit there with only its menu bar: open it.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
