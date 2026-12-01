@@ -90,6 +90,14 @@ enum MessageFormatter {
         return lines.isEmpty ? body : lines.joined(separator: "\n")
     }
 
+    /// What each line of a quote begins with, drawn as its bar.
+    static let quoteBar = "▎ "
+
+    /// A pill's label as drawn: padded either side by a narrow no-break space (`pill`), round a
+    /// mention ("@…") or a spoiler ("Spoiler", "Spoiler: why"), as copied text has it.
+    static let paddedPill = try! NSRegularExpression(
+        pattern: "\u{202F}(@[^\u{202F}\n]{1,100}|Spoiler(?:: [^\u{202F}\n]{0,100})?)\u{202F}")
+
     // MARK: Pills
 
     static func pill(_ label: String, isOwn: Bool) -> AttributedString {
@@ -408,7 +416,7 @@ private struct HTMLParser {
     private var skipDepth = 0               // inside <mx-reply>
     private var atLineStart = true
     private var paragraphJustEnded = false
-    private static let quoteBar = "▎ "
+    private static let quoteBar = MessageFormatter.quoteBar
     private static let deepestIndent = 6
 
     init(html: String, ownUserID: String, keepsLinkText: Bool, shownSpoilers: Set<Int>,

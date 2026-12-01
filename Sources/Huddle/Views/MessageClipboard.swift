@@ -40,14 +40,17 @@ enum MessageClipboard {
     }
 }
 
-/// Text selected in what Huddle shows (a message, a topic) and copied, as Copy or ⌘C does it, is
-/// rich text in the colours it's drawn in: white, in dark mode, which pasted into Word or Pages
-/// on white was invisible (and black, in light mode, in a document that's dark). So after a copy,
-/// the colours come out, the text's own and the washes behind code and mentions, and wherever
-/// it's pasted gives it its own; bold, italics, the code font and links stay.
+/// Text selected in what Huddle shows (a message, a topic) and copied, by Copy or ⌘C, is the
+/// text as it's drawn: rich text in its colours (white, in dark mode, so pasted into Word or Pages
+/// on white it was invisible; black, in light mode, in a document that's dark), a quote's bar
+/// ("▎") before each of its lines, a list's items indented with spaces, and a mention's name
+/// padded for its pill. After a copy it's made what it says: its colours out, so wherever it's
+/// pasted gives it its own; a quote indented (in plain text, "> " before its lines); a list's
+/// items hanging from their bullets and numbers; a mention its name alone; and a hidden spoiler's
+/// pill no link, as it opens nothing outside Huddle. Bold, italics, the code font and links stay.
 @MainActor
-final class CopyWithoutColours: NSObject {
-    static let shared = CopyWithoutColours()
+final class CopiedSelection: NSObject {
+    static let shared = CopiedSelection()
 
     /// The clipboard as a menu action began, to know whether it copied anything.
     private var changeCount = 0
@@ -84,25 +87,38 @@ final class CopyWithoutColours: NSObject {
     private func copied(since count: Int) {
         let pasteboard = NSPasteboard.general
         guard pasteboard.changeCount != count, pasteboard.changeCount != rewritten else { return }
-        Self.takeColoursOut(of: pasteboard)
+        Self.tidy(pasteboard)
         rewritten = pasteboard.changeCount
     }
 
-    /// Rewrites the rich text on `pasteboard` without its colours, leaving what else is there.
-    static func takeColoursOut(of pasteboard: NSPasteboard) {
+    /// Rewrites the text copied on `pasteboard`, rich and plain, leaving whatever else is there.
+    /// Only a copy of what's shown is rich text: the message field's own copies are plain.
+    static func tidy(_ pasteboard: NSPasteboard) {
         guard let items = pasteboard.pasteboardItems, items.count == 1, let item = items.first,
               item.types.contains(.rtf) || item.types.contains(.rtfd) else { return }
         let rewritten = NSPasteboardItem()
         // Each kind under its own name: AppKit gives the old names ("NSStringPboardType", "NeXT
-        // Rich Text Format v1.0 pasteboard type") from these, so the old rich text can't come back.
+        // Rich Text Format v1.0 pasteboard type") from these, so the old text can't come back.
         for type in item.types where !type.rawValue.contains(" ") && type.rawValue.contains(".") {
             guard var data = item.data(forType: type) else { continue }
-            if type == .rtf, let text = NSAttributedString(rtf: data, documentAttributes: nil) {
-                let plain = withoutColours(text)
-                data = plain.rtf(from: NSRange(location: 0, length: plain.length), documentAttributes: [:]) ?? data
-            } else if type == .rtfd, let text = NSAttributedString(rtfd: data, documentAttributes: nil) {
-                let plain = withoutColours(text)
-                data = plain.rtfd(from: NSRange(location: 0, length: plain.length), documentAttributes: [:]) ?? data
+            switch type {
+            case .rtf:
+                if let text = NSAttributedString(rtf: data, documentAttributes: nil) {
+                    let tidy = tidied(withoutColours(text))
+                    data = tidy.rtf(from: NSRange(location: 0, length: tidy.length), documentAttributes: [:]) ?? data
+                }
+            case .rtfd:
+                if let text = NSAttributedString(rtfd: data, documentAttributes: nil) {
+                    let tidy = tidied(withoutColours(text))
+                    data = tidy.rtfd(from: NSRange(location: 0, length: tidy.length), documentAttributes: [:]) ?? data
+                }
+            case .string:
+                if let text = String(data: data, encoding: .utf8) { data = Data(tidied(text).utf8) }
+            case NSPasteboard.PasteboardType("public.utf16-external-plain-text"):
+                if let text = String(data: data, encoding: .utf16), let tidy = tidied(text).data(using: .utf16) {
+                    data = tidy
+                }
+            default: break
             }
             rewritten.setData(data, forType: type)
         }
@@ -117,5 +133,80 @@ final class CopyWithoutColours: NSObject {
             result.removeAttribute(key, range: whole)
         }
         return result
+    }
+
+    /// Plain text copied: a quote's lines begin "> ", and mentions are their names alone.
+    nonisolated static func tidied(_ text: String) -> String {
+        let result = NSMutableString(string: text)
+        for match in quoteBars.matches(in: text, range: NSRange(location: 0, length: result.length)).reversed() {
+            let depth = match.range.length / (MessageFormatter.quoteBar as NSString).length
+            result.replaceCharacters(in: match.range, with: String(repeating: "> ", count: depth))
+        }
+        unpad(result)
+        return result as String
+    }
+
+    /// Rich text copied: a quote indented rather than barred, a list's items hanging from their
+    /// bullets and numbers, mentions their names alone, and a spoiler's pill no link.
+    nonisolated static func tidied(_ text: NSAttributedString) -> NSAttributedString {
+        let result = NSMutableAttributedString(attributedString: text)
+        unpad(result.mutableString)
+        result.enumerateAttribute(.link, in: NSRange(location: 0, length: result.length)) { value, range, _ in
+            let link = (value as? URL)?.absoluteString ?? value as? String
+            if link?.hasPrefix(Spoiler.scheme + ":") == true { result.removeAttribute(.link, range: range) }
+        }
+        let bar = MessageFormatter.quoteBar as NSString
+        var starts: [Int] = []
+        var location = 0
+        while location < result.length {
+            let paragraph = result.mutableString.paragraphRange(for: NSRange(location: location, length: 0))
+            starts.append(paragraph.location)
+            location = NSMaxRange(paragraph)
+        }
+        // From the end, so taking marks out doesn't move the paragraphs still to come.
+        for start in starts.reversed() {
+            var depth = 0
+            while start + bar.length <= result.length,
+                  result.mutableString.substring(with: NSRange(location: start, length: bar.length)) == bar as String {
+                result.deleteCharacters(in: NSRange(location: start, length: bar.length))
+                depth += 1
+            }
+            guard start < result.length else { continue }
+            var level = 0
+            var isItem = false
+            let paragraph = result.mutableString.paragraphRange(for: NSRange(location: start, length: 0))
+            let line = result.mutableString.substring(with: paragraph)
+            if let item = line.prefixMatch(of: #/( *)(•  |[0-9]{1,4}\. )/#) {
+                level = item.output.1.count / 4
+                let marker = item.output.2.hasPrefix("•") ? "•" : String(item.output.2.dropLast())
+                let length = (String(line[item.range]) as NSString).length
+                result.replaceCharacters(in: NSRange(location: start, length: length), with: marker + "\t")
+                isItem = true
+            }
+            guard depth > 0 || isItem else { continue }
+            let style = (result.attribute(.paragraphStyle, at: start, effectiveRange: nil) as? NSParagraphStyle)?
+                .mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+            let indent = CGFloat(depth) * 18 + CGFloat(level) * 24
+            style.firstLineHeadIndent = indent
+            style.headIndent = isItem ? indent + 22 : indent
+            if isItem { style.tabStops = [NSTextTab(textAlignment: .left, location: indent + 22)] }
+            result.addAttribute(.paragraphStyle, value: style,
+                                range: result.mutableString.paragraphRange(for: NSRange(location: start, length: 0)))
+        }
+        return result
+    }
+
+    /// The bars at a line's start, however many quotes deep.
+    private nonisolated static let quoteBars = try! NSRegularExpression(
+        pattern: "^(?:" + NSRegularExpression.escapedPattern(for: MessageFormatter.quoteBar) + ")+",
+        options: .anchorsMatchLines)
+
+    /// Takes the narrow spaces padding each pill's label out.
+    private nonisolated static func unpad(_ text: NSMutableString) {
+        let matches = MessageFormatter.paddedPill.matches(in: text as String, range: NSRange(location: 0, length: text.length))
+        for match in matches.reversed() {
+            text.deleteCharacters(in: NSRange(location: NSMaxRange(match.range) - 1, length: 1))
+            text.deleteCharacters(in: NSRange(location: match.range.location, length: 1))
+        }
     }
 }
