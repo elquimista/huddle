@@ -1083,6 +1083,51 @@ final class RoomTimeline {
         }
     }
 
+    // MARK: Stickers
+
+    /// Sends a sticker from a set: a reply, if one is being written; in a thread's timeline, into
+    /// the thread. Sent as it is (the SDK has no way of its own to send one); it shows once the
+    /// server has it.
+    func sendSticker(_ sticker: Emoticon, replyTo: String? = nil) async {
+        do {
+            let json = String(decoding: try JSONSerialization.data(withJSONObject: stickerContent(sticker, replyTo: replyTo)),
+                              as: UTF8.self)
+            _ = try await room.sendRaw(eventType: "m.sticker", content: json)
+            error = nil
+            if isLive {
+                holdsUnread = false
+                try? await timeline?.markAsRead(receiptType: .fullyRead)
+            }
+        } catch {
+            self.error = error.actionMessage
+        }
+    }
+
+    /// A sticker's event: its picture and what it shows, with its size where its set says (and
+    /// itself as its thumbnail, which some apps want), and how it relates to the conversation.
+    func stickerContent(_ sticker: Emoticon, replyTo: String?) -> [String: Any] {
+        var info = sticker.info?.json ?? [:]
+        info["thumbnail_url"] = sticker.url
+        if let thumbnail = sticker.info?.json, !thumbnail.isEmpty { info["thumbnail_info"] = thumbnail }
+        let body = sticker.body.flatMap { $0.isEmpty ? nil : $0 } ?? sticker.code
+        var content: [String: Any] = ["body": body, "url": sticker.url, "info": info]
+        let replied = replyTo.flatMap { id in rows.lazy.compactMap(\.message).first { $0.eventID == id } }
+        if let threadRoot {
+            // In a thread, after its newest reply, as a reply to it where it's not answering one.
+            let newest = rows.lazy.compactMap(\.message).last { $0.eventID != nil }?.eventID ?? threadRoot
+            content["m.relates_to"] = ["rel_type": "m.thread", "event_id": threadRoot,
+                                       "is_falling_back": replyTo == nil,
+                                       "m.in_reply_to": ["event_id": replyTo ?? newest]]
+        } else if let replyTo {
+            content["m.relates_to"] = ["m.in_reply_to": ["event_id": replyTo]]
+        }
+        // The person answered is mentioned, as a reply in words mentions them.
+        if let sender = replied?.sender, sender != ownUserID {
+            content["m.mentions"] = ["user_ids": [sender]]
+        }
+        return content
+    }
+
     // MARK: Images
 
     /// An image waiting its turn to be uploaded.

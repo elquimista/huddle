@@ -23,6 +23,10 @@ struct AccountSheetView: View {
         case .leaveSpace(let spaceID): LeaveSpaceSheet(account: account, spaceID: spaceID)
         case .reminder(let subject): ReminderSheet(account: account, subject: subject)
         case .reminders: RemindersSheet(account: account)
+        case .emojiSet:
+            EmojiSetEditor(account: account, place: .own, title: "Your Custom Emoji and Stickers",
+                           detail: "Yours to use in every room, here and in other Matrix apps that have custom emoji.")
+        case .roomEmojiSets(let roomID): RoomEmojiSetsSheet(account: account, roomID: roomID)
         }
     } }
 }

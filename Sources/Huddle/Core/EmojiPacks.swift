@@ -11,6 +11,11 @@ struct Emoticon: Hashable, Identifiable {
     let url: String
     /// What it shows, if its set says.
     var body: String?
+    /// Its picture's size and kind, where its set says: what it's sent with as a sticker.
+    var info: PictureInfo?
+    /// The pack it was brought in with (a Telegram sticker pack, a folder of pictures), where a
+    /// set holds several: its own section in the pickers.
+    var group: String?
 
     var id: String { shortcode + " " + url }
 
@@ -27,6 +32,42 @@ struct Emoticon: Hashable, Identifiable {
     static func isUsable(_ shortcode: String) -> Bool {
         !shortcode.isEmpty && !shortcode.contains { $0.isWhitespace || $0 == ":" }
     }
+
+    /// Where a set keeps the pack a picture was brought in with: Huddle's own key, which other
+    /// apps leave alone.
+    static let groupKey = "app.huddle.pack"
+}
+
+/// A picture's size and kind, as Matrix events give them (`info`).
+struct PictureInfo: Hashable {
+    var width: Int?
+    var height: Int?
+    var mimetype: String?
+    var size: Int?
+
+    init(width: Int? = nil, height: Int? = nil, mimetype: String? = nil, size: Int? = nil) {
+        self.width = width
+        self.height = height
+        self.mimetype = mimetype
+        self.size = size
+    }
+
+    init?(json: Any?) {
+        guard let info = json as? [String: Any] else { return nil }
+        width = (info["w"] as? NSNumber)?.intValue
+        height = (info["h"] as? NSNumber)?.intValue
+        mimetype = info["mimetype"] as? String
+        size = (info["size"] as? NSNumber)?.intValue
+    }
+
+    var json: [String: Any] {
+        var info: [String: Any] = [:]
+        if let width { info["w"] = width }
+        if let height { info["h"] = height }
+        if let mimetype { info["mimetype"] = mimetype }
+        if let size { info["size"] = size }
+        return info
+    }
 }
 
 /// A set of custom emoji, as a person keeps their own (in their account's data) or a room keeps
@@ -35,19 +76,23 @@ struct EmojiPack: Identifiable, Hashable {
     /// Where it's from: "user", or "<room ID>|<state key>".
     let id: String
     var name: String
+    /// Its pictures for writing with, and those for sending as stickers: each set says which
+    /// are which, most being both.
     var emoticons: [Emoticon]
+    var stickers: [Emoticon] = []
 
     /// Its id for a room's set.
     static func id(room roomID: String, stateKey: String) -> String { "\(roomID)|\(stateKey)" }
 
-    init(id: String, name: String, emoticons: [Emoticon]) {
+    init(id: String, name: String, emoticons: [Emoticon], stickers: [Emoticon] = []) {
         self.id = id
         self.name = name
         self.emoticons = emoticons
+        self.stickers = stickers
     }
 
-    /// A set as its event's content has it, its emoji for writing with (not those only for
-    /// stickers) in order of their names; nil if it has none. `name` names it if it doesn't.
+    /// A set as its event's content has it, its emoji for writing with and its stickers, in
+    /// order of their names; nil if it has none. `name` names it if it doesn't.
     init?(id: String, json: String, name: String) {
         guard let data = json.data(using: .utf8),
               let content = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
@@ -58,19 +103,44 @@ struct EmojiPack: Identifiable, Hashable {
         let pack = content["pack"] as? [String: Any]
         let packUsage = pack?["usage"] as? [String]
         var emoticons: [Emoticon] = []
+        var stickers: [Emoticon] = []
         for (shortcode, value) in content["images"] as? [String: Any] ?? [:] {
             guard Emoticon.isUsable(shortcode), let image = value as? [String: Any],
                   let url = image["url"] as? String, url.hasPrefix("mxc://") else { continue }
+            let found = Emoticon(shortcode: shortcode, url: url, body: image["body"] as? String,
+                                 info: PictureInfo(json: image["info"]),
+                                 group: (image[Emoticon.groupKey] as? String).flatMap { $0.isEmpty ? nil : $0 })
             // Its own uses, else the set's; with none given, it's for both.
             let usage = (image["usage"] as? [String]) ?? packUsage ?? []
-            guard usage.isEmpty || usage.contains("emoticon") else { continue }
-            emoticons.append(Emoticon(shortcode: shortcode, url: url, body: image["body"] as? String))
+            if usage.isEmpty || usage.contains("emoticon") { emoticons.append(found) }
+            if usage.isEmpty || usage.contains("sticker") { stickers.append(found) }
         }
-        guard !emoticons.isEmpty else { return nil }
+        guard !emoticons.isEmpty || !stickers.isEmpty else { return nil }
         self.id = id
         let given = (pack?["display_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.name = given?.isEmpty == false ? given! : name
-        self.emoticons = emoticons.sorted { $0.shortcode.localizedStandardCompare($1.shortcode) == .orderedAscending }
+        let byName = { (a: Emoticon, b: Emoticon) in a.shortcode.localizedStandardCompare(b.shortcode) == .orderedAscending }
+        self.emoticons = emoticons.sorted(by: byName)
+        self.stickers = stickers.sorted(by: byName)
+    }
+
+    /// Pictures of the set in sections, as the pickers show them: those brought in with a pack
+    /// under its name, the rest under the set's.
+    func sections(of pictures: [Emoticon]) -> [Section] {
+        var sections: [Section] = []
+        let loose = pictures.filter { $0.group == nil }
+        if !loose.isEmpty { sections.append(Section(id: id, title: name, pictures: loose)) }
+        let groups = Set(pictures.compactMap(\.group)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        for group in groups {
+            sections.append(Section(id: id + " " + group, title: group, pictures: pictures.filter { $0.group == group }))
+        }
+        return sections
+    }
+
+    struct Section: Identifiable {
+        let id: String
+        let title: String
+        let pictures: [Emoticon]
     }
 
     /// The rooms' sets someone has chosen to have everywhere (`im.ponies.emote_rooms`): each
@@ -262,6 +332,8 @@ extension AccountSession {
 
             let listedJSON = (try? await self.client.accountData(eventType: Self.emoteRoomsType)) ?? nil
             let listed = EmojiPack.roomsListed(in: listedJSON)
+            let ids = Set(listed.map { EmojiPack.id(room: $0.roomID, stateKey: $0.stateKey) })
+            if self.everywhereEmojiPackIDs != ids { self.everywhereEmojiPackIDs = ids }
             let key = listed.map { "\($0.roomID)|\($0.stateKey)" }.joined(separator: "\n")
             if let asked = self.everywhereEmojiPacksAsked, asked.key == key, Date().timeIntervalSince(asked.date) < 300 { return }
             self.everywhereEmojiPacksAsked = (key, Date())
@@ -283,7 +355,7 @@ extension AccountSession {
     }
 
     /// A room's set's name where it gives none: its key, if it has one, or the room's name.
-    private func emojiPackName(roomID: String, stateKey: String) -> String {
+    func emojiPackName(roomID: String, stateKey: String) -> String {
         if !stateKey.isEmpty { return stateKey }
         return rooms.first { $0.id == roomID }?.name ?? "Custom Emoji"
     }
@@ -315,7 +387,7 @@ extension AccountSession {
                       name: emojiPackName(roomID: roomID, stateKey: $0.stateKey))
         }
         if AppEnvironment.isDev {
-            print("DEV_EMOJI_PACKS \(roomID) \(packs.map { "\($0.name):\($0.emoticons.count)" }.joined(separator: " "))")
+            print("DEV_EMOJI_PACKS \(roomID) \(packs.map { "\($0.name):\($0.emoticons.count)+\($0.stickers.count)" }.joined(separator: " "))")
             fflush(stdout)
         }
         if (roomEmojiPacks[roomID] ?? []) != packs { roomEmojiPacks[roomID] = packs.isEmpty ? nil : packs }

@@ -230,6 +230,8 @@ final class AccountSession: Identifiable {
     /// have everywhere; and each open room's own, by room, as sync brings them.
     var userEmojiPack: EmojiPack?
     var everywhereEmojiPacks: [EmojiPack] = []
+    /// Which rooms' sets you've chosen to have everywhere, by set, loaded or not.
+    var everywhereEmojiPackIDs: Set<String> = []
     var roomEmojiPacks: [String: [EmojiPack]] = [:]
     @PerceptionIgnored var emojiPackWatches: [String: TaskHandle] = [:]
     /// What `emoticons(inRoom:)` last made, by room.
@@ -2193,6 +2195,10 @@ enum AccountSheet: Identifiable, Equatable {
     case recoveryKey
     /// Choosing when to be reminded of a message (Remind Me About This ▸ Custom…).
     case reminder(ReminderSubject)
+    /// Your own custom emoji and stickers (Custom Emoji…, in the account's menu).
+    case emojiSet
+    /// A room's custom emoji and stickers (Room Info).
+    case roomEmojiSets(String)
     /// The reminders set, due and to come.
     case reminders
 
@@ -2211,6 +2217,8 @@ enum AccountSheet: Identifiable, Equatable {
         case .recoveryKey: "recoveryKey"
         case .reminder(let subject): "reminder-\(subject.eventID)"
         case .reminders: "reminders"
+        case .emojiSet: "emojiSet"
+        case .roomEmojiSets(let roomID): "roomEmojiSets-\(roomID)"
         }
     }
 }

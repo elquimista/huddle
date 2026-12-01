@@ -88,6 +88,7 @@ extension AccountBar {
         let actions = AccountMenu.Actions(
             label: { accountToLabel = account },
             editProfile: { select(); account.sheet = .profile },
+            customEmoji: { select(); account.sheet = .emojiSet },
             changePassword: { select(); account.sheet = .changePassword },
             devices: { select(); account.sheet = .devices },
             verify: { select(); account.sheet = .verify },

@@ -8,7 +8,7 @@ import Foundation
 ///   HUDDLE_DEV_ACCOUNTS  comma-separated usernames to sign in if missing
 ///   HUDDLE_DEV_PASSWORD  their shared test password
 ///   HUDDLE_DEV_SELECT    "username" or "username/Room Name" to open at launch
-///   HUDDLE_DEV_THREAD    with HUDDLE_DEV_SELECT: "list", or text of a message whose thread to open
+///   HUDDLE_DEV_THREAD    with HUDDLE_DEV_SELECT: "list", "info" (Room Info), or text of a message whose thread to open
 ///   HUDDLE_DEV_SEARCH    with HUDDLE_DEV_SELECT: opens the search beside the room with this query
 ///                        (HUDDLE_DEV_SEARCH_ALL=1 for every room)
 ///   HUDDLE_DEV_SPACE     with HUDDLE_DEV_SELECT: name of a space (one of the account's, or an
@@ -63,6 +63,9 @@ import Foundation
 ///                        and close, through Accessibility.
 ///                        With it, "app.huddle.dev.reminder" answers the open account's soonest reminder as
 ///                        its alert would be: "open", "done", "later:<seconds>" or "later:tomorrow".
+///                        And "app.huddle.dev.action" sends a menu item's action ("selectAll:", "delete:")
+///                        down the sheet's responder chain, or the main window's, as the menu does with Huddle
+///                        in front ("DEV_ACTION …" in the log).
 ///   HUDDLE_DEV_POINTER   where the room list takes the pointer to be, when asked from outside: the
 ///                        "app.huddle.dev.pointer" distributed notification, its object "x,y" in points from the
 ///                        main window's top left, or "none" for the real pointer again (which is left alone)
@@ -70,6 +73,12 @@ import Foundation
 ///   HUDDLE_DEV_SLOW_ANIMATIONS  slow the timeline's animations down by this factor, to inspect them
 ///   HUDDLE_DEV_PRESENCE_INTERVAL  seconds between presence checks, instead of 30 and 90
 ///   HUDDLE_DEV_NO_BROWSER  print the OAuth sign-in URL (DEV_OAUTH_URL ...) instead of opening it
+///   HUDDLE_DEV_EMOJI_SETS  with HUDDLE_DEV_SELECT: "own" opens your custom emoji set at launch; "room",
+///                        the selected room's sets
+///   HUDDLE_DEV_EMOJI_IMPORT  comma-separated paths of pictures, folders or .zip files to add to the
+///                        custom emoji set as its editor opens
+///   HUDDLE_DEV_STICKER_PACK  an address to look for Telegram sticker packs at, filled in as that sheet opens
+///   HUDDLE_DEV_COMPOSER_PICKER  open the message field's emoji and stickers popover at launch
 ///   HUDDLE_DEV_PICK_FILE  a picture file to take as chosen, in place of the open panel (Room Info, Edit Profile)
 ///   HUDDLE_DEV_SAVE_TO   a file to save the recovery key to, in place of the save panel
 ///   HUDDLE_DEV_UPDATE_FEED  appcast URL to look for updates at (the Dev build otherwise never does);
@@ -141,6 +150,10 @@ enum DevHooks {
             account.sidePanels[roomID] = .threadList
             return
         }
+        if request == "info" {
+            account.sidePanels[roomID] = .info
+            return
+        }
         // The timeline fills in asynchronously after the room opens.
         for _ in 0..<50 {
             let rows = account.timeline(for: roomID)?.rows ?? []
@@ -183,6 +196,19 @@ enum DevHooks {
     /// A file to take as chosen wherever a picture is asked for, in place of the open panel.
     static let pickedFile: String? = AppEnvironment.isDev
         ? ProcessInfo.processInfo.environment["HUDDLE_DEV_PICK_FILE"].flatMap { $0.isEmpty ? nil : $0 }
+        : nil
+
+    /// Pictures to add to a custom emoji set as its editor opens.
+    static let emojiSetImport: String? = AppEnvironment.isDev
+        ? ProcessInfo.processInfo.environment["HUDDLE_DEV_EMOJI_IMPORT"].flatMap { $0.isEmpty ? nil : $0 }
+        : nil
+
+    /// The message field's emoji and stickers popover opened at launch.
+    static let opensComposerPicker = AppEnvironment.isDev && ProcessInfo.processInfo.environment["HUDDLE_DEV_COMPOSER_PICKER"] != nil
+
+    /// An address to look for Telegram sticker packs at, filled in as that sheet opens.
+    static let stickerPackAddress: String? = AppEnvironment.isDev
+        ? ProcessInfo.processInfo.environment["HUDDLE_DEV_STICKER_PACK"].flatMap { $0.isEmpty ? nil : $0 }
         : nil
 
     /// Where Save… puts the recovery key, in place of the save panel.
@@ -365,6 +391,37 @@ enum DevHooks {
         }
     }
 
+    /// Sends a menu item's action (the "app.huddle.dev.action" distributed notification, its object
+    /// a selector such as "selectAll:") along the sheet's responder chain, or the main window's,
+    /// as the menu does with Huddle in front: in the background, the menu has no key window to
+    /// send it to. Writes what took it to the log (DEV_ACTION).
+    private static func listenForActions() {
+        DistributedNotificationCenter.default().addObserver(forName: .init("app.huddle.dev.action"), object: nil,
+                                                            queue: .main) { note in
+            let name = note.object as? String ?? ""
+            MainActor.assumeIsolated {
+                guard let main = MainWindow.window else { return }
+                let window = main.attachedSheet ?? main
+                let action = NSSelectorFromString(name)
+                var responder: NSResponder? = window.firstResponder
+                var target: AnyObject?
+                while let current = responder, target == nil {
+                    if current.responds(to: action) {
+                        target = current
+                    } else if let other = current.supplementalTarget(forAction: action, sender: nil) {
+                        target = other as AnyObject
+                    }
+                    responder = current.nextResponder
+                }
+                let sent = target.map { NSApp.sendAction(action, to: $0, from: nil) } ?? false
+                let first = window.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
+                let taker = target.map { String(describing: type(of: $0)) } ?? "nobody"
+                print("DEV_ACTION \(name) first responder \(first), taken by \(taker), sent \(sent)")
+                fflush(stdout)
+            }
+        }
+    }
+
     private static func listenForPointer() {
         DistributedNotificationCenter.default().addObserver(forName: .init("app.huddle.dev.pointer"), object: nil,
                                                             queue: .main) { note in
@@ -436,6 +493,7 @@ enum DevHooks {
         if env["HUDDLE_DEV_CLICK"] != nil {
             listenForClicks()
             listenForReminderAnswers()
+            listenForActions()
         }
 
         if let server = env["HUDDLE_DEV_SERVER"], let password = env["HUDDLE_DEV_PASSWORD"] {
@@ -481,6 +539,11 @@ enum DevHooks {
                         CallCenter.shared.call(account: account, roomID: room.id, title: room.name)
                     }
                     await openThread(env["HUDDLE_DEV_THREAD"], in: room.id, of: account)
+                    switch env["HUDDLE_DEV_EMOJI_SETS"] {
+                    case "own": account.sheet = .emojiSet
+                    case "room": account.sheet = .roomEmojiSets(room.id)
+                    default: break
+                    }
                     if let query = env["HUDDLE_DEV_SEARCH"] {
                         account.showSearch(scope: env["HUDDLE_DEV_SEARCH_ALL"] == nil ? .room : .all)
                         account.search.query = query
