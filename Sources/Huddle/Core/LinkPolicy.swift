@@ -59,6 +59,14 @@ enum LinkPolicy {
         return components.url ?? target
     }
 
+    /// Where a link goes: for one that reads as one address and goes to another (`link`), the other.
+    static func target(of url: URL) -> URL {
+        guard url.scheme == checkScheme,
+              let to = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "to" })?.value,
+              let target = URL(string: to) else { return url }
+        return target
+    }
+
     /// The hosts of the web addresses the text names, wherever they are in it. Invisible
     /// characters (zero-width spaces and joiners, direction marks) are left out first, so none
     /// can split an address to hide it from the detector while it still reads as one.

@@ -56,4 +56,13 @@ final class LinkPolicyTests: XCTestCase {
         XCTAssertEqual(items.first { $0.name == "to" }?.value, "https://evil.example/x?y=1")
         XCTAssertEqual(items.first { $0.name == "shown" }?.value, "bank.com")
     }
+
+    /// Copy Link copies where a link goes, the stand-in that asks first or not.
+    func testWhereALinkGoes() {
+        let target = URL(string: "https://evil.example/login")!
+        let asks = LinkPolicy.link(to: target, shown: "Sign in at bank.com")
+        XCTAssertNotEqual(asks, target)
+        XCTAssertEqual(LinkPolicy.target(of: asks), target)
+        XCTAssertEqual(LinkPolicy.target(of: target), target)
+    }
 }
