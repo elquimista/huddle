@@ -126,6 +126,10 @@ struct HuddleApp: App {
                 Button("Go to Room…") { store.isGoingToRoom.toggle() }
                     .keyboardShortcut("k", modifiers: .command)
                     .disabled(store.accounts.isEmpty || (paused && !store.isGoingToRoom))
+                // The messages you asked to be reminded of (Remind Me About This).
+                Button("Reminders…") { account?.sheet = .reminders }
+                    .keyboardShortcut("l", modifiers: [.command, .shift])
+                    .disabled(account == nil || account?.sheet != nil || paused)
                 Divider()
                 Button("Back") { history.go(-1) }
                     .keyboardShortcut("[", modifiers: .command)
@@ -324,6 +328,11 @@ struct MainView: View {
             .toolbar {
                 ToolbarItem(placement: .automatic) {
                     AccountBar(sidebar: sidebar)
+                }
+                if !account.reminders.isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        RemindersButton(account: account)
+                    }
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {

@@ -1,0 +1,360 @@
+import SwiftUI
+
+// MARK: - The message menu's Remind Me About This
+
+extension MessageMenuItem {
+    /// Remind Me About This, as a submenu: the times one choice sets (ReminderTime), Custom… for
+    /// any other, and, with one set, when it's for and Remove Reminder.
+    static func remindMe(due: Date?, remind: @escaping (Date?) -> Void, custom: @escaping () -> Void) -> MessageMenuItem {
+        var items: [MessageMenuItem] = []
+        if let due {
+            items.append(MessageMenuItem("Set for \(ReminderTime.describe(due))", isEnabled: false))
+            items.append(.separator)
+        }
+        for time in ReminderTime.allCases {
+            items.append(MessageMenuItem(time.title()) { remind(time.date()) })
+        }
+        items.append(MessageMenuItem("Custom…", action: custom))
+        if due != nil {
+            items.append(.separator)
+            items.append(MessageMenuItem("Remove Reminder") { remind(nil) })
+        }
+        return MessageMenuItem("Remind Me About This", children: items)
+    }
+}
+
+// MARK: - A message's mark
+
+/// Beside a message with a reminder set: an alarm clock, and when, or that it's due. Whether it
+/// is comes from what draws it, which is drawn again as one comes due: worked out here, from the
+/// time, it would stay as first drawn, nothing it's given having changed.
+struct ReminderMark: View {
+    let due: Date
+    let isDue: Bool
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "alarm.fill")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(isDue ? Color.orange : Color.secondary)
+            Text(isDue ? "Reminder due" : "Reminder · \(ReminderTime.describe(due))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                // On one line, beside a name in a narrow thread: shortened rather than wrapped.
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        // What it's beside (the sender's name, the time) keeps its room first.
+        .layoutPriority(-1)
+        .help(isDue ? "Reminder was due \(ReminderTime.describe(due))" : "You'll be reminded of this \(ReminderTime.describe(due))")
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// What a message is marked with above it: pinned, a reminder set (and whether it's due), or both.
+struct MessageMarks: View {
+    let isPinned: Bool
+    let reminder: Date?
+    let reminderIsDue: Bool
+
+    init(isPinned: Bool, reminder: Date?, reminderIsDue: Bool) {
+        self.isPinned = isPinned
+        self.reminder = reminder
+        self.reminderIsDue = reminderIsDue
+    }
+
+    static func shows(isPinned: Bool, reminder: Date?) -> Bool { isPinned || reminder != nil }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if isPinned { PinnedMark() }
+            if let reminder { ReminderMark(due: reminder, isDue: reminderIsDue) }
+        }
+    }
+}
+
+// MARK: - Custom…
+
+/// When to be reminded of a message, chosen on a calendar and a clock.
+struct ReminderSheet: View {
+    let account: AccountSession
+    let subject: ReminderSubject
+    @State private var due: Date
+    @Environment(\.dismiss) private var dismiss
+
+    init(account: AccountSession, subject: ReminderSubject) {
+        self.account = account
+        self.subject = subject
+        _due = State(initialValue: subject.due.flatMap { $0 > .now ? $0 : nil } ?? ReminderTime.tomorrow.date())
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(subject.due == nil ? "Remind Me About This Message" : "Change Reminder")
+                .font(.headline)
+            ReminderQuote(senderName: subject.senderName, roomName: subject.roomName, text: subject.text)
+            DatePicker("Day", selection: $due, in: Date()..., displayedComponents: .date)
+                .datePickerStyle(.graphical)
+                .labelsHidden()
+                .frame(maxWidth: .infinity)
+            HStack {
+                Text("Time")
+                DatePicker("Time", selection: $due, displayedComponents: .hourAndMinute)
+                    .labelsHidden()
+                    .fixedSize()
+                Spacer()
+                Text(ReminderTime.describe(due))
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(subject.due == nil ? "Set Reminder" : "Change Reminder") {
+                    account.remind(about: subject, at: due)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(due <= .now)
+            }
+        }
+        .padding(20)
+        .frame(width: 320)
+    }
+}
+
+/// The message a reminder is for, quoted: who wrote it and where, and its start.
+private struct ReminderQuote: View {
+    let senderName: String
+    let roomName: String
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Text(senderName).fontWeight(.semibold)
+                if !roomName.isEmpty, roomName != senderName {
+                    Text("in \(roomName)").foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1)
+            if !text.isEmpty {
+                Text(text)
+                    .lineLimit(2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+// MARK: - The title bar's button
+
+/// In the sidebar's title bar, beside New Message, while the account has reminders: the way to
+/// them (as Go ▸ Reminders… is), with a dot while one is due.
+struct RemindersButton: View {
+    let account: AccountSession
+
+    /// Room it takes in the title bar, for the account avatars beside it to leave.
+    static let width: CGFloat = 36
+
+    var body: some View {
+        // Drawn again as one comes due.
+        let _ = account.remindersCameDue
+        let due = account.reminders.filter { $0.isDue() }.count
+        Button {
+            account.sheet = .reminders
+        } label: {
+            // The dot on the icon, the label left a plain one: the title bar draws its icon as
+            // its other buttons', which it wouldn't for a label inside something else.
+            Label {
+                Text("Reminders")
+            } icon: {
+                Image(systemName: "alarm")
+                    .overlay(alignment: .topTrailing) {
+                        if due > 0 {
+                            Circle()
+                                .fill(.orange)
+                                .frame(width: 7, height: 7)
+                                .offset(x: 3, y: -2)
+                        }
+                    }
+            }
+        }
+        .help(due > 0 ? "Reminders: \(due) due (⇧⌘L)" : "Reminders (⇧⌘L)")
+        .accessibilityLabel(due > 0 ? "Reminders, \(due) due" : "Reminders")
+        .disabled(account.sheet != nil)
+    }
+}
+
+// MARK: - Go ▸ Reminders…
+
+/// The account's reminders: those due, and those to come, soonest first, as a Mac list. A click
+/// selects one; a double-click, or Go to Message (Return), goes to its message; Delete removes
+/// those selected; and their menu does any of that, or puts them off.
+struct RemindersSheet: View {
+    let account: AccountSession
+    @State private var selection: Set<UUID> = []
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        // Drawn again as one comes due.
+        let _ = account.remindersCameDue
+        let now = Date()
+        let due = account.reminders.filter { $0.isDue(at: now) }
+        let coming = account.reminders.filter { !$0.isDue(at: now) }
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Reminders")
+                    .font(.headline)
+                Text("Kept on this Mac only")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+            .padding(.bottom, 10)
+            Divider()
+            Group {
+                if account.reminders.isEmpty {
+                    ContentUnavailableView("No Reminders", systemImage: "alarm",
+                                           description: Text("Choose Remind Me About This in a message’s menu to be reminded of it later."))
+                } else {
+                    List(selection: $selection) {
+                        if !due.isEmpty {
+                            Section("Due") {
+                                ForEach(due) { ReminderRow(reminder: $0, isDue: true, account: account).tag($0.id) }
+                            }
+                        }
+                        if !coming.isEmpty {
+                            Section("Upcoming") {
+                                ForEach(coming) { ReminderRow(reminder: $0, isDue: false, account: account).tag($0.id) }
+                            }
+                        }
+                    }
+                    .listStyle(.inset)
+                    .contextMenu(forSelectionType: UUID.self) { ids in
+                        menu(for: ids, now: now)
+                    } primaryAction: { ids in
+                        open(ids)
+                    }
+                    .onDeleteCommand { remove(selection) }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Divider()
+            HStack {
+                Text(account.reminders.isEmpty ? "" : "Double-click a reminder to go to its message.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if account.reminders.isEmpty {
+                    Button("Done") { dismiss() }
+                        .keyboardShortcut(.defaultAction)
+                } else {
+                    // Escape closes the list, as Cancel does a sheet; Return goes to the reminder
+                    // selected, as the one button that's blue says, and does nothing until one is.
+                    Button("Done") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                    Button("Go to Message") { open(selection) }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(selection.count != 1)
+                }
+            }
+            .padding(14)
+        }
+        .frame(width: 460, height: 440)
+        // Escape, with no reminders.
+        .onExitCommand { dismiss() }
+        // One done with, or gone, is no longer selected.
+        .onChange(of: account.reminders.map(\.id)) { _, ids in selection.formIntersection(ids) }
+    }
+
+    @ViewBuilder private func menu(for ids: Set<UUID>, now: Date) -> some View {
+        let chosen = account.reminders.filter { ids.contains($0.id) }
+        if chosen.count == 1, let reminder = chosen.first {
+            Button("Go to Message") { account.openReminder(reminder) }
+            Menu(reminder.isDue(at: now) ? "Remind Me Again" : "Change Reminder") {
+                ForEach(ReminderTime.allCases, id: \.self) { time in
+                    Button(time.title()) { account.moveReminder(reminder.id, to: time.date()) }
+                }
+            }
+            Divider()
+            Button(reminder.isDue(at: now) ? "Done" : "Remove Reminder") { account.removeReminder(reminder.id) }
+        } else if !chosen.isEmpty {
+            Menu("Remind Me Again") {
+                ForEach(ReminderTime.allCases, id: \.self) { time in
+                    Button(time.title()) { for reminder in chosen { account.moveReminder(reminder.id, to: time.date()) } }
+                }
+            }
+            Divider()
+            Button("Remove \(chosen.count) Reminders") { remove(ids) }
+        }
+    }
+
+    /// Goes to the reminder's message: one, if several are chosen, the first of them.
+    private func open(_ ids: Set<UUID>) {
+        guard let reminder = account.reminders.first(where: { ids.contains($0.id) }) else { return }
+        account.openReminder(reminder)
+    }
+
+    private func remove(_ ids: Set<UUID>) {
+        for id in ids { account.removeReminder(id) }
+    }
+}
+
+private struct ReminderRow: View {
+    let reminder: Reminder
+    let isDue: Bool
+    let account: AccountSession
+    @State private var isHovering = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: isDue ? "alarm.fill" : "alarm")
+                .foregroundStyle(isDue ? Color.orange : Color.secondary)
+                .frame(width: 18)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(reminder.senderName).fontWeight(.semibold)
+                    if !reminder.roomName.isEmpty, reminder.roomName != reminder.senderName {
+                        Text("in \(reminder.roomName)").foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Text(ReminderTime.describe(reminder.due))
+                        .font(.caption)
+                        .foregroundStyle(isDue ? Color.orange : Color.secondary)
+                }
+                .lineLimit(1)
+                if !reminder.text.isEmpty {
+                    Text(reminder.text)
+                        .lineLimit(2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            // Its own button while pointed at: done with it, or no longer wanted.
+            Button {
+                account.removeReminder(reminder.id)
+            } label: {
+                Image(systemName: isDue ? "checkmark.circle" : "xmark.circle")
+            }
+            .buttonStyle(.borderless)
+            .help(isDue ? "Done" : "Remove Reminder")
+            .opacity(isHovering ? 1 : 0)
+            .accessibilityHidden(true)
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .onHover { isHovering = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityActions {
+            Button("Go to Message") { account.openReminder(reminder) }
+            Button(isDue ? "Done" : "Remove Reminder") { account.removeReminder(reminder.id) }
+        }
+    }
+}

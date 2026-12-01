@@ -18,14 +18,18 @@ extension Notifier {
     nonisolated static let markReadAction = "markRead"
 
     /// The kinds of alert with actions of their own: a message's, with Reply, the reactions and
-    /// Mark as Read.
+    /// Mark as Read; and a reminder's.
     static var categories: Set<UNNotificationCategory> {
         let reply = UNTextInputNotificationAction(identifier: replyAction, title: "Reply", options: [],
                                                   textInputButtonTitle: "Send", textInputPlaceholder: "Message")
         let reactions = alertReactions.map { UNNotificationAction(identifier: reactionAction + $0, title: $0, options: []) }
         let markRead = UNNotificationAction(identifier: markReadAction, title: "Mark as Read", options: [])
         return [UNNotificationCategory(identifier: messageCategory, actions: [reply] + reactions + [markRead],
-                                       intentIdentifiers: [], options: [])]
+                                       intentIdentifiers: [], options: []),
+                // A reminder's: Done, or later again (ReminderAlerts.swift). Dismissing it is
+                // heard too, to leave it be.
+                UNNotificationCategory(identifier: reminderCategory, actions: reminderActions,
+                                       intentIdentifiers: [], options: [.customDismissAction])]
     }
 
     /// Sends a reply typed into a notification. Huddle may only just have been started to send

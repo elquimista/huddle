@@ -260,6 +260,10 @@ final class RoomTimeline {
     @ObservationIgnored var holdsUnread = false
     /// Changes whenever a name is learned, so text naming people by their ID is drawn again.
     @ObservationIgnored private(set) var nameVersion = 0
+    /// When this account is to be reminded of its messages, by event ID (Reminders.swift), and
+    /// those whose reminders are due: a reminder coming due changes no time, so this says so.
+    var reminders: [String: Date] = [:]
+    var dueReminders: Set<String> = []
     /// The room's pinned messages, by event ID, in the order they were pinned (oldest first).
     private(set) var pinnedEventIDs: [String] = []
     /// What this account may do to messages here.

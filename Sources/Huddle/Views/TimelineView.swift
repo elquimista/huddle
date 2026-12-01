@@ -275,7 +275,9 @@ struct TimelineView: View {
                                                                 edit: { startEdit($0) },
                                                                 delete: { askToDelete($0) },
                                                                 forward: { startForward($0) },
-                                                                ignore: { pendingIgnore = IgnoreRequest(userID: $0.sender, name: $0.senderName) }),
+                                                                ignore: { pendingIgnore = IgnoreRequest(userID: $0.sender, name: $0.senderName) },
+                                                                remind: { setReminder(for: $0, at: $1) },
+                                                                remindAtTime: { askReminderTime(for: $0) }),
                                         isHighlighted: row.id == highlightedRow,
                                         editingItem: editTarget?.itemID,
                                         searchingFor: searchingFor,
@@ -1724,6 +1726,31 @@ struct TimelineView: View {
         composerField.field?.currentEditor() as? NSTextView
     }
 
+    /// A message as its reminder will say it: who wrote it, where, and a line of it.
+    private func reminderSubject(for message: MessageRow) -> ReminderSubject? {
+        guard let eventID = message.eventID else { return nil }
+        return ReminderSubject(roomID: timeline.roomID, eventID: eventID, threadRootID: message.threadRootID,
+                               senderName: message.senderName, roomName: timeline.room.displayName() ?? "",
+                               text: ReplyPreview(replyingTo: message, contactName: timeline.contactName)?.text ?? "",
+                               due: timeline.reminders[eventID])
+    }
+
+    /// Sets a reminder for a message, or (nil) takes it off.
+    private func setReminder(for message: MessageRow, at due: Date?) {
+        guard let account, let subject = reminderSubject(for: message) else { return }
+        if let due {
+            account.remind(about: subject, at: due)
+        } else if let reminder = account.reminder(forEvent: subject.eventID) {
+            account.removeReminder(reminder.id)
+        }
+    }
+
+    /// Asks when to be reminded of a message, on a calendar and a clock.
+    private func askReminderTime(for message: MessageRow) {
+        guard let account, account.sheet == nil, let subject = reminderSubject(for: message) else { return }
+        account.sheet = .reminder(subject)
+    }
+
     /// Pastes text copied with its formatting into the composer, as Markdown, the people it
     /// mentions as mentions; false to paste it as text.
     private func pasteFormatted(into editor: NSTextView) -> Bool {
@@ -2624,6 +2651,11 @@ private struct MessageView: View {
                 Task { await timeline.setPinned(!message.isPinned, eventID: eventID) }
             })
         }
+        if let eventID = message.eventID, message.sendState == nil, message.body != .redacted, !timeline.isPinnedList {
+            change.append(.remindMe(due: timeline.reminders[eventID],
+                                    remind: { actions.remind(message, $0) },
+                                    custom: { actions.remindAtTime(message) }))
+        }
 
         var share: [MessageMenuItem] = []
         if message.canForward { share.append(.init("Forward…") { actions.forward(message) }) }
@@ -2664,6 +2696,13 @@ private struct MessageView: View {
         return [respond, change, share, remove, sender].filter { !$0.isEmpty }
     }
 
+    /// When this account is to be reminded of the message, if it is, and whether that's now.
+    private var reminderDue: Date? { message.eventID.flatMap { timeline.reminders[$0] } }
+    private var reminderIsDue: Bool { message.eventID.map { timeline.dueReminders.contains($0) } ?? false }
+
+    /// Whether it's marked as pinned, or as having a reminder.
+    private var hasMarks: Bool { MessageMarks.shows(isPinned: message.isPinned, reminder: reminderDue) }
+
     /// Your own messages, if the room lets you; anyone's, if you are a moderator here.
     private var canDelete: Bool {
         guard message.body != .redacted, !timeline.isPinnedList else { return false }
@@ -2692,7 +2731,7 @@ private struct MessageView: View {
                         Text(message.date.formatted(date: .omitted, time: .shortened))
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        if message.isPinned { PinnedMark() }
+                        if hasMarks { MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue) }
                     }
                 }
                 content
@@ -2756,8 +2795,8 @@ private struct MessageView: View {
     /// The message itself with what hangs under it; for the modern and IRC layouts.
     @ViewBuilder private var content: some View {
         // In the modern layout a message that starts a group says so beside its time.
-        if message.isPinned, !(layout == .modern && message.showsHeader) {
-            PinnedMark()
+        if hasMarks, !(layout == .modern && message.showsHeader) {
+            MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue)
         }
         replyQuote
         bodyView
@@ -2857,8 +2896,9 @@ private struct MessageView: View {
                 }
                 WidthCap(maxWidth: contentWidth + Bubble.tailWidth + Bubble.textInset.leading + Bubble.textInset.trailing) {
                     VStack(alignment: side, spacing: 3) {
-                        if message.isPinned {
-                            PinnedMark().padding(bubbleSide, Bubble.tailWidth + Bubble.textInset.leading)
+                        if hasMarks {
+                            MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue)
+                                .padding(bubbleSide, Bubble.tailWidth + Bubble.textInset.leading)
                         }
                         bubbleBody
                             .alignmentGuide(.bubbleFoot) { $0[.bottom] }
@@ -4296,7 +4336,7 @@ private struct MessageActionsMenus: ViewModifier {
             menu
                 .accessibilityElement(children: .contain)
                 .accessibilityActions {
-                    ForEach(sections.flatMap { $0 }) { item in
+                    ForEach(sections.flatMap { $0 }.flatMap(\.accessibilityActions)) { item in
                         Button(item.title.replacingOccurrences(of: "…", with: ""), action: item.action)
                     }
                 }

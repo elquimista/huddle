@@ -218,7 +218,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// tells a work account from a personal one where their names are usually the same
     /// person's; by its full Matrix ID when another of the accounts is on that server too.
     /// Worded as a place, so it isn't taken for whom a message was written to.
-    private func arrival(on account: AccountSession) -> String? {
+    /// Which account an alert came to, when there's more than one: "on Work", "on acme.com".
+    func arrival(on account: AccountSession) -> String? {
         guard let accounts = store?.accounts, accounts.count > 1 else { return nil }
         if let label = account.label { return "on " + label }
         let server = account.userID.matrixServer
@@ -393,8 +394,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             ? String(response.actionIdentifier.dropFirst(Self.reactionAction.count)) : nil
         let eventID = (info["event"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let identifier = response.notification.request.identifier
+        let reminderID = (info["reminder"] as? String).flatMap(UUID.init(uuidString:))
+        let action = response.actionIdentifier
         Task { @MainActor in
-            if let replyText, let accountID, let roomID {
+            if let reminderID, let accountID {
+                // A reminder's: Huddle may only just have been started by it.
+                await self.waitForAccount(accountID)
+                self.answerReminder(reminderID, accountID: accountID, action: action)
+            } else if let replyText, let accountID, let roomID {
                 // Answered: the alert has done its job.
                 UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [identifier])
                 await self.reply(replyText, accountID: accountID, roomID: roomID, thread: thread, roomName: roomName)
