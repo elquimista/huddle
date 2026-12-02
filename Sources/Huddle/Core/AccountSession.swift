@@ -70,6 +70,9 @@ struct RoomSummary: Identifiable, Equatable {
         unreadThreads > 0 && !isMuted && notifications == 0 && mentions == 0 && !hasNewMessages && !isMarkedUnread
     }
     var isHighlighted: Bool { isInvite || notifications > 0 || mentions > 0 }
+    /// Anything to read or answer: what the room list's unread filter keeps, and its row shows
+    /// in bold. A muted room's new messages aren't, unless it's marked unread or mentions you.
+    var hasNews: Bool { showsUnread || isHighlighted }
     /// Addressed to you personally: an invitation, a mention, or a direct message.
     var isUrgent: Bool { isInvite || mentions > 0 || (isDirect && notifications > 0) }
     /// Only new messages, in a room set aside as Low Priority: left out where unread rooms are
@@ -201,6 +204,8 @@ final class AccountSession: Identifiable {
             guard selectedRoomID != oldValue else { return }
             // The room left: its row says what was being written there.
             if let oldValue { refreshDraftPreview(forRoom: oldValue) }
+            // Only unread rooms listed: the one left, read now, goes; the one opened stays.
+            if showsOnlyUnread { rebuildSections() }
             forgetUnshownReturns()
             // From the click in the rail, when the room came with a space.
             if railChoice == nil { PerfLog.began("room selected") } else { PerfLog.mark("room selected") }
@@ -285,6 +290,12 @@ final class AccountSession: Identifiable {
     var sidePanels: [String: ThreadPanel.Content] = [:]
     var searchText = "" {
         didSet { if searchText != oldValue { rebuildSections() } }
+    }
+    /// Only rooms with news listed (View ▸ Show Only Unread Rooms), as Mail filters by unread:
+    /// the one open too, until it's left, so it doesn't go as it's read. A search finds any
+    /// room all the same. The Mac's choice, which the list hands each account it shows.
+    var showsOnlyUnread = false {
+        didSet { if showsOnlyUnread != oldValue { rebuildSections() } }
     }
 
     /// Rooms with notifications.
@@ -695,9 +706,11 @@ final class AccountSession: Identifiable {
     func rebuildSections() {
         let listed = roomIDs(listedIn: selectedSpaceID)
         let query = searchText.trimmingCharacters(in: .whitespaces)
+        let unreadOnly = isFilteringUnread
         var buckets: [String: [RoomSummary]] = [:]
         var elsewhere: [RoomSummary] = []
         for room in allRooms where !room.isSpace {
+            if unreadOnly, !room.hasNews, room.id != selectedRoomID { continue }
             if !query.isEmpty, room.name.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) == nil {
                 continue
             }
@@ -721,7 +734,7 @@ final class AccountSession: Identifiable {
             case ElementSections.chatsTag: add(RoomSection.roomsID, "Rooms", .rooms)
             default:
                 guard let section = sectionData[tag] else { continue }
-                add(tag, section.name, .custom, keepEmpty: query.isEmpty && isShowingSpace(of: section))
+                add(tag, section.name, .custom, keepEmpty: query.isEmpty && !unreadOnly && isShowingSpace(of: section))
             }
         }
         add(RoomSection.lowPriorityID, "Low Priority", .lowPriority)
@@ -731,6 +744,11 @@ final class AccountSession: Identifiable {
         if result != sections { sections = result }
         let flattened = result.flatMap(\.rooms)
         if flattened != rooms { rooms = flattened }
+    }
+
+    /// Whether the list is narrowed to unread rooms now: not while searching, which finds any.
+    var isFilteringUnread: Bool {
+        showsOnlyUnread && searchText.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     /// Whether the list shows where a section was made: its space, or the whole list for one

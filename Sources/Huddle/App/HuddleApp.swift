@@ -136,6 +136,11 @@ struct HuddleApp: App {
             CommandGroup(replacing: .help) {}
             // Grouped, as the menu bar takes ten parts at most.
             Group {
+                // View ▸ Show Only Unread Rooms (⌥⌘U), under Show Sidebar.
+                CommandGroup(after: .sidebar) {
+                    UnreadFilterToggle()
+                        .keyboardShortcut("u", modifiers: [.command, .option])
+                }
                 // Moving around: rooms, spaces, and the way back. Paused while something is over the
                 // conversation, which has keys of its own.
                 CommandMenu("Go") { WithPerceptionTracking {

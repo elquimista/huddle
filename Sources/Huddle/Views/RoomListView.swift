@@ -13,6 +13,7 @@ struct RoomListView: View {
     /// The row the pointer is on, which shows a wash.
     @State private var hover = RoomListHover()
     @AppSetting(RoomListStyle.key) private var rowStyle = RoomListStyle.standard
+    @AppSetting(UnreadFilterToggle.key) private var showsOnlyUnread = false
 
     private struct NewSection {
         var roomID: String?
@@ -25,11 +26,17 @@ struct RoomListView: View {
 
     var body: some View { WithPerceptionTracking {
         dialogs(on: list)
+            // The Mac's choice, for the account shown.
+            .onAppear { account.showsOnlyUnread = showsOnlyUnread }
+            .onChanged(of: showsOnlyUnread) { account.showsOnlyUnread = showsOnlyUnread }
     } }
 
     private var list: some View {
         ScrollViewReader { proxy in WithPerceptionTracking {
             List(selection: $account.selectedRoomID) { WithPerceptionTracking {
+                // Under the search field, as Element's room list has its filters: a row of the
+                // list's own, which can't be chosen, rather than over it.
+                RoomListFilters(showsOnlyUnread: $showsOnlyUnread)
                 ForEach(account.sections) { section in WithPerceptionTracking {
                     RoomListSection(account: account, section: section, actions: actions)
                 } }
@@ -53,6 +60,14 @@ struct RoomListView: View {
             if account.sections.isEmpty {
                 if !account.searchText.isEmpty {
                     SearchEmptyState(text: account.searchText)
+                } else if account.isFilteringUnread, account.hasLoadedRooms {
+                    EmptyState {
+                        Label("No Unread Rooms", systemImage: "checkmark.circle")
+                    } description: {
+                        Text(account.selectedSpaceID == nil ? "You’re all caught up." : "Everything in this space is read.")
+                    } actions: {
+                        Button("Show All Rooms") { showsOnlyUnread = false }
+                    }
                 } else if let space = account.selectedSpaceID, account.hasLoadedRooms {
                     SpaceEmptyList(account: account, spaceID: space)
                 } else if account.hasLoadedRooms {
@@ -588,7 +603,7 @@ private struct RoomRow: View {
     } }
 
     /// Whether the room has news: its name in bold, as Slack and Mail show what's unread.
-    private var isNews: Bool { room.showsUnread || room.isHighlighted }
+    private var isNews: Bool { room.hasNews }
 
     /// The room's name, a room's with "#" before it, as Slack marks its channels: drawn, not
     /// part of the name. Where a section mixes rooms with direct and group chats (Favourites,
@@ -757,6 +772,54 @@ private struct RoomRow: View {
             .padding(.horizontal, padding)
             .frame(minWidth: Self.badgeWidth, minHeight: 18)
             .background(color, in: Capsule())
+    }
+}
+
+/// View ▸ Show Only Unread Rooms (⌥⌘U): the room list narrowed to rooms with news, as Mail's
+/// filter narrows a mailbox to unread mail. The Mac's choice.
+struct UnreadFilterToggle: View {
+    static let key = "roomListUnreadOnly"
+    @AppStorage(Self.key) private var isOn = false
+
+    var body: some View {
+        Toggle("Show Only Unread Rooms", isOn: $isOn)
+    }
+}
+
+/// The room list's filters, under its search field, as Element's (on the web and Element X)
+/// sit over theirs: Unread, which shows only rooms with news while it's on.
+private struct RoomListFilters: View {
+    @Binding var showsOnlyUnread: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            FilterChip(title: "Unread", isOn: $showsOnlyUnread)
+                .help(showsOnlyUnread ? "Show all rooms (⌥⌘U)" : "Show only unread rooms (⌥⌘U)")
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 2)
+        .listRowSeparator(.hidden)
+    }
+}
+
+/// A filter that's on or off: filled in the accent colour while it's on.
+private struct FilterChip: View {
+    let title: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Button { isOn.toggle() } label: {
+            Text(title)
+                .font(.callout.weight(.medium))
+                .foregroundStyle(isOn ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .background(isOn ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Show only unread rooms")
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 
