@@ -142,6 +142,19 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         return .command(command, arguments: arguments)
     }
 
+    /// Whether it does something with nothing typed after it ("/who", or "/topic", which shows the
+    /// topic), rather than waiting for what it needs.
+    var runsAlone: Bool { usage.isEmpty || usage.hasPrefix("[") }
+
+    /// The command a message is, typed in full with nothing after it, if it's one that runs so:
+    /// Return runs it, rather than first completing what's already whole.
+    static func typedInFull(_ draft: String) -> SlashCommand? {
+        let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard typed.hasPrefix("/"), !typed.hasPrefix("//"), !typed.contains(where: \.isWhitespace),
+              let command = named(String(typed.dropFirst())), command.runsAlone else { return nil }
+        return command
+    }
+
     /// The command by this name or another it goes by.
     static func named(_ name: String) -> SlashCommand? {
         let name = name.lowercased()

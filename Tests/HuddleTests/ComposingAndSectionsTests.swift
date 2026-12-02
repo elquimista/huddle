@@ -11,10 +11,32 @@ final class ComposingAndSectionsTests: XCTestCase {
         XCTAssertTrue(ComposerSetting.markdown.defaultValue)
         XCTAssertFalse(ComposerSetting.commandReturn.defaultValue)
         XCTAssertFalse(ComposerSetting.emoticons.defaultValue)
+        XCTAssertTrue(ComposerSetting.leadingMention.defaultValue)
+        XCTAssertTrue(ComposerSetting.emojiSuggestions.defaultValue)
+        XCTAssertTrue(ComposerSetting.stickers.defaultValue)
         // Its own names for them, as it keeps them in the account's data.
         XCTAssertEqual(ComposerSetting.allCases.map(\.rawValue),
                        ["MessageComposerInput.useMarkdown", "MessageComposerInput.ctrlEnterToSend",
-                        "MessageComposerInput.autoReplaceEmoji"])
+                        "MessageComposerInput.autoReplaceEmoji", "MessageComposerInput.insertTrailingColon",
+                        "MessageComposerInput.suggestEmoji", "MessageComposerInput.showStickersButton"])
+    }
+
+    // MARK: Commands typed in full
+
+    func testReturnRunsACommandTypedInFull() {
+        // Ones that do something with nothing after them.
+        XCTAssertEqual(SlashCommand.typedInFull("/who"), .who)
+        XCTAssertEqual(SlashCommand.typedInFull("/converttodm "), .converttodm)
+        XCTAssertEqual(SlashCommand.typedInFull("/part"), .leave, "by another of its names")
+        XCTAssertEqual(SlashCommand.typedInFull("/topic"), .topic, "shows the topic")
+        XCTAssertEqual(SlashCommand.typedInFull("/shrug"), .shrug)
+        // Ones that need more, partly typed ones, and anything else: completed, as before.
+        XCTAssertNil(SlashCommand.typedInFull("/invite"))
+        XCTAssertNil(SlashCommand.typedInFull("/jumptodate"))
+        XCTAssertNil(SlashCommand.typedInFull("/conv"))
+        XCTAssertNil(SlashCommand.typedInFull("/who else"))
+        XCTAssertNil(SlashCommand.typedInFull("//who"))
+        XCTAssertNil(SlashCommand.typedInFull("who"))
     }
 
     // MARK: Emoticons

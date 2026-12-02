@@ -1292,7 +1292,9 @@ struct TimelineView: View {
                             if emojiQuery?.count == 2 { timeline.refreshEmoticons() }
                             noteTyping()
                         }
-                    ComposerEmojiButton(emoticons: timeline.emoticons(), media: media, allowsStickers: editTarget == nil,
+                    // Stickers, unless Element's "Show stickers button" is off (ComposerSettings.swift).
+                    ComposerEmojiButton(emoticons: timeline.emoticons(), media: media,
+                                        allowsStickers: editTarget == nil && account?.showsStickers != false,
                                         insert: insertEmoji,
                                         sendSticker: { sendSticker($0, proxy) },
                                         addStickers: { account?.sheet = .emojiSet },
@@ -2101,6 +2103,8 @@ struct TimelineView: View {
         }
         let commands = commandSuggestions
         guard !commands.isEmpty else { return .ignored }
+        // Typed in full, one that runs with nothing after it ("/who"): Return runs it.
+        if SlashCommand.typedInFull(draft) != nil { return .ignored }
         pick(command: commands[min(suggestionIndex, commands.count - 1)])
         return .handled
     }
@@ -2108,9 +2112,14 @@ struct TimelineView: View {
     private func pick(_ candidate: MentionCandidate) {
         guard let at = candidate.isRoomLink ? roomStart : mentionStart, let typed = typedBeforeCursor else { return }
         let mention = ComposedMention(candidate, contactName: candidate.isRoom || candidate.isRoomLink ? nil : timeline.contactName(candidate.id))
-        // Followed by a space, unless one is already there: then the cursor goes past it.
+        // Followed by a space, unless one is already there: then the cursor goes past it. A person
+        // starting the message, with a dash: who it's for, where Element's colon ("Bob:") reads as
+        // if they said what follows (its "Insert a trailing colon", ComposerSettings.swift).
         let spaced = typed.endIndex < draft.endIndex && draft[typed.endIndex] == " "
-        replaceInDraft(NSRange(at..<typed.endIndex, in: draft), with: mention.label + (spaced ? "" : " "))
+        let dashed = at == draft.startIndex && !candidate.isRoom && !candidate.isRoomLink
+            && account?.addsDashAfterLeadingMention != false
+        replaceInDraft(NSRange(at..<typed.endIndex, in: draft),
+                       with: mention.label + (dashed ? (spaced ? " -" : " - ") : (spaced ? "" : " ")))
         if spaced { composerEditor?.moveForward(nil) }
         if !composedMentions.contains(mention) { composedMentions.append(mention) }
         composerFocused = true
@@ -2154,7 +2163,9 @@ struct TimelineView: View {
 
     /// Emoji for a name typed after a ":": Unicode's, and the custom ones to write with here.
     private var emojiSuggestions: [EmojiChoice] {
-        guard mentionQuery == nil, roomQuery == nil, let query = emojiQuery, ":" + query != dismissedQuery else { return [] }
+        // Element's "Enable Emoji suggestions while typing" (ComposerSettings.swift).
+        guard account?.suggestsEmoji != false, mentionQuery == nil, roomQuery == nil, let query = emojiQuery,
+              ":" + query != dismissedQuery else { return [] }
         return EmojiChoice.suggestions(for: query, custom: timeline.emoticons(), limit: 6)
     }
 
