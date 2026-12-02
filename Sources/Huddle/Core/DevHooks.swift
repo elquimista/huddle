@@ -60,7 +60,10 @@ import Foundation
 ///                        top left. Clicks posted from outside don't reach a window in the background either;
 ///                        these go to the window as a real click does. A right one writes the view it lands
 ///                        on to the log first ("DEV_RIGHT_CLICK …"); its menu is left for the test to read
-///                        and close, through Accessibility.
+///                        and close, through Accessibility. "move,x,y" moves the pointer there as far as
+///                        the app knows (the real one stays put) and writes the cursor it leaves to the log
+///                        ("DEV_CURSOR x,y pointingHand", "iBeam", "arrow"): the cursor over text's links
+///                        (LinkCursor), not SwiftUI's own pointer styles or hovering, which follow the real one.
 ///                        With it, "app.huddle.dev.reminder" answers the open account's soonest reminder as
 ///                        its alert would be: "open", "done", "later:<seconds>" or "later:tomorrow".
 ///                        And "app.huddle.dev.action" sends a menu item's action ("selectAll:", "delete:")
@@ -333,6 +336,7 @@ enum DevHooks {
                 switch parts[0] {
                 case "double": queuedClick(x: x, y: y, times: 2)
                 case "single": queuedClick(x: x, y: y, times: 1)
+                case "move": move(x: x, y: y)
                 default: click(right: parts[0] == "right", x: x, y: y)
                 }
             }
@@ -363,6 +367,21 @@ enum DevHooks {
                                                  windowNumber: window.windowNumber, context: nil,
                                                  eventNumber: 0, clickCount: 1, pressure: 1) else { return }
             NSApp.sendEvent(event)
+        }
+    }
+
+    /// The pointer moved to `x`, `y` in the main window, as a real move comes, into the app's
+    /// queue; then the cursor it leaves, to the log (DEV_CURSOR). The pointer itself stays put.
+    private static func move(x: Double, y: Double) {
+        guard let window = MainWindow.window,
+              let event = NSEvent.mouseEvent(with: .mouseMoved, location: NSPoint(x: x, y: window.frame.height - y),
+                                             modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: window.windowNumber, context: nil,
+                                             eventNumber: 0, clickCount: 0, pressure: 0) else { return }
+        NSApp.postEvent(event, atStart: false)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            print("DEV_CURSOR \(x),\(y) \(LinkCursor.currentName)")
+            fflush(stdout)
         }
     }
 

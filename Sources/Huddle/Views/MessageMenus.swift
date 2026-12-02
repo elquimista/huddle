@@ -199,9 +199,8 @@ final class MessageTextMenu {
     }
 
     private static func showMenu(for event: NSEvent) -> Bool {
-        guard let window = event.window, let frame = window.contentView?.superview,
-              let hit = frame.hitTest(frame.convert(event.locationInWindow, from: nil)),
-              let field = selectableText(at: hit) else { return false }
+        guard let window = event.window,
+              let field = SelectableText.field(in: window, at: event.locationInWindow) else { return false }
         // What's under the pointer, read before SwiftUI is asked for its menu, which can change it.
         var first = linkItems(in: field, at: event)
         if let editor = field.currentEditor() as? NSTextView, editor.selectedRange().length > 0 {
@@ -232,51 +231,12 @@ final class MessageTextMenu {
     /// For a link under the pointer: opening it as a click does (asking first, for one that reads
     /// as one address and goes to another), and copying where it goes.
     private static func linkItems(in field: NSTextField, at event: NSEvent) -> [NSMenuItem] {
-        guard let index = characterIndex(in: field, at: event),
-              let link = field.attributedStringValue.attribute(.link, at: index, effectiveRange: nil),
-              let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:)),
+        guard let url = SelectableText.link(in: field, at: event.locationInWindow),
               url.scheme != Spoiler.scheme else { return [] }
         return [
             ClosureMenuItem(title: "Open Link") { LinkPolicy.action(url) },
             ClosureMenuItem(title: "Copy Link") { MessageClipboard.copy(LinkPolicy.target(of: url).absoluteString) },
         ]
-    }
-
-    /// The character under the pointer in `field`'s text, laid out as the field lays it out.
-    private static func characterIndex(in field: NSTextField, at event: NSEvent) -> Int? {
-        let text = field.attributedStringValue
-        guard text.length > 0, let cell = field.cell else { return nil }
-        let area = cell.drawingRect(forBounds: field.bounds)
-        var point = field.convert(event.locationInWindow, from: nil)
-        if !field.isFlipped { point.y = field.bounds.height - point.y }
-        let storage = NSTextStorage(attributedString: text)
-        let layout = NSLayoutManager()
-        let container = NSTextContainer(size: NSSize(width: area.width, height: .greatestFiniteMagnitude))
-        container.lineFragmentPadding = 0
-        layout.addTextContainer(container)
-        storage.addLayoutManager(layout)
-        let inText = NSPoint(x: point.x - area.minX, y: point.y - (field.isFlipped ? area.minY : field.bounds.height - area.maxY))
-        var fraction: CGFloat = 0
-        let index = layout.characterIndex(for: inText, in: container, fractionOfDistanceBetweenInsertionPoints: &fraction)
-        // On the character, not past a line's end.
-        let glyph = layout.glyphIndexForCharacter(at: index)
-        guard index < text.length, layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
-            .insetBy(dx: -1, dy: -1).contains(inText) else { return nil }
-        return index
-    }
-
-    /// The selectable text under the pointer: SwiftUI's field for it, or the editor in it.
-    private static func selectableText(at view: NSView) -> NSTextField? {
-        var current: NSView? = view
-        for _ in 0..<3 {
-            guard let found = current else { return nil }
-            if let field = found as? NSTextField, !field.isEditable, field.isSelectable,
-               String(describing: type(of: field)).contains("SelectionTextField") {
-                return field
-            }
-            current = found.superview
-        }
-        return nil
     }
 
     /// What the text's own menu has for what's selected, as it has them: Look Up and Translate
