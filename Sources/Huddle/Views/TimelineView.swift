@@ -2474,6 +2474,44 @@ struct TimelineView: View {
             account.showSearch(scope: .room)
             if !words.isEmpty { account.search.query = words }
             return
+        case .jumpToDate(let day):
+            let roomID = timeline.roomID
+            runCommand("Couldn’t go to that day.") {
+                guard let account else { return }
+                guard let eventID = try await account.firstEvent(inRoom: roomID, from: day) else {
+                    throw SlashCommand.Problem(message: DateJump.nothingSaid(since: day))
+                }
+                jump(to: eventID, proxy)
+            }
+            return
+        case .fileAsDirect(let isDirect):
+            let roomID = timeline.roomID
+            let room = timeline.room
+            runCommand(isDirect ? "Couldn’t make this a direct chat." : "Couldn’t make this a room.") {
+                guard let account else { return }
+                if !isDirect, account.allRooms.first(where: { $0.id == roomID })?.isDirect != true {
+                    throw SlashCommand.Problem(message: "This isn’t a direct chat. /converttodm makes it one.")
+                }
+                let (people, isChanged) = try await account.fileAsDirectChat(roomID, isDirect)
+                var names: [String] = []
+                for userID in people {
+                    let member = try? await room.member(userId: userID)
+                    names.append(account.contactName(for: userID) ?? ShownName.clean(member?.displayName) ?? userID)
+                }
+                let together = ListFormatter.localizedString(byJoining: names)
+                let text = switch (isDirect, people.count, isChanged) {
+                case (true, 1, true): "This is now your direct chat with \(together)."
+                case (true, 1, false): "This is your direct chat with \(together) already."
+                case (true, _, true): "This is now a group chat with \(together)."
+                case (true, _, false): "This is a group chat with \(together) already."
+                default: "This is now a room, not a direct chat."
+                }
+                // m.direct is the account's own: nobody else's list changes.
+                commandNotice = CommandNotice(text: isChanged ? text + " Only for you: the others in it keep it as they have it."
+                                                              : text,
+                                              isProblem: false, draft: "")
+            }
+            return
         case .message(let userID, let text):
             runCommand("Couldn’t open a chat with \(userID).") {
                 guard let account else { return }

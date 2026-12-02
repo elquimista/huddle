@@ -11,7 +11,7 @@ enum SlashCommand: String, CaseIterable, Identifiable {
     // Changing the room
     case topic, roomname, roomavatar, invite, join, leave, remove, ban, unban, op, deop
     // The room, as you have it
-    case mute, unmute, who, search
+    case mute, unmute, who, search, jumptodate, converttodm, converttoroom
     // Yourself, and others
     case nick, myroomnick, myavatar, myroomavatar, away, msg, whois, ignore, unignore
 
@@ -37,7 +37,8 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         case .roomname: "<name>"
         case .invite, .deop, .unban, .whois, .ignore, .unignore: "<user-id>"
         case .join: "<room-address>"
-        case .leave, .mute, .unmute, .who, .away: ""
+        case .leave, .mute, .unmute, .who, .away, .converttodm, .converttoroom: ""
+        case .jumptodate: "<date>"
         case .remove, .ban: "<user-id> [<reason>]"
         case .op: "<user-id> [<power-level>]"
         case .nick: "<display-name>"
@@ -76,6 +77,9 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         case .unmute: "Unmutes this room"
         case .who: "Says who’s in this room"
         case .search: "Searches this room’s messages"
+        case .jumptodate: "Goes to the first message on a day: 2026-11-20, Nov 20, Monday"
+        case .converttodm: "Makes this room a direct chat with those in it, as you have it"
+        case .converttoroom: "Makes this direct chat a room, as you have it"
         case .msg: "Opens a direct chat with someone, sending a message if given"
         case .whois: "Shows who someone is, and where they stand in the room"
         case .ignore: "Hides someone’s messages and invitations from you, everywhere"
@@ -200,6 +204,10 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         case setMuted(Bool)
         case listMembers
         case search(String)
+        /// The first message on or after the start of a day.
+        case jumpToDate(Date)
+        /// Filed as a direct chat with those in it (true), or as none.
+        case fileAsDirect(Bool)
         case message(userID: String, text: String?)
         case whois(userID: String)
         case ignore(userID: String)
@@ -279,6 +287,16 @@ enum SlashCommand: String, CaseIterable, Identifiable {
             return .success(action)
         case .search:
             return .success(.search(arguments))
+        case .jumptodate:
+            guard let day = DateJump.day(from: arguments) else {
+                return problem("Type a day after /jumptodate, like /jumptodate 2026-11-20, /jumptodate Nov 20"
+                               + " or /jumptodate Monday.")
+            }
+            guard day <= Date() else { return problem("That day hasn’t come yet.") }
+            return .success(.jumpToDate(day))
+        case .converttodm, .converttoroom:
+            guard arguments.isEmpty else { return problem("/\(rawValue) takes nothing after it.") }
+            return .success(.fileAsDirect(self == .converttodm))
         case .myroomnick:
             return .success(.setRoomDisplayName(arguments.isEmpty ? nil : arguments))
         case .myavatar, .roomavatar, .myroomavatar:

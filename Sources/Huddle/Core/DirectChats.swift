@@ -43,3 +43,42 @@ enum DirectChats {
         roomIDs.first { listed[$0]?.directUserID == userID } ?? roomIDs.first { listed[$0] == nil }
     }
 }
+
+// MARK: - Filing a room as a direct chat, or not
+
+extension DirectChats {
+    /// The account's list of direct chats (`m.direct`: each person, and the rooms filed under
+    /// them) with a room filed under these people and nobody else; under nobody, if none.
+    static func refiled(_ direct: [String: [String]], room roomID: String, under people: [String]) -> [String: [String]] {
+        var result = direct.mapValues { $0.filter { $0 != roomID } }.filter { !$0.value.isEmpty }
+        for person in people where !(result[person]?.contains(roomID) ?? false) {
+            result[person, default: []].append(roomID)
+        }
+        return result
+    }
+}
+
+extension AccountSession {
+    /// Files a room as a direct chat with those in it now, joined or invited (with one other
+    /// person, a chat with them alone; with more, a group, as Huddle files one it starts), or
+    /// as no direct chat at all: /converttodm and /converttoroom, as in Element. Only as this
+    /// account has it: the others in the room keep it as they have it. Returns those it's
+    /// filed under now, and whether that's a change.
+    func fileAsDirectChat(_ roomID: String, _ isDirect: Bool) async throws -> (people: [String], isChanged: Bool) {
+        let people = isDirect ? (await memberships(in: roomID)).keys.filter { $0 != userID }.sorted() : []
+        if isDirect, people.isEmpty {
+            throw SlashCommand.Problem(message: "Nobody else is in this room to have a direct chat with.")
+        }
+        let path = "user/\(Self.pathComponent(userID))/account_data/m.direct"
+        let (status, current) = try await clientAPI("GET", path)
+        guard status == 200 || status == 404 else {
+            throw ClientAPIError.refused(status: status, message: current["error"] as? String)
+        }
+        let direct = (status == 200 ? current : [:]).compactMapValues { $0 as? [String] }
+        let filed = DirectChats.refiled(direct, room: roomID, under: people)
+        guard filed != direct else { return (people, false) }
+        let (written, reply) = try await clientAPI("PUT", path, body: filed)
+        guard written == 200 else { throw ClientAPIError.refused(status: written, message: reply["error"] as? String) }
+        return (people, true)
+    }
+}

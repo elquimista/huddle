@@ -147,6 +147,14 @@ struct HuddleApp: App {
                     Button("Reminders…") { account?.sheet = .reminders }
                         .keyboardShortcut("l", modifiers: [.command, .shift])
                         .disabled(account == nil || account?.sheet != nil || paused)
+                    // The open room's history, from a day: as Calendar goes to one (and with its keys).
+                    Button("Go to Date…") {
+                        if let roomID = account?.selectedRoomID { account?.sheet = .goToDate(roomID: roomID) }
+                    }
+                    .keyboardShortcut("t", modifiers: [.command, .shift])
+                    // Not for an invitation: its history is the room's, once joined.
+                    .disabled(account?.selectedRoomID == nil || account?.sheet != nil || paused
+                              || account?.allRooms.first { $0.id == account?.selectedRoomID }?.isInvite == true)
                     Divider()
                     Button("Back") { history.go(-1) }
                         .keyboardShortcut("[", modifiers: .command)

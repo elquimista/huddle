@@ -2326,6 +2326,8 @@ enum AccountSheet: Identifiable, Equatable {
     case roomEmojiSets(String)
     /// The reminders set, due and to come.
     case reminders
+    /// A day to go to in a room's history (Go ▸ Go to Date…).
+    case goToDate(roomID: String)
 
     var id: String {
         switch self {
@@ -2342,6 +2344,7 @@ enum AccountSheet: Identifiable, Equatable {
         case .recoveryKey: "recoveryKey"
         case .reminder(let subject): "reminder-\(subject.eventID)"
         case .reminders: "reminders"
+        case .goToDate(let roomID): "goToDate-\(roomID)"
         case .emojiSet: "emojiSet"
         case .roomEmojiSets(let roomID): "roomEmojiSets-\(roomID)"
         }
