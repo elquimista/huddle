@@ -140,6 +140,7 @@ struct HuddleApp: App {
                 CommandGroup(after: .sidebar) {
                     UnreadFilterToggle()
                         .keyboardShortcut("u", modifiers: [.command, .option])
+                    RoomSortPicker()
                 }
                 // Moving around: rooms, spaces, and the way back. Paused while something is over the
                 // conversation, which has keys of its own.

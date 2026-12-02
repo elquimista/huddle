@@ -387,6 +387,7 @@ private struct AppearanceSettingsTab: View {
     @AppSetting(MessageLayout.key) private var layout = MessageLayout.modern
     @AppSetting(EmojiSize.key) private var emojiSize = EmojiSize.large
     @AppSetting(RoomListStyle.key) private var roomListStyle = RoomListStyle.standard
+    @AppSetting(RoomListSort.key) private var roomListSort = RoomListSort.activity
 
     var body: some View { WithPerceptionTracking {
         SettingsForm {
@@ -407,6 +408,16 @@ private struct AppearanceSettingsTab: View {
                 SettingRow(title: "Layout", detail: roomListStyle.summary) {
                     Picker("Room list layout", selection: $roomListStyle) {
                         ForEach(RoomListStyle.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                }
+                SettingRow(title: "Sort by", detail: roomListSort.summary) {
+                    Picker("Sort rooms by", selection: $roomListSort) {
+                        ForEach(RoomListSort.allCases) { option in
                             Text(option.title).tag(option)
                         }
                     }
