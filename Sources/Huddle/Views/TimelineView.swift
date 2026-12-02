@@ -1244,8 +1244,7 @@ struct TimelineView: View {
                         .textFieldStyle(.plain)
                         .lineLimit(1...8)
                         .focused($composerFocused)
-                        .accessibilityHint(editTarget == nil ? "Return sends. Shift-Return starts a new line."
-                                                             : "Return saves. Shift-Return starts a new line.")
+                        .accessibilityHint(composerKeysHint)
                         .onSubmit { send(proxy) }
                         // While suggestions (people, rooms or emoji) are showing, the arrows move through
                         // them and Return or Tab picks one instead of sending. Shift-Return starts a new line, as
@@ -1253,7 +1252,14 @@ struct TimelineView: View {
                         .onKeyDown(.upArrow, focused: composerFocused) { _ in upArrow() }
                         .onKeyDown(.downArrow, focused: composerFocused) { _ in moveSuggestion(1) }
                         .onKeyDown(.return, focused: composerFocused) { modifiers in
-                            !modifiers.isDisjoint(with: [.shift, .option]) ? insertLineBreak() : pickSelectedSuggestion()
+                            if !modifiers.isDisjoint(with: [.shift, .option]) { return insertLineBreak() }
+                            // Element's "Use ⌘ + Enter to send": Return starts a new line, as in Mail.
+                            guard account?.sendsWithCommandReturn == true else { return pickSelectedSuggestion() }
+                            if modifiers.contains(.command) {
+                                send(proxy)
+                                return .handled
+                            }
+                            return pickSelectedSuggestion() == .handled ? .handled : insertLineBreak()
                         }
                         .onKeyDown(.tab, focused: composerFocused) { _ in pickSelectedSuggestion() }
                         .onKeyDown(.escape, focused: composerFocused) { _ in
@@ -1274,6 +1280,7 @@ struct TimelineView: View {
                             // Changed while the composer hasn't the keyboard: its cursor no longer fits.
                             if composerEditor == nil { composerSelection = nil }
                             completeShortcode(from: old, to: new)
+                            replaceEmoticon(from: old, to: new)
                             keepCodeAsTyped(from: old, to: new)
                             // Typing on, the command's notice has had its say.
                             if let notice = commandNotice, new != notice.draft { commandNotice = nil }
@@ -1492,6 +1499,10 @@ struct TimelineView: View {
                 }
                 return
             }
+        }
+        // An emoticon at the very end, with no space typed after it, as Element does.
+        if account?.replacesEmoticons == true {
+            text = TextEmoticons.replacingLast(in: text) { ComposerFormat.isInCode($0, in: text as NSString) }
         }
         let mentions = composedMentions
         let replyTo = replyTarget?.eventID
@@ -1828,6 +1839,8 @@ struct TimelineView: View {
     /// Pastes text copied with its formatting into the composer, as Markdown, the people it
     /// mentions as mentions; false to paste it as text.
     private func pasteFormatted(into editor: NSTextView) -> Bool {
+        // Without Markdown, its formatting would arrive as Markdown sent as typed.
+        guard timeline.usesMarkdown() else { return false }
         let pasted = ComposerPaste.paste(into: editor) { userID, name in
             "@" + (timeline.contactName(userID) ?? name)
         }
@@ -2214,6 +2227,30 @@ struct TimelineView: View {
         }
     }
 
+    /// An emoticon (":)", "<3") becomes its emoji as a space or a new line is typed after it, when
+    /// Element's "Automatically replace plain text emoji" is on (TextEmoticons). Not in code.
+    private func replaceEmoticon(from old: String, to new: String) {
+        guard account?.replacesEmoticons == true, new.count == old.count + 1 else { return }
+        let typedAt = zip(old, new).prefix { $0 == $1 }.count
+        let typed = new.index(new.startIndex, offsetBy: typedAt)
+        guard new[typed].isWhitespace, new[new.index(after: typed)...] == old[old.index(old.startIndex, offsetBy: typedAt)...],
+              let found = TextEmoticons.match(endingAt: typed, in: new) else { return }
+        let range = NSRange(found.range, in: new)
+        guard !ComposerFormat.isInCode(range.location, in: new as NSString) else { return }
+        // Once the field has finished with the key typed, and only if nothing came after it.
+        DispatchQueue.main.async {
+            guard draft == new else { return }
+            replaceInDraft(range, with: found.emoji)
+        }
+    }
+
+    /// What Return and Shift-Return do in the message field, for VoiceOver.
+    private var composerKeysHint: String {
+        let does = editTarget == nil ? "sends" : "saves"
+        return account?.sendsWithCommandReturn == true ? "Command-Return \(does). Return starts a new line."
+                                                       : "Return \(does). Shift-Return starts a new line."
+    }
+
     /// Puts `replacement` in place of part of the draft: through the field's own editor while it
     /// has the keyboard, as if typed there, so the cursor ends up just after it and Undo can
     /// take it back; otherwise in the draft itself.
@@ -2297,9 +2334,11 @@ struct TimelineView: View {
         let content: RoomMessageEventContentWithoutRelation
         switch action {
         case .emote(let text):
-            content = MentionComposer.emoteContent(for: text, mentions: mentions, emoticons: timeline.emoticons())
+            content = MentionComposer.emoteContent(for: text, mentions: mentions, emoticons: timeline.emoticons(),
+                                                   markdown: timeline.usesMarkdown())
         case .spoiler(let text):
-            content = MentionComposer.spoilerContent(for: text, mentions: mentions, emoticons: timeline.emoticons())
+            content = MentionComposer.spoilerContent(for: text, mentions: mentions, emoticons: timeline.emoticons(),
+                                                     markdown: timeline.usesMarkdown())
         case .plain(let text): content = MentionComposer.plainContent(for: text, mentions: mentions)
         case .html(let html): content = MentionComposer.htmlContent(html)
         case .showTopic:
@@ -2555,7 +2594,8 @@ struct TimelineView: View {
                 let roomID = try await account.directChat(with: userID)
                 if let text {
                     let content = MentionComposer.content(for: text, mentions: mentions,
-                                                          emoticons: account.emoticons(inRoom: roomID))
+                                                          emoticons: account.emoticons(inRoom: roomID),
+                                                          markdown: account.usesMarkdown)
                     try await account.send(content, toRoom: roomID)
                 }
                 account.wantsComposerFocus = roomID
@@ -2805,6 +2845,8 @@ private struct MessageView: View {
     @State private var isMenuOpen = false
     /// Its spoilers clicked to show, by number.
     @State private var shownSpoilers: Set<Int> = []
+    /// The collapsible sections clicked open, or shut (CollapsibleSection).
+    @State private var toggledSections: Set<Int> = []
     /// The bubble layout: where the bubble and what hangs under it sit in the row, how wide the
     /// row is, and how wide the hover actions are, to put the actions beside the bubble.
     @State private var bubbleFrame = CGRect.zero
@@ -3464,8 +3506,8 @@ private struct MessageView: View {
     private func styled(_ text: String) -> AttributedString {
         MessageFormatter.renderCached(text: text, html: message.html, mentionsRoom: message.mentionsRoom,
                                       ownUserID: timeline.ownUserID, names: timeline.nameVersion,
-                                      shownSpoilers: shownSpoilers, name: timeline.knownName(for:),
-                                      roomName: timeline.roomName)
+                                      shownSpoilers: shownSpoilers, toggledSections: toggledSections,
+                                      name: timeline.knownName(for:), roomName: timeline.roomName)
     }
 
     /// Whether this is a message of nothing but a few emoji, drawn large.
@@ -3496,6 +3538,10 @@ private struct MessageView: View {
             .environment(\.openURL, OpenURLAction { url in
                 if let room = RoomLink.target(of: url.absoluteString) {
                     timeline.openRoomLink(room)
+                    return .handled
+                }
+                if let section = CollapsibleSection.number(in: url) {
+                    toggledSections.formSymmetricDifference([section])
                     return .handled
                 }
                 guard let spoiler = Spoiler.number(in: url) else { return LinkPolicy.open(url) }

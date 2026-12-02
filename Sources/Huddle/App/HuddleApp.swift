@@ -81,7 +81,8 @@ struct HuddleApp: App {
             // Format: Markdown in the message field, from its menu or its keys.
             CommandGroup(replacing: .textFormatting) { WithPerceptionTracking {
                 let format = ComposerFormat.shared
-                let off = !format.isComposing
+                // Markdown turned off (Settings ▸ Composing), there's nothing for them to put in.
+                let off = !format.isComposing || store.selected?.usesMarkdown == false
                 Button("Bold") { format.apply(.bold) }
                     .keyboardShortcut("b", modifiers: .command)
                     .disabled(off)

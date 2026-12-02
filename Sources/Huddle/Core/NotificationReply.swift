@@ -93,7 +93,8 @@ extension Notifier {
 
 extension AccountSession {
     /// Sends a message typed outside the room's composer (in a notification), as the composer
-    /// would: Markdown, to the room or into a thread. Then marks what it answers as read.
+    /// would: in Markdown, unless it's turned off, to the room or into a thread. Then marks what
+    /// it answers as read.
     func sendReply(_ text: String, roomID: String, threadRoot: String?) async throws {
         guard let room = room(id: roomID) else { throw RoomError.unavailable }
         let timeline: Timeline
@@ -109,7 +110,8 @@ extension AccountSession {
         // Only once there's a timeline, which makes the queue on the SDK's runtime: switching on
         // a room's queue before it's made makes it here, off the runtime, and crashes.
         room.enableSendQueue(enable: true)
-        _ = try await timeline.send(msg: MentionComposer.content(for: text, mentions: [], emoticons: emoticons(inRoom: roomID)))
+        _ = try await timeline.send(msg: MentionComposer.content(for: text, mentions: [], emoticons: emoticons(inRoom: roomID),
+                                                                 markdown: usesMarkdown))
         if let threadRoot {
             // Other messages in the room may still be unread; the thread has been answered.
             try? await timeline.markAsRead(receiptType: .read)

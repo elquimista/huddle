@@ -42,6 +42,7 @@ extension AccountSession {
         typingSettingTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.readTypingSetting()
+                await self?.readComposerSettings()
                 await self?.readLabel()
                 await self?.readContactNames()
                 try? await Task.sleep(for: .seconds(15))
@@ -52,6 +53,7 @@ extension AccountSession {
                 forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
                     await self?.readTypingSetting()
+                    await self?.readComposerSettings()
                     await self?.readLabel()
                     await self?.readContactNames()
                 }
@@ -95,7 +97,8 @@ extension AccountSession {
         }
     }
 
-    private func elementSettings() async throws -> [String: Any] {
+    /// Element's settings, as the account's own copy of its data has them.
+    func elementSettings() async throws -> [String: Any] {
         guard let json = try await client.accountData(eventType: elementSettingsType) else { return [:] }
         return try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] ?? [:]
     }

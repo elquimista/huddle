@@ -200,7 +200,7 @@ final class IRCNameWidths {
 /// tall as what it holds, and the window takes the height of the tab showing.
 struct SettingsView: View {
     enum Tab: String {
-        case notifications, appearance, privacy, ignored, accounts, updates
+        case notifications, appearance, composing, privacy, ignored, accounts, updates
     }
 
     /// The tab showing, kept across launches; set it to open Settings at a tab.
@@ -223,6 +223,9 @@ struct SettingsView: View {
             AppearanceSettingsTab()
                 .tabItem { Label("Appearance", systemImage: "paintbrush") }
                 .tag(Tab.appearance)
+            ComposingSettingsTab()
+                .tabItem { Label("Composing", systemImage: "square.and.pencil") }
+                .tag(Tab.composing)
             PrivacySettingsTab()
                 .tabItem { Label("Privacy", systemImage: "hand.raised") }
                 .tag(Tab.privacy)
@@ -674,6 +677,51 @@ private struct ConversationPreview: View {
 }
 
 // MARK: - Privacy
+
+/// Writing messages, as Mail's Composing settings are: Element's own settings for it, which it
+/// keeps with each account (ComposerSettings.swift). With several accounts, one at a time, chosen
+/// above them (the one showing in the window, to begin with): a switch for each account under
+/// each of three would make the tab taller than the screen.
+private struct ComposingSettingsTab: View {
+    @Environment(AccountStore.self) private var store
+    @State private var chosenID: String?
+
+    private var account: AccountSession? {
+        store.accounts.first { $0.id == chosenID } ?? store.selected ?? store.accounts.first
+    }
+
+    var body: some View { WithPerceptionTracking {
+        SettingsForm {
+            if let account {
+                Section {
+                    if store.accounts.count > 1 {
+                        Picker("Account", selection: Binding(get: { account.id }, set: { chosenID = $0 })) {
+                            ForEach(store.accounts) { each in
+                                Text("\(each.displayName ?? each.userID.matrixLocalpart) (\(each.userID))").tag(each.id)
+                            }
+                        }
+                    }
+                    ElementSettingRows(accounts: [account], title: "Write in Markdown",
+                                       detail: "**Bold**, _italics_, `code`, lists and links. Off, messages go as typed.",
+                                       isOn: { $0.usesMarkdown }, save: { try await $0.setComposerSetting(.markdown, $1) })
+                    ElementSettingRows(accounts: [account], title: "Send with ⌘-Return",
+                                       detail: "Return starts a new line, as in Mail.",
+                                       isOn: { $0.sendsWithCommandReturn },
+                                       save: { try await $0.setComposerSetting(.commandReturn, $1) })
+                    ElementSettingRows(accounts: [account], title: "Replace emoticons with emoji",
+                                       detail: ":) becomes 🙂 and <3 becomes ❤️ as you type.",
+                                       isOn: { $0.replacesEmoticons }, save: { try await $0.setComposerSetting(.emoticons, $1) })
+                } footer: {
+                    SectionNote(text: store.accounts.count > 1
+                                ? "Each account has its own, as Element keeps them. /plain sends one message as typed."
+                                : "/plain sends one message as typed, Markdown on or off.")
+                }
+                // A failure to save one account's, said under its switch, not under another's.
+                .id(account.id)
+            }
+        }
+    } }
+}
 
 private struct PrivacySettingsTab: View {
     @Environment(AccountStore.self) private var store

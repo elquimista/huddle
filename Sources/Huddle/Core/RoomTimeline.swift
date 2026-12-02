@@ -362,6 +362,8 @@ final class RoomTimeline {
     @PerceptionIgnored private var typingKeeper: Task<Void, Never>?
     /// Whether the account shares when it's typing. Nothing is said until the account says so.
     @PerceptionIgnored var sharesTyping: () -> Bool = { false }
+    /// Whether what's typed is written in Markdown (ComposerSettings.swift).
+    @PerceptionIgnored var usesMarkdown: () -> Bool = { true }
     /// The typing notices sent so far, each after the one before, so the room hears them in order.
     @PerceptionIgnored private var typingNotice: Task<Void, Never>?
 
@@ -1075,7 +1077,8 @@ final class RoomTimeline {
 
     /// - Parameter replyTo: the event this message answers, to send it as a reply.
     func send(_ text: String, mentions: [ComposedMention] = [], replyTo: String? = nil) async {
-        await send(MentionComposer.content(for: text, mentions: mentions, emoticons: emoticons()), replyTo: replyTo)
+        await send(MentionComposer.content(for: text, mentions: mentions, emoticons: emoticons(), markdown: usesMarkdown()),
+                   replyTo: replyTo)
     }
 
     /// A message of any kind: text, an action (/me), a spoiler.
@@ -1189,7 +1192,7 @@ final class RoomTimeline {
     /// arrive in whatever order they finish, which is rarely the order they were chosen in.
     func send(_ items: [StagedAttachment], caption: String, mentions: [ComposedMention] = [], replyTo: String? = nil) {
         let captionParts = caption.isEmpty ? nil : MentionComposer.parts(for: caption, mentions: mentions,
-                                                                        emoticons: emoticons())
+                                                                        emoticons: emoticons(), markdown: usesMarkdown())
         for (index, item) in items.enumerated() {
             imageQueue.append(QueuedImage(item: item, caption: index == 0 ? captionParts : nil,
                                           replyTo: index == 0 ? replyTo : nil))
@@ -1361,11 +1364,13 @@ final class RoomTimeline {
         let content: EditedContent
         switch kind {
         case .text:
-            content = .roomMessage(content: MentionComposer.content(for: text, mentions: mentions, emoticons: emoticons))
+            content = .roomMessage(content: MentionComposer.content(for: text, mentions: mentions, emoticons: emoticons,
+                                                                    markdown: usesMarkdown()))
         case .emote:
-            content = .roomMessage(content: MentionComposer.emoteContent(for: text, mentions: mentions, emoticons: emoticons))
+            content = .roomMessage(content: MentionComposer.emoteContent(for: text, mentions: mentions, emoticons: emoticons,
+                                                                         markdown: usesMarkdown()))
         case .caption:
-            let parts = MentionComposer.parts(for: text, mentions: mentions, emoticons: emoticons)
+            let parts = MentionComposer.parts(for: text, mentions: mentions, emoticons: emoticons, markdown: usesMarkdown())
             content = .mediaCaption(caption: parts.plain.isEmpty ? nil : parts.plain,
                                     formattedCaption: parts.html.map { FormattedBody(format: .html, body: $0) },
                                     mentions: parts.mentions)

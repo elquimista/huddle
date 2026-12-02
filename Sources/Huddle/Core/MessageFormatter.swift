@@ -13,15 +13,18 @@ enum MessageFormatter {
     ///   - name: the display name for a user ID, if known.
     ///   - keepsLinkText: for plain text, where mentions read as the sender wrote them.
     ///   - shownSpoilers: the spoilers clicked to show, by number in the message (`Spoiler`).
+    ///   - toggledSections: the collapsible sections clicked open, or shut if they came open, by
+    ///     number in the message (`CollapsibleSection`).
     ///   - roomName: the name of a room linked to, by its address or ID, if the account is in it.
     static func render(text: String, html: String?, mentionsRoom: Bool, ownUserID: String,
-                       keepsLinkText: Bool = false, shownSpoilers: Set<Int> = [],
+                       keepsLinkText: Bool = false, shownSpoilers: Set<Int> = [], toggledSections: Set<Int> = [],
                        name: @escaping (String) -> String?,
                        roomName: @escaping (String) -> String? = { _ in nil }) -> AttributedString {
         var result: AttributedString
         if let html {
             var parser = HTMLParser(html: html, ownUserID: ownUserID, keepsLinkText: keepsLinkText,
-                                    shownSpoilers: shownSpoilers, name: name, roomName: roomName)
+                                    shownSpoilers: shownSpoilers, toggledSections: toggledSections,
+                                    name: name, roomName: roomName)
             result = parser.parse()
             if result.characters.isEmpty { result = AttributedString(text) }
         } else {
@@ -38,16 +41,18 @@ enum MessageFormatter {
     /// - Parameter names: changes whenever the names `name` knows change, so text that named
     ///   someone by their ID is drawn again once their name is known.
     static func renderCached(text: String, html: String?, mentionsRoom: Bool, ownUserID: String,
-                             names: Int, shownSpoilers: Set<Int> = [],
+                             names: Int, shownSpoilers: Set<Int> = [], toggledSections: Set<Int> = [],
                              name: @escaping (String) -> String?,
                              roomName: @escaping (String) -> String? = { _ in nil }) -> AttributedString {
         let spoilers = shownSpoilers.sorted().map(String.init).joined(separator: ",")
+            + "|" + toggledSections.sorted().map(String.init).joined(separator: ",")
         // The names of the rooms it links to, as now: one joined or renamed since, drawn again.
         let rooms = html.map { roomsLinked(in: $0).map { roomName($0) ?? "" }.joined(separator: "\u{2}") } ?? ""
         let key = "\(names)\u{1}\(ownUserID)\u{1}\(mentionsRoom)\u{1}\(spoilers)\u{1}\(rooms)\u{1}\(html ?? "")\u{1}\(text)" as NSString
         if let cached = renderCache.object(forKey: key) { return cached.value }
         let rendered = render(text: text, html: html, mentionsRoom: mentionsRoom, ownUserID: ownUserID,
-                              shownSpoilers: shownSpoilers, name: name, roomName: roomName)
+                              shownSpoilers: shownSpoilers, toggledSections: toggledSections,
+                              name: name, roomName: roomName)
         renderCache.setObject(RenderedText(rendered), forKey: key)
         return rendered
     }
@@ -348,6 +353,23 @@ enum PersonLink {
     }
 }
 
+/// A collapsible section (`<details>`, with its `<summary>`), as bots and HTML pasted from the
+/// web send them: folded away behind its summary, with a disclosure triangle (▸), unless sent
+/// open; a click on the summary, a link to its number in the message, opens or shuts it (▾).
+enum CollapsibleSection {
+    static let scheme = "x-huddle-section"
+    static let closedMark = "▸\u{00A0}"
+    static let openMark = "▾\u{00A0}"
+
+    static func link(_ number: Int) -> URL { URL(string: "\(scheme):\(number)")! }
+
+    /// The section a click on a summary is for.
+    static func number(in url: URL) -> Int? {
+        guard url.scheme == scheme else { return nil }
+        return Int(url.absoluteString.dropFirst(scheme.count + 1))
+    }
+}
+
 enum Spoiler {
     static let scheme = "x-huddle-spoiler"
 
@@ -441,6 +463,7 @@ private struct HTMLParser {
     /// person's name, and quotes have no bars.
     let keepsLinkText: Bool
     let shownSpoilers: Set<Int>
+    let toggledSections: Set<Int>
     let name: (String) -> String?
     let roomName: (String) -> String?
 
@@ -463,6 +486,10 @@ private struct HTMLParser {
     /// in `output`, in characters. (Spoilers inside it are part of it.)
     private var openSpoiler: (number: Int, reason: String, start: Int)?
     private var spoilerCount = 0
+    /// The collapsible sections being read, innermost last: each one's number, whether it shows,
+    /// and where its summary and what it holds began in `output`, in characters.
+    private var sections: [(number: Int, isOpen: Bool, summaryStart: Int?, contentStart: Int)] = []
+    private var sectionCount = 0
     /// The table being read (only the outermost, if one is inside another): its number and
     /// where in it the text is. `cell` is nil between cells.
     private var table: (number: Int, row: Int, column: Int, inHeader: Bool, cell: TableCell?)?
@@ -494,11 +521,13 @@ private struct HTMLParser {
     private static let deepestIndent = 6
 
     init(html: String, ownUserID: String, keepsLinkText: Bool, shownSpoilers: Set<Int>,
+         toggledSections: Set<Int> = [],
          name: @escaping (String) -> String?, roomName: @escaping (String) -> String? = { _ in nil }) {
         self.html = html
         self.ownUserID = ownUserID
         self.keepsLinkText = keepsLinkText
         self.shownSpoilers = shownSpoilers
+        self.toggledSections = toggledSections
         self.name = name
         self.roomName = roomName
     }
@@ -826,6 +855,24 @@ private struct HTMLParser {
             } else if !alt.isEmpty {
                 handleText(alt)
             }
+        case "details":
+            if isClosing {
+                endSection()
+            } else {
+                breakLine()
+                let number = sectionCount
+                sectionCount += 1
+                let isOpen = Self.hasAttribute("open", in: body) != toggledSections.contains(number)
+                sections.append((number, isOpen, nil, output.characters.count))
+            }
+        case "summary":
+            guard !sections.isEmpty else { break }
+            breakLine()
+            if isClosing {
+                sections[sections.count - 1].contentStart = output.characters.count
+            } else if sections[sections.count - 1].summaryStart == nil {
+                sections[sections.count - 1].summaryStart = output.characters.count
+            }
         default:
             break   // anything unknown: keep the text, drop the tag
         }
@@ -935,6 +982,42 @@ private struct HTMLParser {
         endLink()
         if cell.isHeader { bold = max(0, bold - 1) }
         table?.cell = nil
+    }
+
+    /// Ends the collapsible section being read. Its summary (or, with none, "Details", as a
+    /// browser says) is marked as one that opens and shuts, and links to its number; folded, what
+    /// it holds goes. Plain text, and copies, have it all.
+    private mutating func endSection() {
+        guard let section = sections.popLast() else { return }
+        endLink()
+        breakLine()
+        let count = output.characters.count
+        let summaryStart = min(section.summaryStart ?? section.contentStart, count)
+        var contentStart = max(summaryStart, min(section.contentStart, count))
+        if section.summaryStart == nil {
+            // No summary sent: a line of its own, before what it holds.
+            let index = output.characters.index(output.startIndex, offsetBy: summaryStart)
+            output.insert(placed(AttributedString("Details\n")), at: index)
+            contentStart = summaryStart + "Details\n".count
+        }
+        guard !keepsLinkText else { return }
+        if !section.isOpen, contentStart < output.characters.count {
+            output.removeSubrange(output.characters.index(output.startIndex, offsetBy: contentStart)...)
+        }
+        // The summary's own line, without the break after it.
+        var summaryEnd = contentStart
+        while summaryEnd > summaryStart,
+              output.characters[output.characters.index(output.startIndex, offsetBy: summaryEnd - 1)] == "\n" {
+            summaryEnd -= 1
+        }
+        let mark = AttributedString(section.isOpen ? CollapsibleSection.openMark : CollapsibleSection.closedMark)
+        output.insert(placed(mark), at: output.characters.index(output.startIndex, offsetBy: summaryStart))
+        summaryEnd += mark.characters.count
+        let lower = output.characters.index(output.startIndex, offsetBy: summaryStart)
+        let upper = output.characters.index(output.startIndex, offsetBy: summaryEnd)
+        output[lower..<upper].link = CollapsibleSection.link(section.number)
+        if output.characters.last != "\n" { output.append(AttributedString("\n")) }
+        atLineStart = true
     }
 
     /// Ends the spoiler being read, if any. Unless it's been clicked to show, its text gives way

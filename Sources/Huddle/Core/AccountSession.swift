@@ -444,6 +444,10 @@ final class AccountSession: Identifiable {
     @PerceptionIgnored var typingSettingObserver: NSObjectProtocol?
     /// The setting as just changed here, until the account's copy of its data catches up.
     @PerceptionIgnored var typingSettingSaved: (value: Bool, date: Date)?
+    /// Element's settings for writing messages, as read (ComposerSettings.swift), and those just
+    /// changed here.
+    var composerSettings: [ComposerSetting: Bool] = [:]
+    @PerceptionIgnored var composerSettingsSaved: [ComposerSetting: (value: Bool, date: Date)] = [:]
     /// A name of the user's own for this account ("Work"), to tell it from their others
     /// (AccountLabel.swift); nil without one.
     var label: String?
@@ -1814,6 +1818,7 @@ final class AccountSession: Identifiable {
     /// What every timeline of this account's needs to know of the account.
     private func prepared(_ timeline: RoomTimeline) -> RoomTimeline {
         timeline.sharesTyping = { [weak self] in self?.sharesTyping ?? false }
+        timeline.usesMarkdown = { [weak self] in self?.usesMarkdown ?? true }
         timeline.contactName = { [weak self] in self?.contactNames[$0] }
         let roomID = timeline.roomID
         timeline.emoticons = { [weak self] in self?.emoticons(inRoom: roomID) ?? .none }
