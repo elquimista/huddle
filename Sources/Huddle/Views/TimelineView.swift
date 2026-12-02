@@ -1211,7 +1211,7 @@ struct TimelineView: View {
                         .accessibilityHint(editTarget == nil ? "Return sends. Shift-Return starts a new line."
                                                              : "Return saves. Shift-Return starts a new line.")
                         .onSubmit { send(proxy) }
-                        // While suggestions (people or emoji) are showing, the arrows move through
+                        // While suggestions (people, rooms or emoji) are showing, the arrows move through
                         // them and Return or Tab picks one instead of sending. Shift-Return starts a new line, as
                         // in Element and most chat apps (Option-Return does too, as in any field).
                         .onKeyPress(.upArrow) { upArrow() }
@@ -1952,7 +1952,23 @@ struct TimelineView: View {
         return typed[typed.index(after: at)...].contains(where: \.isWhitespace) ? nil : at
     }
 
+    /// What follows a "#" just before the cursor while a room is being linked to ("#gen"): a
+    /// letter at least, so a heading being begun ("# ", "##") isn't taken for one.
+    private var roomQuery: String? {
+        roomStart.flatMap { hash in typedBeforeCursor.map { String($0[$0.index(after: hash)...]) } }
+    }
+
+    /// Where the "#" of a room being linked to is: at the start of a word, with no space after.
+    private var roomStart: String.Index? {
+        guard let typed = typedBeforeCursor, let hash = typed.lastIndex(of: "#") else { return nil }
+        if hash > typed.startIndex, !typed[typed.index(before: hash)].isWhitespace { return nil }
+        let query = typed[typed.index(after: hash)...]
+        return query.isEmpty || query.contains(where: \.isWhitespace) ? nil : hash
+    }
+
+    /// People for an "@", or rooms for a "#".
     private var suggestions: [MentionCandidate] {
+        if roomQuery != nil { return roomSuggestions }
         guard let query = mentionQuery, "@" + query != dismissedQuery else { return [] }
         let needle = query.lowercased()
         var starts: [MentionCandidate] = []
@@ -1968,6 +1984,32 @@ struct TimelineView: View {
             }
         }
         return Array((starts + contains).prefix(6))
+    }
+
+    /// The rooms (not direct chats, nor spaces) this account is in whose name or address
+    /// starts with what's typed after a "#", or has a word that does; the most recently
+    /// active first.
+    private var roomSuggestions: [MentionCandidate] {
+        guard let query = roomQuery, "#" + query != dismissedQuery, let account else { return [] }
+        let needle = query.lowercased()
+        let server = timeline.ownUserID.matrixServer
+        var starts: [RoomSummary] = []
+        var words: [RoomSummary] = []
+        for room in account.allRooms where !room.isDirect && !room.isSpace && !room.isInvite {
+            let name = room.name.lowercased()
+            let address = room.alias.map { $0.dropFirst().lowercased() } ?? ""
+            if name.hasPrefix(needle) || address.hasPrefix(needle) {
+                starts.append(room)
+            } else if name.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains(where: { $0.hasPrefix(needle) }) {
+                words.append(room)
+            }
+        }
+        let recent: (RoomSummary, RoomSummary) -> Bool = { ($0.timestamp ?? .distantPast) > ($1.timestamp ?? .distantPast) }
+        return (starts.sorted(by: recent) + words.sorted(by: recent)).prefix(6).map { room in
+            MentionCandidate(id: room.id, name: room.name, avatarURL: room.avatarURL,
+                             link: RoomLink.target(alias: room.alias, roomID: room.id, server: server),
+                             address: room.alias)
+        }
     }
 
     private func moveSuggestion(_ step: Int) -> KeyPress.Result {
@@ -2010,8 +2052,8 @@ struct TimelineView: View {
     }
 
     private func pick(_ candidate: MentionCandidate) {
-        guard let at = mentionStart, let typed = typedBeforeCursor else { return }
-        let mention = ComposedMention(candidate, contactName: candidate.isRoom ? nil : timeline.contactName(candidate.id))
+        guard let at = candidate.isRoomLink ? roomStart : mentionStart, let typed = typedBeforeCursor else { return }
+        let mention = ComposedMention(candidate, contactName: candidate.isRoom || candidate.isRoomLink ? nil : timeline.contactName(candidate.id))
         // Followed by a space, unless one is already there: then the cursor goes past it.
         let spaced = typed.endIndex < draft.endIndex && draft[typed.endIndex] == " "
         replaceInDraft(NSRange(at..<typed.endIndex, in: draft), with: mention.label + (spaced ? "" : " "))
@@ -2049,19 +2091,21 @@ struct TimelineView: View {
         return !(before.isLetter || before.isNumber)
     }
 
-    /// The suggestions being typed for, as `dismissedQuery` keeps them: "@name" or ":name".
+    /// The suggestions being typed for, as `dismissedQuery` keeps them: "@name", "#room" or
+    /// ":name".
     private var activeQuery: String? {
-        mentionQuery.map { "@" + $0 } ?? emojiQuery.map { ":" + $0 } ?? commandQuery.map { "/" + $0 }
+        roomQuery.map { "#" + $0 } ?? mentionQuery.map { "@" + $0 } ?? emojiQuery.map { ":" + $0 }
+            ?? commandQuery.map { "/" + $0 }
     }
 
     /// Emoji for a name typed after a ":": Unicode's, and the custom ones to write with here.
     private var emojiSuggestions: [EmojiChoice] {
-        guard mentionQuery == nil, let query = emojiQuery, ":" + query != dismissedQuery else { return [] }
+        guard mentionQuery == nil, roomQuery == nil, let query = emojiQuery, ":" + query != dismissedQuery else { return [] }
         return EmojiChoice.suggestions(for: query, custom: timeline.emoticons(), limit: 6)
     }
 
-    /// How many suggestions are showing: people for an "@", emoji for a ":", or commands for a
-    /// "/" at the start.
+    /// How many suggestions are showing: people for an "@", rooms for a "#", emoji for a ":", or
+    /// commands for a "/" at the start.
     private var suggestionCount: Int {
         let people = suggestions.count
         if people > 0 { return people }
@@ -3333,7 +3377,8 @@ private struct MessageView: View {
     private func styled(_ text: String) -> AttributedString {
         MessageFormatter.renderCached(text: text, html: message.html, mentionsRoom: message.mentionsRoom,
                                       ownUserID: timeline.ownUserID, names: timeline.nameVersion,
-                                      shownSpoilers: shownSpoilers, name: timeline.knownName(for:))
+                                      shownSpoilers: shownSpoilers, name: timeline.knownName(for:),
+                                      roomName: timeline.roomName)
     }
 
     /// Whether this is a message of nothing but a few emoji, drawn large.
@@ -3354,11 +3399,16 @@ private struct MessageView: View {
         Text(message.isEdited ? " (edited)" : "").font(.caption).foregroundStyle(.secondary)
     }
 
-    /// The message's content. A click on a spoiler shows it; other links open as LinkPolicy says.
-    /// For VoiceOver, whose press on a link doesn't come as a click, Show Spoilers shows them all.
+    /// The message's content. A click on a spoiler shows it; on a room's link, opens the room
+    /// (or asks to join it); other links open as LinkPolicy says. For VoiceOver, whose press on
+    /// a link doesn't come as a click, Show Spoilers shows them all.
     private var bodyView: some View {
         bodyContent
             .environment(\.openURL, OpenURLAction { url in
+                if let room = RoomLink.target(of: url.absoluteString) {
+                    timeline.openRoomLink(room)
+                    return .handled
+                }
                 guard let spoiler = Spoiler.number(in: url) else { return LinkPolicy.open(url) }
                 shownSpoilers.insert(spoiler)
                 return .handled
@@ -3630,10 +3680,12 @@ private struct MentionSuggestions: View {
     let onPick: (MentionCandidate) -> Void
 
     private func title(of candidate: MentionCandidate) -> String {
-        candidate.isRoom ? "@room" : contactName(candidate.id) ?? candidate.name
+        if candidate.isRoomLink { return candidate.name }
+        return candidate.isRoom ? "@room" : contactName(candidate.id) ?? candidate.name
     }
 
     private func detail(of candidate: MentionCandidate) -> String {
+        if candidate.isRoomLink { return candidate.address ?? "" }
         if candidate.isRoom { return "Notify everyone in the room" }
         guard contactName(candidate.id) != nil else { return candidate.id }
         return "\(candidate.name) · \(candidate.id)"

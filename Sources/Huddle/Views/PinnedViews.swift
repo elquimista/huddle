@@ -193,6 +193,12 @@ struct PinnedListView: View {
                         }
                         .environment(\.messageContentWidth, contentWidth)
                         .environment(\.mediaLoader, account.media)
+                        // A room's link opens the room, or asks to join it, as in the conversation.
+                        .environment(\.openURL, OpenURLAction { url in
+                            guard let room = RoomLink.target(of: url.absoluteString) else { return LinkPolicy.open(url) }
+                            pins.openRoomLink(room)
+                            return .handled
+                        })
                     }
                     .onGeometryChange(for: CGFloat.self, of: { max($0.size.width - PinnedRow.margin * 2, 120) }) {
                         contentWidth = $0
@@ -346,7 +352,7 @@ private struct PinnedRow: View {
     private func styled(_ text: String) -> AttributedString {
         MessageFormatter.renderCached(text: text, html: message.html, mentionsRoom: message.mentionsRoom,
                                       ownUserID: pins.ownUserID, names: pins.nameVersion,
-                                      name: pins.knownName(for:))
+                                      name: pins.knownName(for:), roomName: pins.roomName)
     }
 
     private func caption(_ caption: String?) -> some View {

@@ -19,7 +19,7 @@ final class ComposerFormat {
     /// Takes ⌘I in a message field (`register`).
     @ObservationIgnored private var italicKey: Any?
 
-    enum Style { case bold, italic, strikethrough, code, codeBlock, link, heading, quote, bulletedList, numberedList }
+    enum Style { case bold, italic, strikethrough, spoiler, code, codeBlock, link, heading, quote, bulletedList, numberedList }
 
     func register(_ field: NSTextField) {
         if !fields.contains(field) { fields.add(field) }
@@ -77,6 +77,8 @@ final class ComposerFormat {
             let inWord = isWordCharacter(before: range.location, in: text) || isWordCharacter(at: NSMaxRange(range), in: text)
             edit = underscores.removes ? underscores : stars.removes || inWord ? stars : underscores
         case .strikethrough: edit = toggle("~", count: 2, range: range, in: text)
+        // Hidden until clicked: "||" round it (MentionComposer's InlineSpoilers).
+        case .spoiler: edit = toggle("|", count: 2, range: range, in: text)
         case .code:
             edit = text.substring(with: range).contains("\n") ? codeBlock(range: range, in: text)
                 : toggle("`", count: 1, range: range, in: text)
@@ -403,7 +405,7 @@ final class ComposerFormat {
 
     /// Whether `location` is in code: in a fenced block, or after an odd number of backticks on
     /// its line.
-    static func isInCode(_ location: Int, in text: NSString) -> Bool {
+    nonisolated static func isInCode(_ location: Int, in text: NSString) -> Bool {
         let current = line(at: location, in: text)
         if isInCodeBlock(current.location, in: text) { return true }
         let before = text.substring(with: NSRange(location: current.location, length: location - current.location))
@@ -412,7 +414,7 @@ final class ComposerFormat {
 
     /// Whether the line starting at `location` is inside a fenced block of code (```), whose
     /// lines are only what they say.
-    private static func isInCodeBlock(_ location: Int, in text: NSString) -> Bool {
+    nonisolated private static func isInCodeBlock(_ location: Int, in text: NSString) -> Bool {
         var inside = false
         for line in text.substring(to: location).split(separator: "\n", omittingEmptySubsequences: false).dropLast() {
             let bare = line.drop { $0 == ">" || $0 == " " }
@@ -422,7 +424,7 @@ final class ComposerFormat {
     }
 
     /// The line `location` is on, without its line break.
-    private static func line(at location: Int, in text: NSString) -> NSRange {
+    nonisolated private static func line(at location: Int, in text: NSString) -> NSRange {
         var start = 0, end = 0, contentsEnd = 0
         text.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: location, length: 0))
         return NSRange(location: start, length: contentsEnd - start)

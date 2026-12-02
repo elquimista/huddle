@@ -861,6 +861,11 @@ final class RoomTimeline {
     /// Reads your own sets again (the room's own come as they change), as the reaction picker
     /// opens or an emoji's name is begun.
     @ObservationIgnored var refreshEmoticons: () -> Void = {}
+    /// The name of a room linked to in a message ("#room:server" or its ID), if this account is
+    /// in it: its pill says it (RoomLinks.swift).
+    @ObservationIgnored var roomName: (String) -> String? = { _ in nil }
+    /// Opens the room a link clicked goes to, or asks whether to join it.
+    @ObservationIgnored var openRoomLink: (String) -> Void = { _ in }
 
     /// The user's names for people changed: everything naming them, drawn again.
     func namesChanged() {

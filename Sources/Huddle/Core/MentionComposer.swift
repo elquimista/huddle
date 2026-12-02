@@ -1,16 +1,23 @@
 import Foundation
 import MatrixRustSDK
 
-/// Someone who can be mentioned, or the whole room.
+/// Someone who can be mentioned, or the whole room; or (after a "#") a room to link to.
 struct MentionCandidate: Identifiable, Equatable {
     static let room = MentionCandidate(id: "@room", name: "room", avatarURL: nil)
 
-    /// The user ID, or "@room".
+    /// The user ID, "@room", or a room's ID.
     let id: String
     let name: String
     let avatarURL: String?
+    /// For a room to link to: where its link goes (`RoomLink.target`), and its address to show,
+    /// if it has one.
+    var link: String? = nil
+    var address: String? = nil
 
+    /// "@room": everyone in this room.
     var isRoom: Bool { id == "@room" }
+    /// A room to link to ("#").
+    var isRoomLink: Bool { link != nil }
 }
 
 /// A mention picked from the suggestions while writing. It counts only if its label is still
@@ -22,18 +29,24 @@ struct ComposedMention: Equatable {
     /// Nil for "@room".
     let userID: String?
     /// The person's name in the room, which is what's sent: the user's own name for them is
-    /// theirs alone. Nil for "@room".
+    /// theirs alone. Nil for "@room". For a room linked to, its name.
     var name: String? = nil
+    /// For a room linked to ("#General"): where its link goes (`RoomLink.target`).
+    var roomLink: String? = nil
 
-    init(label: String, userID: String?, name: String? = nil) {
+    init(label: String, userID: String?, name: String? = nil, roomLink: String? = nil) {
         self.label = label
         self.userID = userID
         self.name = name
+        self.roomLink = roomLink
     }
 
-    /// Someone picked from the suggestions, shown by the user's name for them if there is one.
+    /// Someone picked from the suggestions, shown by the user's name for them if there is one;
+    /// or a room, by its name after a "#".
     init(_ candidate: MentionCandidate, contactName: String?) {
-        if candidate.isRoom {
+        if let link = candidate.link {
+            self.init(label: "#" + candidate.name, userID: nil, name: candidate.name, roomLink: link)
+        } else if candidate.isRoom {
             self.init(label: "@room", userID: nil)
         } else {
             self.init(label: "@" + (contactName ?? candidate.name), userID: candidate.id, name: candidate.name)
@@ -85,13 +98,24 @@ enum MentionComposer {
     /// named reads by that name, as they would have been picked; the name sent stays theirs.
     static func draft(body: String, html: String?, mentionsRoom: Bool,
                       contactName: (String) -> String? = { _ in nil }) -> (text: String, mentions: [ComposedMention]) {
-        var text = body
+        // Spoilers first, back as typed: the mentions in them are then found as the rest are.
+        var text = html.map { InlineSpoilers.restore(in: body, from: $0) } ?? body
         var mentions: [ComposedMention] = []
         if let html {
             let pattern = #/<a\s+href="([^"]*)"\s*>([^<]*)<\/a>/#
             var cursor = text.startIndex
             for match in html.matches(of: pattern) {
                 let href = String(match.output.1).removingPercentEncoding ?? String(match.output.1)
+                // A room linked to: its "#Name" as sent.
+                if let link = RoomLink.target(of: href) {
+                    let shown = decodeEntities(String(match.output.2))
+                    guard shown.hasPrefix("#"), shown.count > 1,
+                          let found = text.range(of: shown, range: cursor..<text.endIndex) else { continue }
+                    cursor = found.upperBound
+                    let mention = ComposedMention(label: shown, userID: nil, name: String(shown.dropFirst()), roomLink: link)
+                    if !mentions.contains(mention) { mentions.append(mention) }
+                    continue
+                }
                 guard let range = href.range(of: "matrix.to/#/@") else { continue }
                 let userID = String(href[href.index(before: range.upperBound)...])
                     .split(separator: "?").first.map(String.init) ?? ""
@@ -125,8 +149,23 @@ enum MentionComposer {
     /// mention by name; HTML if formatting (Markdown), a mention or a custom emoji (its
     /// ":name:", typed for one of `emoticons`) calls for it; and who is mentioned.
     static func parts(for text: String, mentions: [ComposedMention], emoticons: Emoticons = .none) -> Parts {
+        if let withSpoilers = spoilerParts(of: text, mentions: mentions, emoticons: emoticons) { return withSpoilers }
+        return parts(for: text, mentions: mentions, emoticons: emoticons, spoilers: false)
+    }
+
+    /// With the spoilers marked `||like this||` hidden: nil if there are none, or none that make
+    /// whole HTML (one opening in bold and closing after it), which then stay as typed.
+    private static func spoilerParts(of text: String, mentions: [ComposedMention], emoticons: Emoticons) -> Parts? {
+        guard text.contains("||") else { return nil }
+        let parts = parts(for: text, mentions: mentions, emoticons: emoticons, spoilers: true)
+        guard let html = parts.html, html.contains("<span data-mx-spoiler>"), InlineSpoilers.isWhole(html) else { return nil }
+        return parts
+    }
+
+    private static func parts(for text: String, mentions: [ComposedMention], emoticons: Emoticons,
+                              spoilers: Bool) -> Parts {
         /// What each token in the Markdown stands for.
-        enum Token { case mention(ComposedMention), emoticon(Emoticon) }
+        enum Token { case mention(ComposedMention), emoticon(Emoticon), spoilerOpen, spoilerClose }
         var tokens: [Token] = []
         var plain = ""
         // The text to read as Markdown: each mention and custom emoji a token, which nothing in
@@ -151,6 +190,17 @@ enum MentionComposer {
                 markdown += MarkdownHTML.token(tokens.count - 1)
             }
         }
+        if spoilers {
+            // Each pair of "||" outside code, a spoiler's ends; plain text says only that it's
+            // there, as a whole message's does (/spoiler).
+            for range in InlineSpoilers.pairs(in: markdown).reversed() {
+                tokens.append(.spoilerClose)
+                markdown.replaceSubrange(range.close, with: MarkdownHTML.token(tokens.count - 1))
+                tokens.append(.spoilerOpen)
+                markdown.replaceSubrange(range.open, with: MarkdownHTML.token(tokens.count - 1))
+            }
+            plain = InlineSpoilers.hidden(plain)
+        }
         var userIDs: [String] = []
         var mentionsRoom = false
         let html = MarkdownHTML.html(from: markdown) { number, literal in
@@ -158,9 +208,14 @@ enum MentionComposer {
             let mention: ComposedMention
             switch tokens[number] {
             case .emoticon(let emoticon): return literal ? escape(emoticon.code) : emoticon.html
+            case .spoilerOpen: return literal ? "||" : "<span data-mx-spoiler>"
+            case .spoilerClose: return literal ? "||" : "</span>"
             case .mention(let found): mention = found
             }
             guard !literal else { return escape(mention.label) }
+            if let link = mention.roomLink {
+                return "<a href=\"\(RoomLink.url(for: link))\">\(escape(mention.label))</a>"
+            }
             guard let userID = mention.userID else {
                 mentionsRoom = true
                 return "@room"
@@ -186,6 +241,7 @@ enum MentionComposer {
         var html = ""
         var userIDs: [String] = []
         var mentionsRoom = false
+        var linksRooms = false
         for piece in pieces(of: text, mentions: mentions) {
             switch piece {
             case .text(let run):
@@ -193,6 +249,11 @@ enum MentionComposer {
                 html += escape(run).replacingOccurrences(of: "\n", with: "<br>")
             case .mention(let mention):
                 plain += sentName(of: mention)
+                if let link = mention.roomLink {
+                    linksRooms = true
+                    html += "<a href=\"\(RoomLink.url(for: link))\">\(escape(mention.label))</a>"
+                    continue
+                }
                 guard let userID = mention.userID else {
                     mentionsRoom = true
                     html += "@room"
@@ -202,7 +263,9 @@ enum MentionComposer {
                 html += "<a href=\"https://matrix.to/#/\(userID)\">\(escape(sentName(of: mention)))</a>"
             }
         }
-        guard !userIDs.isEmpty || mentionsRoom else { return (plain, nil, nil) }
+        guard !userIDs.isEmpty || mentionsRoom else {
+            return (plain, linksRooms ? html : nil, nil)
+        }
         return (plain, html, Mentions(userIds: userIDs, room: mentionsRoom))
     }
 
@@ -247,7 +310,7 @@ enum MentionComposer {
         var run = ""
         var index = text.startIndex
         while index < text.endIndex {
-            if text[index] == "@", let mention = used.first(where: { text[index...].hasPrefix($0.label) }) {
+            if text[index] == "@" || text[index] == "#", let mention = used.first(where: { text[index...].hasPrefix($0.label) }) {
                 if !run.isEmpty { pieces.append(.text(run)) }
                 run = ""
                 pieces.append(.mention(mention))
@@ -261,10 +324,107 @@ enum MentionComposer {
         return pieces
     }
 
-    /// How a mention reads in what's sent: the person's name in the room, or "@room".
+    /// How a mention reads in what's sent: the person's name in the room, "@room", or a room's
+    /// "#Name".
     private static func sentName(of mention: ComposedMention) -> String {
-        mention.userID == nil ? "@room" : mention.name ?? String(mention.label.dropFirst())
+        if mention.roomLink != nil { return mention.label }
+        return mention.userID == nil ? "@room" : mention.name ?? String(mention.label.dropFirst())
     }
 
     private static func escape(_ text: String) -> String { MarkdownHTML.escape(text) }
 }
+
+/// Spoilers within a message, marked `||like this||` as in Discord and Cinny: sent as
+/// `<span data-mx-spoiler>`, which Element and Huddle hide until clicked.
+enum InlineSpoilers {
+    /// The pairs of "||" in `text` that mark spoilers: each opening with the next closing it, in
+    /// the same paragraph, with something but space between, neither in code.
+    static func pairs(in text: String) -> [(open: Range<String.Index>, close: Range<String.Index>)] {
+        let ns = text as NSString
+        var marks: [Range<String.Index>] = []
+        var search = text.startIndex..<text.endIndex
+        while let found = text.range(of: "||", range: search) {
+            let location = NSRange(found, in: text).location
+            if !ComposerFormat.isInCode(location, in: ns) { marks.append(found) }
+            // "|||": the first two, then on past them.
+            search = found.upperBound..<text.endIndex
+        }
+        var pairs: [(open: Range<String.Index>, close: Range<String.Index>)] = []
+        var index = 0
+        while index + 1 < marks.count {
+            let open = marks[index], close = marks[index + 1]
+            let inside = text[open.upperBound..<close.lowerBound]
+            if inside.contains("\n\n") || inside.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                index += 1
+                continue
+            }
+            pairs.append((open, close))
+            index += 2
+        }
+        return pairs
+    }
+
+    /// Plain text with each spoiler said to be there, and what it hides left out: what alerts,
+    /// previews and apps without HTML show.
+    static func hidden(_ text: String) -> String {
+        var result = text
+        for pair in pairs(in: text).reversed() {
+            result.replaceSubrange(pair.open.lowerBound..<pair.close.upperBound, with: "[Spoiler]")
+        }
+        return result
+    }
+
+    /// Whether each spoiler in `html` holds whole elements, opened and closed within it: not
+    /// one begun in bold and ended after it, which no app could show as meant.
+    static func isWhole(_ html: String) -> Bool {
+        var remaining = html[...]
+        while let open = remaining.range(of: "<span data-mx-spoiler>") {
+            var depth = 0
+            var position = open.upperBound
+            var closed = false
+            while let tag = remaining[position...].range(of: #"<(/?)([a-zA-Z][a-zA-Z0-9]*)[^>]*?(/?)>"#, options: .regularExpression) {
+                let text = remaining[tag]
+                let isClosing = text.hasPrefix("</")
+                let isVoid = text.hasSuffix("/>") || ["<br", "<img", "<hr"].contains { text.lowercased().hasPrefix($0) }
+                position = tag.upperBound
+                if isVoid { continue }
+                if isClosing {
+                    if depth == 0 {
+                        guard text.lowercased() == "</span>" else { return false }
+                        closed = true
+                        break
+                    }
+                    depth -= 1
+                } else {
+                    depth += 1
+                }
+            }
+            guard closed else { return false }
+            remaining = remaining[position...]
+        }
+        return true
+    }
+
+    /// A message's spoilers back as typed, for editing it: each "[Spoiler]" in its plain text,
+    /// in order, the text of the spoiler in its HTML, between "||"s, its bold, italics,
+    /// strikethrough and code as Markdown again.
+    static func restore(in text: String, from html: String) -> String {
+        guard html.contains("data-mx-spoiler"), text.contains("[Spoiler]") else { return text }
+        var result = text
+        var cursor = result.startIndex
+        for match in html.matches(of: #/<span[^>]*data-mx-spoiler[^>]*>(.*?)<\/span>/#.dotMatchesNewlines()) {
+            var inner = String(match.output.1)
+            for (tags, mark) in [("strong|b", "**"), ("em|i", "*"), ("del|s|strike", "~~"), ("code", "`")] {
+                inner = inner.replacingOccurrences(of: "</?(?:\(tags))>", with: mark, options: [.regularExpression, .caseInsensitive])
+            }
+            let shown = MessageFormatter.plainText(text: "", formatted: FormattedBody(format: .html, body: inner))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !shown.isEmpty, let found = result.range(of: "[Spoiler]", range: cursor..<result.endIndex) else { continue }
+            let replacement = "||" + shown + "||"
+            result.replaceSubrange(found, with: replacement)
+            cursor = result.index(found.lowerBound, offsetBy: replacement.count)
+        }
+        return result
+    }
+}
+

@@ -252,7 +252,7 @@ enum MarkdownHTML {
                    let end = text[index...].firstIndex(of: MarkdownHTML.tokenEnd),
                    let number = Int(text[text.index(after: index)..<end]) {
                     let shown = mention(number, literal)
-                    if shown.contains("<a ") || shown.contains("<img ") { formatted = true }
+                    if shown.contains("<a ") || shown.contains("<img ") || shown.contains("<span ") { formatted = true }
                     result += shown
                     index = text.index(after: end)
                 } else {
