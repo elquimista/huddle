@@ -142,6 +142,9 @@ final class AccountSession: Identifiable {
     /// Rooms whose setting is being changed, and how many changes have been made so far.
     @ObservationIgnored var notificationWrites: [String: Int] = [:]
     @ObservationIgnored var notificationChanges = 0
+    /// The sticker push rules being put in step, and the changes last made (StickerPushRules.swift).
+    @ObservationIgnored var isKeepingStickerRules = false
+    @ObservationIgnored var stickerRuleChangesMade: [StickerPushRules.Change] = []
     /// The account's own sections, by tag, and the order of People, Rooms and them, as Element
     /// keeps them (RoomSections.swift).
     var sectionData: [String: CustomSection] = [:] {
@@ -552,7 +555,10 @@ final class AccountSession: Identifiable {
             await startSpaces()
             await followIgnoredPeople()
             sectionsTask = Task { [weak self] in await self?.followSections() }
-            Task { [weak self] in await self?.loadNotificationModes() }
+            Task { [weak self] in
+                await self?.loadNotificationModes()
+                await self?.keepStickerRulesInStep()
+            }
             let loading = try roomList.loadingState(listener: RoomListLoadingListener { [weak self] state in
                 Task { @MainActor in self?.hasLoadedRooms = state != .notLoaded }
             })

@@ -11,9 +11,13 @@ extension AccountSession {
         if let task = notificationSettingsTask { return await task.value }
         let task = Task { @MainActor [client] in
             let settings = await client.getNotificationSettings()
-            // Changed by another app, or by this one: read them again.
+            // Changed by another app, or by this one: read them again, and have stickers notify
+            // as messages now do.
             settings.setDelegate(delegate: NotificationSettingsChanges { [weak self] in
-                Task { @MainActor in await self?.loadNotificationModes() }
+                Task { @MainActor in
+                    await self?.loadNotificationModes()
+                    await self?.keepStickerRulesInStep()
+                }
             })
             return settings
         }
