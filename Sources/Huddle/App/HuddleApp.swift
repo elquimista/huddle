@@ -57,9 +57,6 @@ struct HuddleApp: App {
                     .disabled(account == nil || account?.sheet != nil)
                 Button("New Section…") { account?.asksForNewSection = true }
                     .disabled(account == nil || account?.sheet != nil)
-                Divider()
-                Button("Add Account…") { store.isAddingAccount = true }
-                    .keyboardShortcut("n", modifiers: [.command, .shift])
             } }
             CommandGroup(after: .pasteboard) { WithPerceptionTracking {
                 let account = store.selected
@@ -128,73 +125,62 @@ struct HuddleApp: App {
             // There is no help book: no Huddle Help item that only says so. The Help menu keeps
             // its search of the menus.
             CommandGroup(replacing: .help) {}
-            // Moving around: rooms, spaces, accounts, and the way back. Paused while something is
-            // over the conversation, which has keys of its own.
-            CommandMenu("Go") { WithPerceptionTracking {
-                let account = store.selected
-                let paused = store.navigationPaused
-                let history = RoomHistory.shared
-                Button("Go to Room…") { store.isGoingToRoom.toggle() }
-                    .keyboardShortcut("k", modifiers: .command)
-                    .disabled(store.accounts.isEmpty || (paused && !store.isGoingToRoom))
-                // The messages you asked to be reminded of (Remind Me About This).
-                Button("Reminders…") { account?.sheet = .reminders }
-                    .keyboardShortcut("l", modifiers: [.command, .shift])
-                    .disabled(account == nil || account?.sheet != nil || paused)
-                Divider()
-                Button("Back") { history.go(-1) }
-                    .keyboardShortcut("[", modifiers: .command)
-                    .disabled(!history.canGoBack || paused)
-                Button("Forward") { history.go(1) }
-                    .keyboardShortcut("]", modifiers: .command)
-                    .disabled(!history.canGoForward || paused)
-                Divider()
-                // As Element goes from room to room.
-                Button("Next Room") { account?.showRoom(step: 1) }
-                    .keyboardShortcut(.downArrow, modifiers: .option)
-                    .disabled(account == nil || paused)
-                Button("Previous Room") { account?.showRoom(step: -1) }
-                    .keyboardShortcut(.upArrow, modifiers: .option)
-                    .disabled(account == nil || paused)
-                Button("Next Unread Room") { account?.showRoom(step: 1, unreadOnly: true) }
-                    .keyboardShortcut(.downArrow, modifiers: [.command, .option])
-                    .disabled(!(account?.hasUnreadRooms ?? false) || paused)
-                Button("Previous Unread Room") { account?.showRoom(step: -1, unreadOnly: true) }
-                    .keyboardShortcut(.upArrow, modifiers: [.command, .option])
-                    .disabled(!(account?.hasUnreadRooms ?? false) || paused)
-                if let account {
+            // Grouped, as the menu bar takes ten parts at most.
+            Group {
+                // Moving around: rooms, spaces, and the way back. Paused while something is over the
+                // conversation, which has keys of its own.
+                CommandMenu("Go") { WithPerceptionTracking {
+                    let account = store.selected
+                    let paused = store.navigationPaused
+                    let history = RoomHistory.shared
+                    Button("Go to Room…") { store.isGoingToRoom.toggle() }
+                        .keyboardShortcut("k", modifiers: .command)
+                        .disabled(store.accounts.isEmpty || (paused && !store.isGoingToRoom))
+                    // The messages you asked to be reminded of (Remind Me About This).
+                    Button("Reminders…") { account?.sheet = .reminders }
+                        .keyboardShortcut("l", modifiers: [.command, .shift])
+                        .disabled(account == nil || account?.sheet != nil || paused)
                     Divider()
-                    // Home and the account's spaces, as the rail has them: ⌘1 to ⌘9 (RailShortcut).
-                    Toggle("Home", isOn: Binding(get: { account.selectedSpaceID == nil },
-                                                 set: { _ in account.choose(inRail: .home) }))
-                        .keyboardShortcut(RailShortcut.home)
-                        .disabled(paused)
-                    ForEach(Array(account.spaces.enumerated()), id: \.element.roomId) { index, space in WithPerceptionTracking {
-                        Toggle(space.shownName, isOn: Binding(
-                            get: { account.selectedSpaceID == space.roomId },
-                            set: { _ in account.choose(inRail: .space(space.roomId)) }))
-                            .keyboardShortcut(RailShortcut.space(at: index))
+                    Button("Back") { history.go(-1) }
+                        .keyboardShortcut("[", modifiers: .command)
+                        .disabled(!history.canGoBack || paused)
+                    Button("Forward") { history.go(1) }
+                        .keyboardShortcut("]", modifiers: .command)
+                        .disabled(!history.canGoForward || paused)
+                    Divider()
+                    // As Element goes from room to room.
+                    Button("Next Room") { account?.showRoom(step: 1) }
+                        .keyboardShortcut(.downArrow, modifiers: .option)
+                        .disabled(account == nil || paused)
+                    Button("Previous Room") { account?.showRoom(step: -1) }
+                        .keyboardShortcut(.upArrow, modifiers: .option)
+                        .disabled(account == nil || paused)
+                    Button("Next Unread Room") { account?.showRoom(step: 1, unreadOnly: true) }
+                        .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                        .disabled(!(account?.hasUnreadRooms ?? false) || paused)
+                    Button("Previous Unread Room") { account?.showRoom(step: -1, unreadOnly: true) }
+                        .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                        .disabled(!(account?.hasUnreadRooms ?? false) || paused)
+                    if let account {
+                        Divider()
+                        // Home and the account's spaces, as the rail has them: ⌘1 to ⌘9 (RailShortcut).
+                        Toggle("Home", isOn: Binding(get: { account.selectedSpaceID == nil },
+                                                     set: { _ in account.choose(inRail: .home) }))
+                            .keyboardShortcut(RailShortcut.home)
                             .disabled(paused)
-                    } }
-                }
-                Divider()
-                // Round the accounts; with two, back and forth. ⌥⌘→ and ⌥⌘← too (NavigationKeys).
-                Button("Next Account") { store.selectAccount(step: 1) }
-                    .keyboardShortcut(.tab, modifiers: .control)
-                    .disabled(store.accounts.count < 2 || paused)
-                Button("Previous Account") { store.selectAccount(step: -1) }
-                    .keyboardShortcut(.tab, modifiers: [.control, .shift])
-                    .disabled(store.accounts.count < 2 || paused)
-                // The one showing ticked; ⌃1 to ⌃9 for the first nine, and no shortcut after that
-                // (rather than all of the rest sharing one).
-                ForEach(Array(store.accounts.enumerated()), id: \.element.id) { index, account in WithPerceptionTracking {
-                    Toggle(account.displayName ?? account.userID, isOn: Binding(
-                        get: { store.selectedID == account.id }, set: { _ in store.selectedID = account.id }))
-                        .keyboardShortcut(index < 9 ? KeyboardShortcut(KeyEquivalent(Character("\(index + 1)")),
-                                                                       modifiers: .control) : nil)
-                        .disabled(paused)
+                        ForEach(Array(account.spaces.enumerated()), id: \.element.roomId) { index, space in WithPerceptionTracking {
+                            Toggle(space.shownName, isOn: Binding(
+                                get: { account.selectedSpaceID == space.roomId },
+                                set: { _ in account.choose(inRail: .space(space.roomId)) }))
+                                .keyboardShortcut(RailShortcut.space(at: index))
+                                .disabled(paused)
+                        } }
+                    }
                 } }
-            } }
+                CommandMenu("Account") {
+                    AccountCommands(store: store)
+                }
+            }
             CommandMenu("Room") { WithPerceptionTracking {
                 let account = store.selected
                 let roomID = account?.selectedRoomID
@@ -381,3 +367,68 @@ struct MainView: View {
         .detailTitlebarSeparatorHidden()
     } }
 }
+
+/// The Account menu: going between accounts and adding one, then the account showing's own
+/// items, as its menu in the title bar has them (AccountMenu), so each is in the menu bar too,
+/// where the Help menu's search finds it. Each opens in the main window, brought forward first.
+private struct AccountCommands: View {
+    let store: AccountStore
+
+    var body: some View { WithPerceptionTracking {
+        let paused = store.navigationPaused
+        // Round the accounts; with two, back and forth. ⌥⌘→ and ⌥⌘← too (NavigationKeys).
+        Button("Next Account") { store.selectAccount(step: 1) }
+            .keyboardShortcut(.tab, modifiers: .control)
+            .disabled(store.accounts.count < 2 || paused)
+        Button("Previous Account") { store.selectAccount(step: -1) }
+            .keyboardShortcut(.tab, modifiers: [.control, .shift])
+            .disabled(store.accounts.count < 2 || paused)
+        Divider()
+        // The one showing ticked; ⌃1 to ⌃9 for the first nine, and no shortcut after that
+        // (rather than all of the rest sharing one).
+        ForEach(Array(store.accounts.enumerated()), id: \.element.id) { index, account in WithPerceptionTracking {
+            Toggle(account.displayName ?? account.userID, isOn: Binding(
+                get: { store.selectedID == account.id }, set: { _ in store.selectedID = account.id }))
+                .keyboardShortcut(index < 9 ? KeyboardShortcut(KeyEquivalent(Character("\(index + 1)")),
+                                                               modifiers: .control) : nil)
+                .disabled(paused)
+        } }
+        Button("Add Account…") {
+            MainWindow.show()
+            store.isAddingAccount = true
+        }
+        .keyboardShortcut("n", modifiers: [.command, .shift])
+        .disabled(store.isAddingAccount)
+        if let account = store.selected {
+            Divider()
+            // Not over a sheet already open.
+            let busy = account.sheet != nil || store.isAddingAccount
+            let sections = AccountMenu.sections(for: account, actions: actions(for: account))
+            ForEach(Array(sections.enumerated()), id: \.offset) { index, section in
+                if index > 0 { Divider() }
+                ForEach(section) { item in
+                    Button(item.title, action: item.action)
+                        .disabled(!item.isEnabled || (busy && item.asks))
+                }
+            }
+        }
+    } }
+
+    private func actions(for account: AccountSession) -> AccountMenu.Actions {
+        let store = store
+        let show = { (sheet: AccountSheet) in
+            MainWindow.show()
+            account.sheet = sheet
+        }
+        return AccountMenu.Actions(
+            label: { MainWindow.show(); store.accountToLabel = account },
+            editProfile: { show(.profile) },
+            customEmoji: { show(.emojiSet) },
+            changePassword: { show(.changePassword) },
+            devices: { show(.devices) },
+            verify: { show(.verify) },
+            recoveryKey: { show(.recoveryKey) },
+            signOut: { MainWindow.show(); store.accountToSignOut = account })
+    }
+}
+

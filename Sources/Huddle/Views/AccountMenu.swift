@@ -7,13 +7,18 @@ struct AccountMenuItem: Identifiable {
     let title: String
     var isEnabled = true
     var isDestructive = false
+    /// Whether it asks something in the main window (a sheet, a question), which waits while
+    /// something else is asked there.
+    var asks = true
     let action: () -> Void
     var id: String { title }
 
-    init(_ title: String, isEnabled: Bool = true, isDestructive: Bool = false, action: @escaping () -> Void) {
+    init(_ title: String, isEnabled: Bool = true, isDestructive: Bool = false, asks: Bool = true,
+         action: @escaping () -> Void) {
         self.title = title
         self.isEnabled = isEnabled
         self.isDestructive = isDestructive
+        self.asks = asks
         self.action = action
     }
 }
@@ -46,7 +51,7 @@ enum AccountMenu {
                 : nil,
         ].compactMap { $0 }
         let sections: [[AccountMenuItem]] = [
-            [AccountMenuItem("Copy User ID") {
+            [AccountMenuItem("Copy User ID", asks: false) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(account.userID, forType: .string)
              },
@@ -54,7 +59,7 @@ enum AccountMenu {
             [AccountMenuItem("Edit Profile…", action: actions.editProfile),
              AccountMenuItem("Custom Emoji…", action: actions.customEmoji),
              account.signsInWithOAuth
-                ? AccountMenuItem("Manage Account…") { openAccountPage(of: account) }
+                ? AccountMenuItem("Manage Account…", asks: false) { openAccountPage(of: account) }
                 : AccountMenuItem("Change Password…", action: actions.changePassword),
              AccountMenuItem("Devices…", action: actions.devices)],
             security,

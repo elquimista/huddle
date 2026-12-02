@@ -9,8 +9,6 @@ struct AccountBar: View {
     /// The sidebar's width, which decides how many avatars fit beside the window controls.
     let sidebar: SidebarWidth
     @Environment(AccountStore.self) private var store
-    @State private var accountToSignOut: AccountSession?
-    @State private var accountToLabel: AccountSession?
 
     /// Room taken by the window controls and the sidebar button before the first avatar, and
     /// by the New Message button and the toolbar's own margin after the last. On the generous side: the toolbar hides an
@@ -42,6 +40,7 @@ struct AccountBar: View {
 
     var body: some View { WithPerceptionTracking {
         let split = split
+        @Perception.Bindable var store = store
         HStack(spacing: 0) {
             ForEach(split.shown, id: \.1.id) { index, account in WithPerceptionTracking {
                 AccountButton(account: account, isSelected: account.id == store.selected?.id, index: index,
@@ -57,17 +56,17 @@ struct AccountBar: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Accounts")
-        .accountLabelPrompt(for: $accountToLabel)
+        .accountLabelPrompt(for: $store.accountToLabel)
         .onAppear {
             if let name = DevHooks.labelPrompt, name.hasPrefix("bar/") {
-                accountToLabel = store.accounts.first { $0.userID.matrixLocalpart == name.dropFirst(4) }
+                store.accountToLabel = store.accounts.first { $0.userID.matrixLocalpart == name.dropFirst(4) }
             }
         }
-        .confirmationDialog("Sign out of \(accountToSignOut?.userID ?? "")?",
-                            isPresented: Binding(get: { accountToSignOut != nil },
-                                                 set: { if !$0 { accountToSignOut = nil } })) { WithPerceptionTracking {
+        .confirmationDialog("Sign out of \(store.accountToSignOut?.userID ?? "")?",
+                            isPresented: Binding(get: { store.accountToSignOut != nil },
+                                                 set: { if !$0 { store.accountToSignOut = nil } })) { WithPerceptionTracking {
             Button("Sign Out", role: .destructive) {
-                if let account = accountToSignOut {
+                if let account = store.accountToSignOut {
                     Task { await store.signOut(account) }
                 }
             }
@@ -86,14 +85,14 @@ extension AccountBar {
         let store = store
         let select = { store.selectedID = account.id }
         let actions = AccountMenu.Actions(
-            label: { accountToLabel = account },
+            label: { store.accountToLabel = account },
             editProfile: { select(); account.sheet = .profile },
             customEmoji: { select(); account.sheet = .emojiSet },
             changePassword: { select(); account.sheet = .changePassword },
             devices: { select(); account.sheet = .devices },
             verify: { select(); account.sheet = .verify },
             recoveryKey: { select(); account.sheet = .recoveryKey },
-            signOut: { accountToSignOut = account })
+            signOut: { store.accountToSignOut = account })
         return AccountMenu.sections(for: account, actions: actions, extras: [
             AccountMenuItem("Mark All as Read", isEnabled: account.hasUnreadRooms) { account.markAllRead() },
             AccountMenuItem("New Space…") { select(); account.sheet = .newSpace },
