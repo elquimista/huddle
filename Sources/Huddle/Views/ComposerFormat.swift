@@ -19,7 +19,7 @@ final class ComposerFormat {
     /// Takes ⌘I in a message field (`register`).
     @PerceptionIgnored private var italicKey: Any?
 
-    enum Style { case bold, italic, strikethrough, code, link, quote, bulletedList, numberedList }
+    enum Style { case bold, italic, strikethrough, code, codeBlock, link, heading, quote, bulletedList, numberedList }
 
     func register(_ field: NSTextField) {
         if !fields.contains(field) { fields.add(field) }
@@ -80,7 +80,9 @@ final class ComposerFormat {
         case .code:
             edit = text.substring(with: range).contains("\n") ? codeBlock(range: range, in: text)
                 : toggle("`", count: 1, range: range, in: text)
+        case .codeBlock: edit = fencedBlock(range: range, in: text)
         case .link: edit = link(range: range, in: text)
+        case .heading: edit = heading(range: range, in: text)
         case .quote, .bulletedList, .numberedList: edit = lines(style, range: range, in: text)
         }
         perform(edit, in: editor)
@@ -137,6 +139,76 @@ final class ComposerFormat {
         let start = range.location + (opens as NSString).length
         return Edit(range: range, replacement: opens + selected + closes,
                     selection: NSRange(location: start, length: range.length))
+    }
+
+    /// Code Block: the lines selected (the cursor's line, if nothing's selected and it has
+    /// anything on it) fenced, each fence on a line of its own; or, an empty block to type into.
+    /// Again on a block's lines, between their fences, it takes the fences off.
+    static func fencedBlock(range: NSRange, in text: NSString) -> Edit {
+        var touched = range
+        if touched.length > 0, isNewline(at: NSMaxRange(touched) - 1, in: text) { touched.length -= 1 }
+        let first = line(at: touched.location, in: text)
+        let last = line(at: NSMaxRange(touched), in: text)
+        let block = NSRange(location: first.location, length: NSMaxRange(last) - first.location)
+        // Fenced already: a fence just above, and just below.
+        if first.location > 0, NSMaxRange(last) < text.length {
+            let above = line(at: first.location - 1, in: text)
+            let below = line(at: NSMaxRange(last) + 1, in: text)
+            if text.substring(with: above).hasPrefix("```"), text.substring(with: below) == "```" {
+                let inner = text.substring(with: block)
+                let whole = NSRange(location: above.location, length: NSMaxRange(below) - above.location)
+                return Edit(range: whole, replacement: inner,
+                            selection: NSRange(location: above.location, length: (inner as NSString).length))
+            }
+        }
+        if block.length == 0 {
+            let opens = "```\n"
+            return Edit(range: block, replacement: opens + "\n```",
+                        selection: NSRange(location: block.location + (opens as NSString).length, length: 0))
+        }
+        return codeBlock(range: block, in: text)
+    }
+
+    /// Heading on the lines selected (the cursor's line, if nothing's selected): "# " before
+    /// each, in place of a heading of another size; or taken off, if each is a heading already.
+    /// Blank lines stay blank. After a quote's ">"s, as a quoted heading is written.
+    static func heading(range: NSRange, in text: NSString) -> Edit {
+        var touched = range
+        if touched.length > 0, isNewline(at: NSMaxRange(touched) - 1, in: text) { touched.length -= 1 }
+        let first = line(at: touched.location, in: text)
+        let last = line(at: NSMaxRange(touched), in: text)
+        let block = NSRange(location: first.location, length: NSMaxRange(last) - first.location)
+        let lines = text.substring(with: block).components(separatedBy: "\n")
+        func split(_ line: String) -> (quote: String, marks: Int, body: String) {
+            let quote = lineStart(of: line).quote
+            let rest = line.dropFirst(quote.count)
+            let hashes = rest.prefix { $0 == "#" }
+            let after = rest.dropFirst(hashes.count)
+            guard (1...6).contains(hashes.count), after.first == " " || after.isEmpty else {
+                return (quote, 0, String(rest))
+            }
+            return (quote, hashes.count, String(after.drop { $0 == " " }))
+        }
+        let parts = lines.map(split)
+        let considered = lines.indices.filter { !lines[$0].allSatisfy(\.isWhitespace) || lines.count == 1 }
+        let takesOff = considered.allSatisfy { parts[$0].marks > 0 }
+        let changed = lines.indices.map { index -> String in
+            guard considered.contains(index) else { return lines[index] }
+            let part = parts[index]
+            return takesOff ? part.quote + part.body : part.quote + "# " + part.body
+        }
+        let replacement = changed.joined(separator: "\n")
+        let selection: NSRange
+        if range.length == 0 {
+            // The cursor stays in the text it was in.
+            let moved = (changed[0] as NSString).length - (lines[0] as NSString).length
+            let floor = takesOff ? (parts[0].quote as NSString).length : (parts[0].quote as NSString).length + 2
+            let offset = max(floor, range.location - block.location + moved)
+            selection = NSRange(location: block.location + min(offset, (changed[0] as NSString).length), length: 0)
+        } else {
+            selection = NSRange(location: block.location, length: (replacement as NSString).length)
+        }
+        return Edit(range: block, replacement: replacement, selection: selection)
     }
 
     /// The selection as a link's text. To a web address on the clipboard, if there is one;
