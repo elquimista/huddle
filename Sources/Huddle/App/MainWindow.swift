@@ -126,6 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Notifier.shared.attach()
         // Before any window is drawn, so none shows in the Mac's appearance first.
         AppAppearance.apply()
+        RoomListFilter.adoptOldSetting()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
