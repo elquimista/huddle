@@ -204,7 +204,9 @@ final class AccountSession: Identifiable {
             guard selectedRoomID != oldValue else { return }
             // The room left: its row says what was being written there.
             if let oldValue { refreshDraftPreview(forRoom: oldValue) }
-            // A filter on: the room left, read now, goes; the one opened stays.
+            // A filter on: the room left, read now, goes; the one opened stays while it's read,
+            // if the filter kept it as it was opened.
+            keptInFilter = roomMatchingFilter(selectedRoomID)
             if roomFilter != .all { rebuildSections() }
             forgetUnshownReturns()
             // From the click in the rail, when the room came with a space.
@@ -292,11 +294,24 @@ final class AccountSession: Identifiable {
         didSet { if searchText != oldValue { rebuildSections() } }
     }
     /// Which rooms are listed (the list's chips, View ▸ Show Only Unread Rooms or Mentions): all,
-    /// those with news, as Mail filters by unread, or those mentioning you; the one open too,
-    /// until it's left, so it doesn't go as it's read. A search finds any room all the same.
-    /// The Mac's choice, which the list hands each account it shows.
+    /// those with news, as Mail filters by unread, or those mentioning you. A search finds any
+    /// room all the same. The Mac's choice, which the list hands each account it shows.
     var roomFilter = RoomListFilter.all {
-        didSet { if roomFilter != oldValue { rebuildSections() } }
+        didSet {
+            guard roomFilter != oldValue else { return }
+            keptInFilter = roomMatchingFilter(selectedRoomID)
+            rebuildSections()
+        }
+    }
+    /// The room open, still listed by the filter once it's read, until it's left, so it doesn't
+    /// go from under the reader: one the filter kept as it was opened, or as the filter was
+    /// chosen. A room it never kept isn't listed for being open.
+    @PerceptionIgnored private var keptInFilter: String?
+
+    /// `roomID`, if the filter keeps that room now.
+    private func roomMatchingFilter(_ roomID: String?) -> String? {
+        guard let roomID, let room = allRooms.first(where: { $0.id == roomID }), roomFilter.keeps(room) else { return nil }
+        return roomID
     }
     /// How each section's rooms are ordered (View ▸ Sort Rooms By): the Mac's choice, which the
     /// list hands each account it shows.
@@ -713,10 +728,13 @@ final class AccountSession: Identifiable {
         let listed = roomIDs(listedIn: selectedSpaceID)
         let query = searchText.trimmingCharacters(in: .whitespaces)
         let filter = activeFilter
+        // The room open, matching the filter now (its summary come since it was opened, at
+        // launch): kept from here on, until it's left.
+        if keptInFilter == nil { keptInFilter = roomMatchingFilter(selectedRoomID) }
         var buckets: [String: [RoomSummary]] = [:]
         var elsewhere: [RoomSummary] = []
         for room in allRooms where !room.isSpace {
-            if !filter.keeps(room), room.id != selectedRoomID { continue }
+            if !filter.keeps(room), room.id != keptInFilter { continue }
             if !query.isEmpty, room.name.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) == nil {
                 continue
             }
