@@ -141,6 +141,8 @@ struct HuddleApp: App {
                     RoomFilterToggle(filter: .unread, title: "Show Only Unread Rooms")
                         .keyboardShortcut("u", modifiers: [.command, .option])
                     RoomFilterToggle(filter: .mentions, title: "Show Only Mentions")
+                    // Element's, for the account showing, kept with it.
+                    SectionSwitches(account: store.selected)
                     RoomSortPicker()
                 }
                 // Moving around: rooms, spaces, and the way back. Paused while something is over the
