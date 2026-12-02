@@ -25,6 +25,10 @@ final class AccountStore {
     var isAddingAccount = false
     /// Go ▸ Go to Room… (⌘K) is open.
     var isGoingToRoom = false
+    /// An account to ask a label for, or to ask about signing out of: asked in the main window
+    /// (AccountBar), from its menu there or the Account menu.
+    var accountToLabel: AccountSession?
+    var accountToSignOut: AccountSession?
 
     /// Whether the keys that move around (Go menu) wait: while something is over the
     /// conversation, which has its own keys (a sheet, the picture viewer, Go to Room itself).
