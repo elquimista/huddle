@@ -631,7 +631,7 @@ private struct PrivacySettingsTab: View {
             Section {
                 Toggle(isOn: $sharesPresence) {
                     Text("Show when I’m online")
-                    Text("Lets people in your direct chats see when you’re online.")
+                    Text("Lets people in your rooms see when you’re online.")
                 }
                 TypingSharingRows(accounts: store.accounts)
             } footer: {
