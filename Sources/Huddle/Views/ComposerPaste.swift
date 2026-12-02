@@ -82,6 +82,10 @@ final class PasteAndMatchStyle: NSObject, NSMenuItemValidation {
         item.keyEquivalentModifierMask = [.command, .shift]
         item.target = self
         menu.insertItem(item, at: paste + 1)
+        // SwiftUI makes the menu again as it first opens, leaving the item out, and it's put back
+        // only once the menu shows, at the width it was laid out at without it: "Paste a…tch
+        // Style". As wide as it is with the item from now on, which outlasts SwiftUI's remaking.
+        menu.minimumWidth = max(menu.minimumWidth, menu.size.width)
     }
 
     @objc func pasteAndMatchStyle(_ sender: Any?) {
