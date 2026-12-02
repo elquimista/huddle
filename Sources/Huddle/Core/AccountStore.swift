@@ -8,6 +8,10 @@ import Observation
 final class AccountStore {
     private(set) var accounts: [AccountSession] = []
     private(set) var isRestoring = true
+    /// Whether `restore` has begun. The window asks for it as it opens, and a window opened again
+    /// after one was closed (⌘W) asks again: restoring twice made every account a second time,
+    /// each syncing beside the first, on the same store.
+    @ObservationIgnored private var restoreBegun = false
     private(set) var restoreErrors: [String] = []
     var selectedID: String? {
         didSet {
@@ -42,6 +46,8 @@ final class AccountStore {
     var totalBadgeCount: Int { accounts.reduce(0) { $0 + $1.badgeCount } }
 
     func restore() async {
+        guard !restoreBegun else { return }
+        restoreBegun = true
         IndexingSchedule.shared.start()
         RoomHistory.shared.store = self
         NavigationKeys.shared.start(store: self)
