@@ -17,6 +17,8 @@ struct RoomSummary: Identifiable, Equatable {
     let id: String
     var name: String
     var avatarURL: String?
+    /// Its address ("#room:server"), if it has one.
+    var alias: String?
     var isDirect = false
     /// In a direct chat with one other person: who that is.
     var directUserID: String?
@@ -322,6 +324,8 @@ final class AccountSession: Identifiable {
     var browsingSpaceID: String?
     /// A window to show over the main one: creating a room or space, adding rooms, leaving.
     var sheet: AccountSheet?
+    /// Whether to join a room a link clicked goes to, or why joining it didn't work.
+    var roomLinkQuestion: RoomLinkQuestion?
     /// Searching this account's messages; made the first time it's wanted.
     var search: MessageSearch {
         if let searchModel { return searchModel }
@@ -1723,6 +1727,8 @@ final class AccountSession: Identifiable {
         timeline.emoticons = { [weak self] in self?.emoticons(inRoom: roomID) ?? .none }
         timeline.refreshEmoticons = { [weak self] in self?.refreshOwnEmojiPacks() }
         timeline.isThisMacVerified = { [weak self] in self?.verification == .verified }
+        timeline.roomName = { [weak self] in self?.roomName(forLink: $0) }
+        timeline.openRoomLink = { [weak self] in self?.openRoomLink($0) }
         markReminders(on: timeline)
         madeTimelines.add(timeline)
         return timeline
@@ -2097,6 +2103,7 @@ extension RoomSummary {
             isOneToOneChat = info.isDirect && info.joinedMembersCount <= 2
             summary.name = ShownName.clean(info.displayName) ?? info.canonicalAlias ?? "Empty room"
             summary.avatarURL = info.avatarUrl
+            summary.alias = info.canonicalAlias
             summary.isDirect = info.isDirect
             summary.isInvite = info.membership == .invited
             summary.hasCounts = true

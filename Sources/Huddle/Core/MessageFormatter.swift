@@ -13,13 +13,15 @@ enum MessageFormatter {
     ///   - name: the display name for a user ID, if known.
     ///   - keepsLinkText: for plain text, where mentions read as the sender wrote them.
     ///   - shownSpoilers: the spoilers clicked to show, by number in the message (`Spoiler`).
+    ///   - roomName: the name of a room linked to, by its address or ID, if the account is in it.
     static func render(text: String, html: String?, mentionsRoom: Bool, ownUserID: String,
                        keepsLinkText: Bool = false, shownSpoilers: Set<Int> = [],
-                       name: @escaping (String) -> String?) -> AttributedString {
+                       name: @escaping (String) -> String?,
+                       roomName: @escaping (String) -> String? = { _ in nil }) -> AttributedString {
         var result: AttributedString
         if let html {
             var parser = HTMLParser(html: html, ownUserID: ownUserID, keepsLinkText: keepsLinkText,
-                                    shownSpoilers: shownSpoilers, name: name)
+                                    shownSpoilers: shownSpoilers, name: name, roomName: roomName)
             result = parser.parse()
             if result.characters.isEmpty { result = AttributedString(text) }
         } else {
@@ -37,14 +39,25 @@ enum MessageFormatter {
     ///   someone by their ID is drawn again once their name is known.
     static func renderCached(text: String, html: String?, mentionsRoom: Bool, ownUserID: String,
                              names: Int, shownSpoilers: Set<Int> = [],
-                             name: @escaping (String) -> String?) -> AttributedString {
+                             name: @escaping (String) -> String?,
+                             roomName: @escaping (String) -> String? = { _ in nil }) -> AttributedString {
         let spoilers = shownSpoilers.sorted().map(String.init).joined(separator: ",")
-        let key = "\(names)\u{1}\(ownUserID)\u{1}\(mentionsRoom)\u{1}\(spoilers)\u{1}\(html ?? "")\u{1}\(text)" as NSString
+        // The names of the rooms it links to, as now: one joined or renamed since, drawn again.
+        let rooms = html.map { roomsLinked(in: $0).map { roomName($0) ?? "" }.joined(separator: "\u{2}") } ?? ""
+        let key = "\(names)\u{1}\(ownUserID)\u{1}\(mentionsRoom)\u{1}\(spoilers)\u{1}\(rooms)\u{1}\(html ?? "")\u{1}\(text)" as NSString
         if let cached = renderCache.object(forKey: key) { return cached.value }
         let rendered = render(text: text, html: html, mentionsRoom: mentionsRoom, ownUserID: ownUserID,
-                              shownSpoilers: shownSpoilers, name: name)
+                              shownSpoilers: shownSpoilers, name: name, roomName: roomName)
         renderCache.setObject(RenderedText(rendered), forKey: key)
         return rendered
+    }
+
+    /// The rooms an HTML message links to, by address or ID.
+    static func roomsLinked(in html: String) -> [String] {
+        guard html.contains("matrix") else { return [] }
+        return html.matches(of: #/href\s*=\s*["']([^"']*)["']/#.ignoresCase()).compactMap { match in
+            RoomLink.target(of: HTMLParser.decodeEntities(String(match.output.1))).map(RoomLink.room(of:))
+        }
     }
 
     private final class RenderedText {
@@ -96,7 +109,7 @@ enum MessageFormatter {
     /// A pill's label as drawn: padded either side by a narrow no-break space (`pill`), round a
     /// mention ("@…") or a spoiler ("Spoiler", "Spoiler: why"), as copied text has it.
     static let paddedPill = try! NSRegularExpression(
-        pattern: "\u{202F}(@[^\u{202F}\n]{1,100}|Spoiler(?:: [^\u{202F}\n]{0,100})?)\u{202F}")
+        pattern: "\u{202F}([@#][^\u{202F}\n]{1,100}|Spoiler(?:: [^\u{202F}\n]{0,100})?)\u{202F}")
 
     // MARK: Pills
 
@@ -409,6 +422,7 @@ private struct HTMLParser {
     let keepsLinkText: Bool
     let shownSpoilers: Set<Int>
     let name: (String) -> String?
+    let roomName: (String) -> String?
 
     private var output = AttributedString()
     private var bold = 0, italic = 0, strike = 0, code = 0, pre = 0, quote = 0, underline = 0
@@ -448,6 +462,8 @@ private struct HTMLParser {
     private var openLink: (target: URL?, start: Int)?
     /// Collects a mention link's text until its closing tag.
     private var mention: (userID: String, label: String)?
+    /// Collects a link to a room's text until its closing tag: where it goes (`RoomLink.target`).
+    private var roomMention: (target: String, label: String)?
     private var lists: [Int?] = []          // nil for bullets, a counter for numbered lists
     /// For each list open, its latest item's bullet or number, as written, indent and all.
     private var itemPrefixes: [String] = []
@@ -458,12 +474,13 @@ private struct HTMLParser {
     private static let deepestIndent = 6
 
     init(html: String, ownUserID: String, keepsLinkText: Bool, shownSpoilers: Set<Int>,
-         name: @escaping (String) -> String?) {
+         name: @escaping (String) -> String?, roomName: @escaping (String) -> String? = { _ in nil }) {
         self.html = html
         self.ownUserID = ownUserID
         self.keepsLinkText = keepsLinkText
         self.shownSpoilers = shownSpoilers
         self.name = name
+        self.roomName = roomName
     }
 
     mutating func parse() -> AttributedString {
@@ -505,6 +522,10 @@ private struct HTMLParser {
         guard !text.isEmpty else { return }
         if mention != nil {
             mention?.label += text
+            return
+        }
+        if roomMention != nil {
+            roomMention?.label += text
             return
         }
         // Between a table's cells, only the HTML's own layout.
@@ -762,6 +783,8 @@ private struct HTMLParser {
             let href = Self.attribute("href", in: body).map(Self.decodeEntities)
             if let userID = href.flatMap(Self.mentionedUser) {
                 mention = (userID, "")
+            } else if let target = href.flatMap(RoomLink.target(of:)), Self.isPilled(target, roomName: roomName) {
+                roomMention = (target, "")
             } else {
                 openLink = (href.flatMap { URL(string: $0) }, output.characters.count)
             }
@@ -841,6 +864,9 @@ private struct HTMLParser {
             if let font = HeadingStyle.font(level: heading) { pill.font = font }
             output.append(placed(pill))
             atLineStart = false
+        } else if let roomMention {
+            self.roomMention = nil
+            endRoomLink(roomMention)
         } else if let openLink {
             self.openLink = nil
             guard !keepsLinkText, let target = openLink.target, openLink.start < output.characters.count else { return }
@@ -848,6 +874,39 @@ private struct HTMLParser {
             let checked = LinkPolicy.link(to: target, shown: String(output.characters[lower...]))
             if checked != target { output[lower...].link = checked }
         }
+    }
+
+    /// Whether a link to a room reads as its pill: a room the account is in, or one with an
+    /// address. A link to a room by its ID alone, which the account isn't in, stays the
+    /// sender's words, a link: there's nothing better to say it by.
+    private static func isPilled(_ target: String, roomName: (String) -> String?) -> Bool {
+        let room = RoomLink.room(of: target)
+        return room.hasPrefix("#") || roomName(room) != nil
+    }
+
+    /// A link to a room ended: its pill. A room the account is in reads as "#" and its name, as
+    /// a mention reads as the person's; one it isn't in, as its address. Either opens it, or
+    /// offers to join it, on a click (RoomLinks.swift). Plain text (previews and alerts) says
+    /// what the sender wrote, unless the account is in the room.
+    private mutating func endRoomLink(_ link: (target: String, label: String)) {
+        let room = RoomLink.room(of: link.target)
+        let given = link.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label: String
+        if let known = roomName(room)?.trimmingCharacters(in: .whitespacesAndNewlines), !known.isEmpty {
+            label = known.hasPrefix("#") ? known : "#" + known
+        } else {
+            label = keepsLinkText && !given.isEmpty ? given : room
+        }
+        guard !keepsLinkText else { return append(label) }
+        var pill = MessageFormatter.pill(label, isOwn: false)
+        pill.link = URL(string: RoomLink.url(for: link.target))
+        var intent = pill.inlinePresentationIntent ?? []
+        if bold > 0 { intent.insert(.stronglyEmphasized) }
+        if italic > 0 { intent.insert(.emphasized) }
+        if !intent.isEmpty { pill.inlinePresentationIntent = intent }
+        if let font = HeadingStyle.font(level: heading) { pill.font = font }
+        output.append(placed(pill))
+        atLineStart = false
     }
 
     /// Ends the table cell being read, if any, whether or not its closing tag said so.
@@ -924,7 +983,7 @@ private struct HTMLParser {
     private static let entities = ["&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&apos;": "'",
                                    "&nbsp;": "\u{00A0}", "&amp;": "&"]
 
-    private static func decodeEntities(_ text: String) -> String {
+    static func decodeEntities(_ text: String) -> String {
         guard text.contains("&") else { return text }
         var result = text
         // "&amp;" goes last (it is last in the list below) so "&amp;lt;" stays "&lt;".

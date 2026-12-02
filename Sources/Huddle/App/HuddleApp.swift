@@ -96,6 +96,8 @@ struct HuddleApp: App {
                 Button("Strikethrough") { format.apply(.strikethrough) }
                     .keyboardShortcut("x", modifiers: [.command, .shift])
                     .disabled(off)
+                Button("Spoiler") { format.apply(.spoiler) }
+                    .disabled(off)
                 Button("Code") { format.apply(.code) }
                     .keyboardShortcut("e", modifiers: .command)
                     .disabled(off)
@@ -369,6 +371,18 @@ struct MainView: View {
         .sheet(item: $account.sheet) { sheet in WithPerceptionTracking {
             AccountSheetView(account: account, sheet: sheet)
         } }
+        .alert(account.roomLinkQuestion?.title ?? "", isPresented: Binding(
+            get: { account.roomLinkQuestion != nil }, set: { if !$0 { account.roomLinkQuestion = nil } }
+        ), presenting: account.roomLinkQuestion) { question in WithPerceptionTracking {
+            if case .join(let join) = question {
+                Button("Join") { account.joinRoomLink(join) }
+                Button("Cancel", role: .cancel) {}
+            } else {
+                Button("OK", role: .cancel) {}
+            }
+        } } message: { question in
+            Text(question.message)
+        }
         .detailTitlebarSeparatorHidden()
     } }
 }
