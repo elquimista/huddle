@@ -1274,8 +1274,9 @@ final class AccountSession: Identifiable {
 
     /// How a space's rooms (Home's, with none) stand, counted as the account's badge counts
     /// them: how many have notifications, how many of those need attention now, and whether any
-    /// has anything unread.
-    func attention(inSpace spaceID: String?) -> (count: Int, urgent: Int, hasUnread: Bool) {
+    /// has anything unread. A reminder come due in one counts as needing attention, as it does
+    /// in the account's badge, so its space says where it is; how many of the count are those.
+    func attention(inSpace spaceID: String?) -> (count: Int, urgent: Int, hasUnread: Bool, reminders: Int) {
         let ids = roomIDs(listedIn: spaceID)
         var count = 0
         var urgent = 0
@@ -1285,7 +1286,8 @@ final class AccountSession: Identifiable {
             if room.isUrgent { urgent += 1 }
             if room.showsUnread, !room.isLowPriorityActivity { hasUnread = true }
         }
-        return (count, urgent, hasUnread)
+        let reminded = dueReminders().count { ids.contains($0.roomID) }
+        return (count + reminded, urgent + reminded, hasUnread, reminded)
     }
 
     /// Marks every room in a space (Home, with none) read.

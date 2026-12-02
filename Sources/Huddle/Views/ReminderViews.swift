@@ -87,10 +87,12 @@ struct ReminderSheet: View {
     @State private var due: Date
     @Environment(\.dismiss) private var dismiss
 
-    /// From a message's menu: a reminder for it, or another time for the one it has.
+    /// From a message's menu: a reminder for it, or another time for the one it has (again,
+    /// if it's come due, as from its card in the room).
     init(account: AccountSession, subject: ReminderSubject) {
-        title = subject.due == nil ? "Remind Me About This Message" : "Change Reminder"
-        action = subject.due == nil ? "Set Reminder" : "Change Reminder"
+        let again = subject.due.map { $0 <= .now } ?? false
+        title = again ? "Remind Me Again" : subject.due == nil ? "Remind Me About This Message" : "Change Reminder"
+        action = subject.due == nil || again ? "Set Reminder" : "Change Reminder"
         quote = ReminderQuote(senderName: subject.senderName, roomName: subject.roomName, text: subject.text)
         count = 1
         set = { account.remind(about: subject, at: $0) }
@@ -184,6 +186,159 @@ private struct ReminderQuote: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+// MARK: - In the room, as it comes due
+
+/// At the end of a room's conversation, under its newest message: each of its reminders come
+/// due, as a card only you see, as Slack's notes "only visible to you" are. Nothing of it is
+/// sent: reminders are this Mac's alone. It stays there, below whatever comes after, until it's
+/// dealt with: Go to Message (which is it done with, as its alert is), Done, or Later. One done
+/// here leaves a line to take it back, until the room is left.
+struct DueReminderCards: View {
+    let account: AccountSession
+    let roomID: String
+    /// Those done with here, for Undo: gone as the room is left, with this view.
+    @State private var doneHere: [Reminder] = []
+
+    /// A card, or the line left by one done with.
+    struct Item: Equatable {
+        let reminder: Reminder
+        let isDone: Bool
+    }
+
+    /// What shows: the room's reminders come due, and those done with here and not set again
+    /// since (from a message's menu, say), in the order they came due.
+    static func items(due: [Reminder], doneHere: [Reminder], all: [Reminder]) -> [Item] {
+        let done = doneHere.filter { gone in !all.contains { $0.eventID == gone.eventID } }
+        return (due.map { Item(reminder: $0, isDone: false) } + done.map { Item(reminder: $0, isDone: true) })
+            .sorted { $0.reminder.due < $1.reminder.due }
+    }
+
+    var body: some View { WithPerceptionTracking {
+        let shown = Self.items(due: account.dueReminders(inRoom: roomID), doneHere: doneHere, all: account.reminders)
+        if !shown.isEmpty {
+            VStack(spacing: 8) {
+                ForEach(shown, id: \.reminder.id) { item in
+                    if item.isDone {
+                        DoneReminderLine {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                account.restoreReminder(item.reminder)
+                                doneHere.removeAll { $0.id == item.reminder.id }
+                            }
+                        }
+                    } else {
+                        DueReminderCard(reminder: item.reminder, account: account) {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                doneHere.append(item.reminder)
+                                account.removeReminder(item.reminder.id)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+        }
+    } }
+}
+
+/// A reminder come due, in its room: the message quoted, and what to do about it.
+private struct DueReminderCard: View {
+    let reminder: Reminder
+    let account: AccountSession
+    let done: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 5) {
+                Image(systemName: "alarm.fill")
+                    .foregroundStyle(.orange)
+                Text("Reminder").fontWeight(.semibold)
+                Text(ReminderTime.describe(reminder.due))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Text("Only visible to you")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            // The message, quoted as a reply quotes one: a bar beside who wrote it and its start.
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(Color.orange.opacity(0.6))
+                    .frame(width: 3)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(reminder.senderName).fontWeight(.semibold)
+                        if reminder.threadRootID != nil {
+                            Text("in a thread").foregroundStyle(.secondary)
+                        }
+                    }
+                    .lineLimit(1)
+                    if !reminder.text.isEmpty {
+                        Text(reminder.text)
+                            .lineLimit(2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("Go to Message") { account.openReminder(reminder) }
+                Button("Done", action: done)
+                Menu("Later") {
+                    ForEach(ReminderTime.allCases, id: \.self) { time in
+                        Button(time.title()) { account.moveReminder(reminder.id, to: time.date()) }
+                    }
+                    Divider()
+                    Button("Custom…") {
+                        guard account.sheet == nil else { return }
+                        account.sheet = .reminder(reminder.subject)
+                    }
+                }
+                .fixedSize()
+            }
+            .controlSize(.small)
+        }
+        .padding(12)
+        .frame(maxWidth: 480, alignment: .leading)
+        .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.orange.opacity(0.35))
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Reminder, only visible to you")
+    }
+}
+
+/// Where a reminder's card was, once it's done with there: so a click on Done can be taken back.
+private struct DoneReminderLine: View {
+    let undo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Group {
+                Image(systemName: "checkmark.circle.fill")
+                Text("Reminder done")
+            }
+            .foregroundStyle(.secondary)
+            Button("Undo", action: undo)
+                .buttonStyle(.link)
+        }
+        .font(.callout)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+extension Reminder {
+    /// The message it's for, as a reminder for it is set: for Custom…, to set it again.
+    var subject: ReminderSubject {
+        ReminderSubject(roomID: roomID, eventID: eventID, threadRootID: threadRootID, senderName: senderName,
+                        roomName: roomName, text: text, due: due)
     }
 }
 

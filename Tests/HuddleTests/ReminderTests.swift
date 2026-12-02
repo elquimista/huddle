@@ -82,3 +82,47 @@ final class ReminderTests: XCTestCase {
         XCTAssertFalse(set.accessibilityActions.contains { $0.title.contains("Set for") })
     }
 }
+
+/// A reminder come due, in its room (DueReminderCards): its card at the end of the conversation,
+/// the alarm clock on the room's row, and the line Done leaves to take it back.
+final class DueReminderTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func reminder(_ room: String, _ event: String, minutes: Double, thread: String? = nil) -> Reminder {
+        Reminder(roomID: room, eventID: event, threadRootID: thread, due: now.addingTimeInterval(minutes * 60),
+                 senderName: "Bob", roomName: "General", text: "Lunch at noon?")
+    }
+
+    func testDueOnesAreARoomsOrAll() {
+        let all = [reminder("!a", "$1", minutes: -30), reminder("!b", "$2", minutes: -5),
+                   reminder("!a", "$3", minutes: 20)]
+        XCTAssertEqual(Reminder.due(all, at: now).map(\.eventID), ["$1", "$2"])
+        XCTAssertEqual(Reminder.due(all, at: now, inRoom: "!a").map(\.eventID), ["$1"])
+        XCTAssertEqual(Reminder.due(all, at: now, inRoom: "!c"), [])
+        // Due on the minute it's for.
+        XCTAssertEqual(Reminder.due([reminder("!a", "$4", minutes: 0)], at: now).count, 1)
+    }
+
+    func testCardsAndDoneLinesInTheOrderTheyCameDue() {
+        let early = reminder("!a", "$1", minutes: -30)
+        let late = reminder("!a", "$2", minutes: -5)
+        let items = DueReminderCards.items(due: [late], doneHere: [early], all: [late])
+        XCTAssertEqual(items, [DueReminderCards.Item(reminder: early, isDone: true),
+                               DueReminderCards.Item(reminder: late, isDone: false)])
+    }
+
+    func testADoneLineGoesOnceItsMessageHasAReminderAgain() {
+        // Done here, then Remind Me About This on the message: the new one is its card or to come.
+        let done = reminder("!a", "$1", minutes: -30)
+        let again = reminder("!a", "$1", minutes: 60)
+        XCTAssertEqual(DueReminderCards.items(due: [], doneHere: [done], all: [again]), [])
+        XCTAssertEqual(DueReminderCards.items(due: [], doneHere: [done], all: []).map(\.isDone), [true])
+    }
+
+    func testCustomSetsTheSameMessageAgain() {
+        let due = reminder("!a", "$1", minutes: -30, thread: "$root")
+        let subject = due.subject
+        XCTAssertEqual(subject, ReminderSubject(roomID: "!a", eventID: "$1", threadRootID: "$root", senderName: "Bob",
+                                                roomName: "General", text: "Lunch at noon?", due: due.due))
+    }
+}

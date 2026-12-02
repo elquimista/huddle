@@ -435,6 +435,11 @@ struct TimelineView: View {
                             RepliesDivider(count: replyCount)
                         }
                     } }
+                    // Reminders come due in the room, under its newest message, only for you; not
+                    // in a thread's panel, or history far back from it (DueReminderCards).
+                    if let account, room?.live === timeline {
+                        DueReminderCards(account: account, roomID: timeline.roomID)
+                    }
                     // Under the newest message, like the next one on its way. Only for someone
                     // who shares their own typing, as in most messaging apps.
                     if account?.sharesTyping ?? true, !timeline.typists.isEmpty {

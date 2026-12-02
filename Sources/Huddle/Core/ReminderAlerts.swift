@@ -32,9 +32,30 @@ extension AccountSession {
     /// Reminders come due and not yet done with: counted in the account's badge and the Dock's,
     /// as they come due.
     var dueReminderCount: Int {
+        dueReminders().count
+    }
+
+    /// Reminders come due and not yet done with, soonest first: all of them, or a room's.
+    /// Read again as one comes due, when nothing else about them changes.
+    func dueReminders(inRoom roomID: String? = nil) -> [Reminder] {
         _ = remindersCameDue
-        let now = Date()
-        return reminders.reduce(0) { $0 + ($1.isDue(at: now) ? 1 : 0) }
+        return Reminder.due(reminders, inRoom: roomID)
+    }
+
+    /// Rooms with a reminder come due, which their rows in the room list mark.
+    var dueReminderRoomIDs: Set<String> {
+        Set(dueReminders().map(\.roomID))
+    }
+
+    /// Takes back a reminder just done with (Undo, on its card in the room): as it was, due,
+    /// and without its alert again, which was seen.
+    func restoreReminder(_ reminder: Reminder) {
+        guard !reminders.contains(where: { $0.id == reminder.id || $0.eventID == reminder.eventID }) else { return }
+        reminders.append(reminder)
+        reminders.sort { $0.due < $1.due }
+        try? remindersFile.write(reminders)
+        markReminders(inRooms: [reminder.roomID])
+        watchReminders()
     }
 
     /// Sets a reminder for a message, or moves the one it has.
