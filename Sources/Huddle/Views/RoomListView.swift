@@ -407,7 +407,8 @@ private struct RoomListRow: View {
                 typists: account.sharesTyping && !room.isMuted && !room.isInvite ? account.typists(in: room.id) : nil,
                 // Not on the open room's row: its composer shows it.
                 draft: isSelected ? nil : account.draftPreviews[room.id],
-                isSelected: isSelected)
+                isSelected: isSelected,
+                invitation: room.isInvite ? InvitationChoices(room: room, account: account) : nil)
             // Pointed at, a faint wash where the selection would be: which row a click opens.
             .background {
                 if isPointedAt && !isSelected {
@@ -474,12 +475,9 @@ private struct RoomRowMenu: View {
     var body: some View { WithPerceptionTracking {
         if room.isInvite {
             // An invitation's own choices, rather than an empty menu.
-            Button("Accept Invitation") {
-                FailureAlert.run("Couldn’t Join “\(room.name)”") { try await account.acceptInvite(roomID: room.id) }
-            }
-            Button("Decline Invitation") {
-                FailureAlert.run("Couldn’t Decline the Invitation") { try await account.leave(roomID: room.id) }
-            }
+            let choices = InvitationChoices(room: room, account: account)
+            Button("Accept Invitation", action: choices.accept)
+            Button("Decline Invitation", action: choices.decline)
         } else {
             if account.isUnread(room.id) {
                 Button("Mark as Read") { account.setRoom(room.id, unread: false) }
@@ -507,6 +505,9 @@ private struct RoomRowMenu: View {
                 Button("New Section…") { actions.newSection(room.id) }
             } }
             Divider()
+            // Its link, as its "#" mention sends it: pasted in Huddle or Element, the room's pill.
+            Button("Copy Link") { MessageClipboard.copy(account.link(toRoom: room)) }
+            Divider()
             if let space = account.selectedSpaceID {
                 Button("Mark All as Read") { account.markAllRead(inSpace: space) }
                     .disabled(!account.hasUnreadRooms(inSpace: space))
@@ -519,6 +520,11 @@ private struct RoomRowMenu: View {
             } else {
                 Button("Mark All as Read") { account.markAllRead(inSpace: nil) }
                     .disabled(!account.hasUnreadRooms(inSpace: nil))
+            }
+            Divider()
+            // As Element's room menu has it, asking first, as Room Info does.
+            Button(room.isDirect ? "Leave Chat…" : "Leave Room…", role: .destructive) {
+                account.leaveRequest = LeaveRoomRequest(roomID: room.id, name: room.name)
             }
         }
     } }
@@ -572,6 +578,8 @@ private struct RoomRow: View {
     var draft: DraftPreview?
     /// The open room's row, drawn in the accent colour when the list has the focus.
     var isSelected = false
+    /// An invitation's Accept and Decline, on its row.
+    var invitation: InvitationChoices?
     @Environment(\.roomListStyle) private var style
 
     /// The reaction, when it is more recent than the room's newest message.
@@ -667,9 +675,27 @@ private struct RoomRow: View {
                     .help("Muted")
                     .accessibilityLabel("Muted")
             }
-            badge
+            if let invitation {
+                invitationButtons(invitation)
+            } else {
+                badge
+            }
         }
         .padding(.vertical, 1)
+    }
+
+    /// Accept and Decline, on an invitation's row, as Element X has them: in place of its
+    /// "Invite" badge, a click away rather than in its menu.
+    private func invitationButtons(_ choices: InvitationChoices) -> some View {
+        HStack(spacing: 4) {
+            Button("Decline", action: choices.decline)
+                .accessibilityLabel("Decline the invitation to \(room.name)")
+            Button("Accept", action: choices.accept)
+                .buttonStyle(.borderedProminent)
+                .accessibilityLabel("Accept the invitation to \(room.name)")
+        }
+        .controlSize(.small)
+        .fixedSize()
     }
 
     private static let compactIcon: CGFloat = 18
@@ -729,7 +755,11 @@ private struct RoomRow: View {
                             .help("Muted")
                             .accessibilityLabel("Muted")
                     }
-                    badge
+                    if let invitation {
+                        invitationButtons(invitation)
+                    } else {
+                        badge
+                    }
                 }
             }
         }
@@ -884,6 +914,23 @@ private struct FilterChip: View {
         .buttonStyle(.plain)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// Accepting or declining an invitation, from its row's buttons or its menu.
+@MainActor
+struct InvitationChoices {
+    let room: RoomSummary
+    let account: AccountSession
+
+    func accept() {
+        let account = account, room = room
+        FailureAlert.run("Couldn’t Join “\(room.name)”") { try await account.acceptInvite(roomID: room.id) }
+    }
+
+    func decline() {
+        let account = account, room = room
+        FailureAlert.run("Couldn’t Decline the Invitation") { try await account.leave(roomID: room.id) }
     }
 }
 
