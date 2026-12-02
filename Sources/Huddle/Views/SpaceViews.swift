@@ -114,7 +114,9 @@ private struct RailSpaceButton: View {
                  shortcut: shortcut,
                  media: account.media,
                  isSelected: isSelected,
-                 attention: state.map { RailIcon.Attention(count: $0.count, urgent: $0.urgent, hasUnread: $0.hasUnread) },
+                 attention: state.map {
+                     RailIcon.Attention(count: $0.count, urgent: $0.urgent, hasUnread: $0.hasUnread, reminders: $0.reminders)
+                 },
                  canEdit: spaceID.map { account.editableSpaceIDs.contains($0) } ?? false,
                  hasUnreadRooms: !isInvite && account.hasUnreadRooms(inSpace: spaceID),
                  actions: actions)
@@ -160,6 +162,8 @@ private struct RailIcon: View, Equatable {
         var count: Int
         var urgent: Int
         var hasUnread: Bool
+        /// Of the count, reminders come due in its rooms.
+        var reminders = 0
     }
 
     /// What its click and its menu do. Left out of comparing: they do the same each time.
@@ -294,8 +298,13 @@ private struct RailIcon: View, Equatable {
         switch kind {
         case .invite(let invite): return "Invitation to \(invite.name)"
         case .home, .space:
-            let count = attention?.count ?? 0
-            return count > 0 ? "\(name), \(count) with new messages" : name
+            // As the account's says it: rooms and reminders apart.
+            let reminders = attention?.reminders ?? 0
+            let rooms = (attention?.count ?? 0) - reminders
+            var parts = [name]
+            if rooms > 0 { parts.append("\(rooms) with new messages") }
+            if reminders > 0 { parts.append("\(reminders) reminder\(reminders == 1 ? "" : "s") due") }
+            return parts.joined(separator: ", ")
         }
     }
 

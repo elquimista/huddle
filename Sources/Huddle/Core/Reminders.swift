@@ -18,6 +18,11 @@ struct Reminder: Codable, Identifiable, Equatable {
     var created = Date()
 
     func isDue(at now: Date = .now) -> Bool { due <= now }
+
+    /// Those come due by a time, in the order given; or only a room's.
+    static func due(_ reminders: [Reminder], at now: Date = .now, inRoom roomID: String? = nil) -> [Reminder] {
+        reminders.filter { $0.isDue(at: now) && (roomID == nil || $0.roomID == roomID) }
+    }
 }
 
 /// An account's reminders, kept across launches, encrypted, in its store's folder, as its drafts

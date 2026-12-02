@@ -419,7 +419,8 @@ private struct RoomListRow: View {
                 // Not on the open room's row: its composer shows it.
                 draft: isSelected ? nil : account.draftPreviews[room.id],
                 isSelected: isSelected,
-                invitation: room.isInvite ? InvitationChoices(room: room, account: account) : nil)
+                invitation: room.isInvite ? InvitationChoices(room: room, account: account) : nil,
+                hasDueReminder: account.dueReminderRoomIDs.contains(room.id))
             // Pointed at, a faint wash where the selection would be: which row a click opens.
             .background {
                 if isPointedAt && !isSelected {
@@ -591,6 +592,9 @@ private struct RoomRow: View {
     var isSelected = false
     /// An invitation's Accept and Decline, on its row.
     var invitation: InvitationChoices?
+    /// A reminder of one of its messages has come due: where the dot on the title bar's alarm
+    /// clock is for.
+    var hasDueReminder = false
     @Environment(\.roomListStyle) private var style
 
     /// The reaction, when it is more recent than the room's newest message.
@@ -678,6 +682,7 @@ private struct RoomRow: View {
                     .help("A call is going on")
                     .accessibilityLabel("Call going on")
             }
+            if hasDueReminder { reminderMark }
             if room.isMuted {
                 Image(systemName: "bell.slash.fill")
                     .font(.system(size: 10))
@@ -716,6 +721,16 @@ private struct RoomRow: View {
     }
 
     private static let compactIcon: CGFloat = 18
+
+    /// A reminder come due in the room: the title bar's alarm clock, in its dot's orange. Its
+    /// card is at the end of the conversation.
+    private var reminderMark: some View {
+        Image(systemName: "alarm.fill")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.orange)
+            .help("A reminder is due here")
+            .accessibilityLabel("Reminder due")
+    }
     /// How strong a room's "#" is beside its name.
     private static let markOpacity = 0.5
 
@@ -764,6 +779,7 @@ private struct RoomRow: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 4)
+                    if hasDueReminder { reminderMark }
                     if room.isMuted {
                         Image(systemName: "bell.slash.fill")
                             .font(.system(size: 10))
