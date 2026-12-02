@@ -88,12 +88,19 @@ struct HuddleApp: App {
                 Button("Code") { format.apply(.code) }
                     .keyboardShortcut("e", modifiers: .command)
                     .disabled(off)
+                // Slack's key.
+                Button("Code Block") { format.apply(.codeBlock) }
+                    .keyboardShortcut("c", modifiers: [.command, .option, .shift])
+                    .disabled(off)
                 Divider()
                 Button("Add Link") { format.apply(.link) }
                     .keyboardShortcut("k", modifiers: [.command, .shift])
                     .disabled(off)
                 Divider()
                 // Notes' keys for these.
+                Button("Heading") { format.apply(.heading) }
+                    .keyboardShortcut("h", modifiers: [.command, .shift])
+                    .disabled(off)
                 Button("Quote") { format.apply(.quote) }
                     .keyboardShortcut("'", modifiers: .command)
                     .disabled(off)

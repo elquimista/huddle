@@ -166,6 +166,23 @@ final class ComposerFormatTests: XCTestCase {
         XCTAssertEqual(apply(.link, "see []", clipboard: nil), "see [[text]](url)")
     }
 
+    func testHeadingOnLines() {
+        XCTAssertEqual(apply(.heading, "[Plans]"), "[# Plans]")
+        XCTAssertEqual(apply(.heading, "[# Plans]"), "[Plans]")
+        // Another size becomes this one; blank lines stay blank.
+        XCTAssertEqual(apply(.heading, "[### a\n\nb]"), "[# a\n\n# b]")
+        // The cursor stays in its words.
+        XCTAssertEqual(apply(.heading, "Pla[]ns"), "# Pla[]ns")
+        XCTAssertEqual(apply(.heading, "> [quoted]"), "[> # quoted]")
+    }
+
+    func testCodeBlock() {
+        XCTAssertEqual(apply(.codeBlock, "see:\n[let a = 1]"), "see:\n```\n[let a = 1]\n```")
+        XCTAssertEqual(apply(.codeBlock, "see:\n```\n[let a = 1]\n```"), "see:\n[let a = 1]")
+        // Nothing to fence: a block to type into.
+        XCTAssertEqual(apply(.codeBlock, "see:\n[]"), "see:\n```\n[]\n```")
+    }
+
     func testQuoteAndListsOnLines() {
         XCTAssertEqual(apply(.quote, "[a\nb]"), "[> a\n> b]")
         XCTAssertEqual(apply(.quote, "[> a\n> b]"), "[a\nb]")
