@@ -2312,6 +2312,118 @@ struct TimelineView: View {
         case .setDisplayName(let name):
             runCommand("Couldn’t change your display name.") { try await account?.setDisplayName(name) }
             return
+        case .setRoomDisplayName(let name):
+            let room = timeline.room
+            runCommand("Couldn’t change your name in this room.") {
+                // Back to your own name, as you're called everywhere else.
+                try await room.setOwnMemberDisplayName(displayName: name ?? account?.displayName)
+                commandNotice = CommandNotice(text: name.map { "You’re “\($0)” in this room." }
+                                                ?? "You go by your own name in this room again.",
+                                              isProblem: false, draft: "")
+            }
+            return
+        case .setAvatar(let address):
+            guard let account else { return }
+            if let address {
+                runCommand("Couldn’t change your picture.") { try await account.setPicture(address: address) }
+            } else if let file = ImagePicker.choose(message: "Choose a picture for yourself.") {
+                runCommand("Couldn’t change your picture.") { try await account.setPicture(AvatarImage(contentsOf: file)) }
+            }
+            return
+        case .setRoomAvatar(let address):
+            let room = timeline.room
+            if let address {
+                runCommand("Couldn’t change the room’s picture.") {
+                    let content = String(decoding: try JSONSerialization.data(withJSONObject: ["url": address]), as: UTF8.self)
+                    _ = try await room.sendStateEventRaw(eventType: "m.room.avatar", stateKey: "", content: content)
+                }
+            } else if let file = ImagePicker.choose(message: "Choose a picture for this room.") {
+                runCommand("Couldn’t change the room’s picture.") {
+                    let image = try AvatarImage(contentsOf: file)
+                    try await room.uploadAvatar(mimeType: image.mimeType, data: image.data, mediaInfo: image.info)
+                }
+            }
+            return
+        case .setRoomMemberAvatar(let address):
+            guard let account else { return }
+            let room = timeline.room
+            let file = address == nil ? ImagePicker.choose(message: "Choose a picture of you for this room.") : nil
+            guard address != nil || file != nil else { return }
+            runCommand("Couldn’t change your picture in this room.") {
+                var url = address
+                if let file {
+                    let image = try AvatarImage(contentsOf: file)
+                    url = try await account.client.uploadMedia(mimeType: image.mimeType, data: image.data, progressWatcher: nil)
+                }
+                // Your membership as it is, with the picture: a room's own, as a room's name for
+                // you is (/myroomnick).
+                let member = try await room.member(userId: account.userID)
+                var content: [String: Any] = ["membership": "join"]
+                if let name = member.displayName { content["displayname"] = name }
+                content["avatar_url"] = url
+                let json = String(decoding: try JSONSerialization.data(withJSONObject: content), as: UTF8.self)
+                _ = try await room.sendStateEventRaw(eventType: "m.room.member", stateKey: account.userID, content: json)
+            }
+            return
+        case .toggleAway:
+            guard let account else { return }
+            clearDraftForCommand()
+            guard OwnPresence.isSharing else {
+                commandNotice = CommandNotice(text: "Sharing whether you’re online is off (Settings ▸ Privacy), so nobody sees you as away or active.",
+                                              draft: "")
+                return
+            }
+            account.isAway.toggle()
+            commandNotice = CommandNotice(text: account.isAway
+                                            ? "You’re away, until you /away again (or Account ▸ Set Yourself as Active)."
+                                            : "You’re active again.",
+                                          isProblem: false, draft: "")
+            return
+        case .setMuted(let muted):
+            guard let account else { return }
+            let roomID = timeline.roomID
+            runCommand(muted ? "Couldn’t mute this room." : "Couldn’t unmute this room.") {
+                let isMuted = account.notificationModes[roomID] == .mute
+                if muted == isMuted {
+                    throw SlashCommand.Problem(message: muted ? "This room is muted already." : "This room isn’t muted.")
+                }
+                try await account.setNotificationMode(muted ? .mute : nil, for: roomID)
+                commandNotice = CommandNotice(text: muted ? "This room is muted: no alerts from it. /unmute to hear from it again."
+                                                          : "This room isn’t muted any more.",
+                                              isProblem: false, draft: "")
+            }
+            return
+        case .listMembers:
+            let room = timeline.room
+            let ownUserID = timeline.ownUserID
+            runCommand("Couldn’t list who’s in this room.") {
+                var names: [String] = []
+                var invited = 0
+                var isIn = false
+                if let iterator = try? await room.members() {
+                    while let chunk = iterator.nextChunk(chunkSize: 500) {
+                        for member in chunk {
+                            if member.membership == .invite { invited += 1 }
+                            guard member.membership == .join else { continue }
+                            if member.userId == ownUserID {
+                                isIn = true
+                            } else {
+                                names.append(ShownName.clean(member.displayName) ?? member.userId)
+                            }
+                        }
+                    }
+                }
+                names.sort { $0.localizedStandardCompare($1) == .orderedAscending }
+                if isIn { names.insert("you", at: 0) }
+                commandNotice = CommandNotice(text: SlashCommand.whoIsHere(names, invited: invited), isProblem: false, draft: "")
+            }
+            return
+        case .search(let words):
+            guard let account else { return }
+            clearDraftForCommand()
+            account.showSearch(scope: .room)
+            if !words.isEmpty { account.search.query = words }
+            return
         case .message(let userID, let text):
             runCommand("Couldn’t open a chat with \(userID).") {
                 guard let account else { return }

@@ -52,6 +52,14 @@ extension AccountSession {
         await loadProfile()
     }
 
+    /// Makes a picture already on a server yours, by its address (/myavatar mxc://…).
+    func setPicture(address: String) async throws {
+        // The SDK reads it as JSON (a quoted string), its only way to make one.
+        let json = String(decoding: try JSONEncoder().encode(address), as: UTF8.self)
+        try await client.setAvatarUrl(url: json)
+        await loadProfile()
+    }
+
     func removePicture() async throws {
         try await client.removeAvatar()
         await loadProfile()

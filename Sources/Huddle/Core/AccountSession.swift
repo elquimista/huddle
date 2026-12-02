@@ -111,6 +111,15 @@ final class AccountSession: Identifiable {
 
     private(set) var displayName: String?
     private(set) var avatarURL: String?
+    /// Away, as you've set yourself (Set Yourself as Away, /away), whatever Huddle is doing: in
+    /// front or not, until you set yourself active again. Kept on this Mac, for each account.
+    var isAway = false {
+        didSet {
+            guard isAway != oldValue else { return }
+            ownPresence.isAway = isAway
+            UserDefaults.standard.set(isAway, forKey: "away.\(id)")
+        }
+    }
     /// The room list as shown: the rooms of every section, in order (see `sections`).
     private(set) var rooms: [RoomSummary] = []
     /// The room list's sections, in order, each with its rooms, most recent first: those of the
@@ -444,6 +453,9 @@ final class AccountSession: Identifiable {
         }
         // Their alerts handed to macOS again, in case it has lost any, and watched for here.
         Task { @MainActor [weak self] in self?.startReminders() }
+        // Set yourself as away last time: still (didSet doesn't run in init).
+        isAway = UserDefaults.standard.bool(forKey: "away.\(id)")
+        ownPresence.isAway = isAway
     }
 
     /// A request to verify came in: shown at once unless something else is open, when the room
