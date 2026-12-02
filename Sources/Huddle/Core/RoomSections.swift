@@ -1,6 +1,38 @@
 import Foundation
 import MatrixRustSDK
 
+/// Which rooms the room list shows (its chips, and the View menu): all of them, only those with
+/// news, or only those mentioning you. One at a time, as Element's room list has its filters,
+/// and the Mac's, as Element keeps its choice on each device.
+enum RoomListFilter: String {
+    case all
+    case unread
+    case mentions
+
+    static let key = "roomListFilter"
+    /// Where the Unread filter was kept when it was the only one: on or off.
+    static let oldUnreadKey = "roomListUnreadOnly"
+
+    /// Whether a room is one the filter keeps: one with news (RoomSummary.hasNews), or one
+    /// mentioning you, unread.
+    func keeps(_ room: RoomSummary) -> Bool {
+        switch self {
+        case .all: true
+        case .unread: room.hasNews
+        case .mentions: room.mentions > 0
+        }
+    }
+
+    /// The Unread filter left on when it was the only one, now the choice of it.
+    static func adoptOldSetting(_ defaults: UserDefaults = .standard) {
+        guard defaults.object(forKey: oldUnreadKey) != nil else { return }
+        if defaults.string(forKey: key) == nil, defaults.bool(forKey: oldUnreadKey) {
+            defaults.set(RoomListFilter.unread.rawValue, forKey: key)
+        }
+        defaults.removeObject(forKey: oldUnreadKey)
+    }
+}
+
 /// How each section of the room list is ordered (View ▸ Sort Rooms By): by activity, the most
 /// recent first, as the server's room list comes; or by name, as Element's A–Z. Element keeps
 /// its choice on each device, not with the account, so this is the Mac's.

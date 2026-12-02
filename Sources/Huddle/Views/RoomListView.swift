@@ -13,7 +13,7 @@ struct RoomListView: View {
     /// The row the pointer is on, which shows a wash.
     @State private var hover = RoomListHover()
     @AppSetting(RoomListStyle.key) private var rowStyle = RoomListStyle.standard
-    @AppSetting(UnreadFilterToggle.key) private var showsOnlyUnread = false
+    @AppSetting(RoomListFilter.key) private var filter = RoomListFilter.all
     @AppSetting(RoomListSort.key) private var sort = RoomListSort.activity
 
     private struct NewSection {
@@ -29,10 +29,10 @@ struct RoomListView: View {
         dialogs(on: list)
             // The Mac's choices, for the account shown.
             .onAppear {
-                account.showsOnlyUnread = showsOnlyUnread
+                account.roomFilter = filter
                 account.roomOrder = sort
             }
-            .onChanged(of: showsOnlyUnread) { account.showsOnlyUnread = showsOnlyUnread }
+            .onChanged(of: filter) { account.roomFilter = filter }
             .onChanged(of: sort) { account.roomOrder = sort }
     } }
 
@@ -41,7 +41,7 @@ struct RoomListView: View {
             List(selection: $account.selectedRoomID) { WithPerceptionTracking {
                 // Under the search field, as Element's room list has its filters: a row of the
                 // list's own, which can't be chosen, rather than over it.
-                RoomListFilters(showsOnlyUnread: $showsOnlyUnread, sort: $sort)
+                RoomListFilters(filter: $filter, sort: $sort)
                 ForEach(account.sections) { section in WithPerceptionTracking {
                     RoomListSection(account: account, section: section, actions: actions)
                 } }
@@ -65,13 +65,19 @@ struct RoomListView: View {
             if account.sections.isEmpty {
                 if !account.searchText.isEmpty {
                     SearchEmptyState(text: account.searchText)
-                } else if account.isFilteringUnread, account.hasLoadedRooms {
+                } else if account.activeFilter != .all, account.hasLoadedRooms {
                     EmptyState {
-                        Label("No Unread Rooms", systemImage: "checkmark.circle")
+                        if account.activeFilter == .mentions {
+                            Label("No Mentions", systemImage: "at")
+                        } else {
+                            Label("No Unread Rooms", systemImage: "checkmark.circle")
+                        }
                     } description: {
-                        Text(account.selectedSpaceID == nil ? "You’re all caught up." : "Everything in this space is read.")
+                        Text(account.activeFilter == .mentions
+                             ? "Nobody has mentioned you since you last read \(account.selectedSpaceID == nil ? "your rooms" : "this space")."
+                             : account.selectedSpaceID == nil ? "You’re all caught up." : "Everything in this space is read.")
                     } actions: {
-                        Button("Show All Rooms") { showsOnlyUnread = false }
+                        Button("Show All Rooms") { filter = .all }
                     }
                 } else if let space = account.selectedSpaceID, account.hasLoadedRooms {
                     SpaceEmptyList(account: account, spaceID: space)
@@ -780,14 +786,16 @@ private struct RoomRow: View {
     }
 }
 
-/// View ▸ Show Only Unread Rooms (⌥⌘U): the room list narrowed to rooms with news, as Mail's
-/// filter narrows a mailbox to unread mail. The Mac's choice.
-struct UnreadFilterToggle: View {
-    static let key = "roomListUnreadOnly"
-    @AppStorage(Self.key) private var isOn = false
+/// View ▸ Show Only Unread Rooms (⌥⌘U), or Mentions: the room list narrowed to rooms with news,
+/// as Mail's filter narrows a mailbox to unread mail, or to those mentioning you. On, it's the
+/// filter (another one goes off); off, all rooms show. The Mac's choice.
+struct RoomFilterToggle: View {
+    let filter: RoomListFilter
+    let title: String
+    @AppStorage(RoomListFilter.key) private var chosen = RoomListFilter.all
 
     var body: some View {
-        Toggle("Show Only Unread Rooms", isOn: $isOn)
+        Toggle(title, isOn: Binding(get: { chosen == filter }, set: { chosen = $0 ? filter : .all }))
     }
 }
 
@@ -805,17 +813,20 @@ struct RoomSortPicker: View {
 }
 
 /// The room list's filters, under its search field, as Element's (on the web and Element X)
-/// sit over theirs: Unread, which shows only rooms with news while it's on. At the row's end,
+/// sit over theirs: Unread, which shows only rooms with news while it's on, and Mentions, only
+/// those mentioning you; one at a time, as Element's are. At the row's end,
 /// the list's order, as Mail has its sort over its messages: the order it's in, which a click
 /// changes (View ▸ Sort Rooms By).
 private struct RoomListFilters: View {
-    @Binding var showsOnlyUnread: Bool
+    @Binding var filter: RoomListFilter
     @Binding var sort: RoomListSort
 
     var body: some View {
         HStack(spacing: 6) {
-            FilterChip(title: "Unread", isOn: $showsOnlyUnread)
-                .help(showsOnlyUnread ? "Show all rooms (⌥⌘U)" : "Show only unread rooms (⌥⌘U)")
+            FilterChip(title: "Unread", accessibilityLabel: "Show only unread rooms", isOn: isOn(.unread))
+                .help(filter == .unread ? "Show all rooms (⌥⌘U)" : "Show only unread rooms (⌥⌘U)")
+            FilterChip(title: "Mentions", accessibilityLabel: "Show only rooms mentioning you", isOn: isOn(.mentions))
+                .help(filter == .mentions ? "Show all rooms" : "Show only rooms where you’re mentioned")
             Spacer(minLength: 0)
             Menu {
                 Picker("Sort Rooms By", selection: $sort) {
@@ -847,11 +858,17 @@ private struct RoomListFilters: View {
         .padding(.top, 2)
         .listRowSeparator(.hidden)
     }
+
+    /// A chip's state: on while it's the filter; turned on, it's the filter, another one going off.
+    private func isOn(_ chip: RoomListFilter) -> Binding<Bool> {
+        Binding(get: { filter == chip }, set: { filter = $0 ? chip : .all })
+    }
 }
 
 /// A filter that's on or off: filled in the accent colour while it's on.
 private struct FilterChip: View {
     let title: String
+    let accessibilityLabel: String
     @Binding var isOn: Bool
 
     var body: some View {
@@ -865,7 +882,7 @@ private struct FilterChip: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Show only unread rooms")
+        .accessibilityLabel(accessibilityLabel)
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }

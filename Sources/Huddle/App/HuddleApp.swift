@@ -138,8 +138,9 @@ struct HuddleApp: App {
             Group {
                 // View ▸ Show Only Unread Rooms (⌥⌘U), under Show Sidebar.
                 CommandGroup(after: .sidebar) {
-                    UnreadFilterToggle()
+                    RoomFilterToggle(filter: .unread, title: "Show Only Unread Rooms")
                         .keyboardShortcut("u", modifiers: [.command, .option])
+                    RoomFilterToggle(filter: .mentions, title: "Show Only Mentions")
                     RoomSortPicker()
                 }
                 // Moving around: rooms, spaces, and the way back. Paused while something is over the
