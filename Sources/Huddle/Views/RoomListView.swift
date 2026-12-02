@@ -11,6 +11,7 @@ struct RoomListView: View {
     @State private var failure: Failure?
     /// The row the pointer is on, which shows a wash.
     @State private var hover = RoomListHover()
+    @AppStorage(RoomListStyle.key) private var rowStyle = RoomListStyle.standard
 
     private struct NewSection {
         var roomID: String?
@@ -40,6 +41,7 @@ struct RoomListView: View {
                 proxy.scrollTo(roomID)
             }
             .environment(\.roomListHover, hover)
+            .environment(\.roomListStyle, rowStyle)
             .background(RoomListPointerArea(hover: hover))
             // Rooms changing places under a still pointer: the wash goes to the row now there.
             .onChange(of: account.sections.flatMap { $0.rooms.map(\.id) }) { hover.rowsMoved() }
@@ -543,6 +545,7 @@ private struct RoomRow: View {
     var draft: DraftPreview?
     /// The open room's row, drawn in the accent colour when the list has the focus.
     var isSelected = false
+    @Environment(\.roomListStyle) private var style
 
     /// The reaction, when it is more recent than the room's newest message.
     private var latestReaction: ReactionPreview? {
@@ -577,6 +580,76 @@ private struct RoomRow: View {
     }
 
     var body: some View {
+        switch style {
+        case .standard: standard
+        case .compact: compact
+        }
+    }
+
+    /// Whether the room has news: its name in bold, as Slack and Mail show what's unread.
+    private var isNews: Bool { room.showsUnread || room.isHighlighted }
+
+    /// The room's name, a room's with "#" before it, as Slack marks its channels: drawn, not
+    /// part of the name. Where a section mixes rooms with direct and group chats (Favourites,
+    /// your own), it tells them apart, as a picture alone doesn't. In the name's own colour,
+    /// fainter unless the room has news, so it fades with the name in a window in the
+    /// background, as a grey of its own wouldn't. VoiceOver says the name.
+    private var name: some View {
+        let shown = Text(room.name).fontWeight(isNews ? .semibold : .regular)
+        // While the room has news, bold in the name's own colour, as the name is; otherwise
+        // fainter than it.
+        let mark = isNews ? Text("#").fontWeight(.semibold)
+                          : Text("#").foregroundColor(Color.primary.opacity(Self.markOpacity))
+        let marked = room.isDirect ? shown : mark + Text(" ") + shown
+        return marked.accessibilityLabel(room.name)
+    }
+
+    /// One line, as Slack's sidebar has it: the room's picture, small (a direct chat's with
+    /// whether they're around), its name, a room's with its "#", and its badges. No newest
+    /// message or time: VoiceOver says the newest message all the same.
+    private var compact: some View {
+        HStack(spacing: 7) {
+            AvatarView(media: media, url: room.avatarURL, name: room.name, seed: room.avatarSeed,
+                       size: Self.compactIcon)
+                .presenceDot(presence, avatarSize: Self.compactIcon)
+                .help(presence?.description ?? "")
+            name
+                .lineLimit(1)
+                .accessibilityValue(typing ?? preview)
+            Spacer(minLength: 4)
+            if draft != nil {
+                // A message being written there: where Slack marks it, beside the name.
+                Image(systemName: "pencil")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .help("Draft")
+                    .accessibilityLabel("Draft")
+            }
+            if room.hasCall {
+                Image(systemName: "phone.fill")
+                    .font(.caption)
+                    .foregroundStyle(.green)
+                    .help("A call is going on")
+                    .accessibilityLabel("Call going on")
+            }
+            if room.isMuted {
+                Image(systemName: "bell.slash.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: Self.badgeWidth)
+                    .help("Muted")
+                    .accessibilityLabel("Muted")
+            }
+            badge
+        }
+        .padding(.vertical, 1)
+    }
+
+    private static let compactIcon: CGFloat = 18
+    /// How strong a room's "#" is beside its name.
+    private static let markOpacity = 0.5
+
+    private var standard: some View {
         HStack(spacing: 10) {
             AvatarView(media: media, url: room.avatarURL, name: room.name, seed: room.avatarSeed, size: 36)
                 .presenceDot(presence, avatarSize: 36)
@@ -584,8 +657,7 @@ private struct RoomRow: View {
                 .accessibilityValue(presence?.description ?? "")
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(room.name)
-                        .fontWeight(room.showsUnread || room.isHighlighted ? .semibold : .regular)
+                    name
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     if room.hasCall {
