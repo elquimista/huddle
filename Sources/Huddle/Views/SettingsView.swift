@@ -72,6 +72,32 @@ enum MessageLayout: String, CaseIterable, Identifiable {
     }
 }
 
+/// How the room list's rows are drawn: two lines each, with the newest message, or one, as
+/// Slack's sidebar has them, the pictures small. A room's name has its "#" either way
+/// (RoomListView).
+enum RoomListStyle: String, CaseIterable, Identifiable {
+    case standard
+    case compact
+
+    static let key = "roomListStyle"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .standard: "Standard"
+        case .compact: "Compact"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .standard: "Two lines per room, with its newest message"
+        case .compact: "One line per room, without its newest message"
+        }
+    }
+}
+
 /// How a message of nothing but a few emoji is drawn.
 enum EmojiSize: String, CaseIterable, Identifiable {
     case normal
@@ -109,6 +135,8 @@ extension EnvironmentValues {
     @Entry var messageLayout: MessageLayout = .modern
     /// How emoji-only messages are drawn; read once by the timeline, like the layout.
     @Entry var emojiSize: EmojiSize = .large
+    /// How the room list's rows are drawn; read once by the list, not by every row.
+    @Entry var roomListStyle: RoomListStyle = .standard
     /// How wide the IRC layout's column of names is; read once by the timeline, like the layout.
     @Entry var ircNameWidth: CGFloat = IRCNameColumn.defaultWidth
     /// How wide a message's content (text, pictures, players) can be where it is shown.
@@ -358,6 +386,7 @@ private struct AppearanceSettingsTab: View {
     @AppSetting(AppAppearance.key) private var appearance = AppAppearance.automatic
     @AppSetting(MessageLayout.key) private var layout = MessageLayout.modern
     @AppSetting(EmojiSize.key) private var emojiSize = EmojiSize.large
+    @AppSetting(RoomListStyle.key) private var roomListStyle = RoomListStyle.standard
 
     var body: some View { WithPerceptionTracking {
         SettingsForm {
@@ -374,6 +403,20 @@ private struct AppearanceSettingsTab: View {
                 }
             }
             .onChanged(of: appearance) { AppAppearance.apply() }
+            Section {
+                SettingRow(title: "Layout", detail: roomListStyle.summary) {
+                    Picker("Room list layout", selection: $roomListStyle) {
+                        ForEach(RoomListStyle.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                }
+            } header: {
+                Text("Room List")
+            }
             Section {
                 SettingRow(title: "Layout", detail: layout.summary) {
                     Picker("Layout", selection: $layout) {
