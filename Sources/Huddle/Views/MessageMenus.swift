@@ -231,7 +231,8 @@ final class MessageTextMenu {
     /// as one address and goes to another), and copying where it goes.
     private static func linkItems(in field: NSTextField, at event: NSEvent) -> [NSMenuItem] {
         guard let url = SelectableText.link(in: field, at: event.locationInWindow),
-              url.scheme != Spoiler.scheme, url.scheme != PersonLink.scheme else { return [] }
+              url.scheme != Spoiler.scheme, url.scheme != PersonLink.scheme,
+              url.scheme != CollapsibleSection.scheme else { return [] }
         return [
             ClosureMenuItem(title: "Open Link") { LinkPolicy.action(url) },
             ClosureMenuItem(title: "Copy Link") { MessageClipboard.copy(LinkPolicy.target(of: url).absoluteString) },

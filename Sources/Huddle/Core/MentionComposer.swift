@@ -58,9 +58,11 @@ enum MentionComposer {
     /// The event to send: its text as typed, with HTML too if it has formatting (Markdown),
     /// mentions or custom emoji, the HTML linking each mentioned person and the message naming
     /// them, so their client notifies them, and showing each custom emoji's picture.
+    /// - Parameter markdown: whether it's written in Markdown, or sent as typed (Element's
+    ///   "Enable Markdown", ComposerSettings.swift).
     static func content(for text: String, mentions: [ComposedMention],
-                        emoticons: Emoticons = .none) -> RoomMessageEventContentWithoutRelation {
-        content(from: parts(for: text, mentions: mentions, emoticons: emoticons))
+                        emoticons: Emoticons = .none, markdown: Bool = true) -> RoomMessageEventContentWithoutRelation {
+        content(from: parts(for: text, mentions: mentions, emoticons: emoticons, markdown: markdown))
     }
 
     /// The event for a message's pieces: plain text, HTML if any, and who's mentioned.
@@ -79,8 +81,8 @@ enum MentionComposer {
 
     /// The same for an emote: /me, or an edited one.
     static func emoteContent(for text: String, mentions: [ComposedMention],
-                             emoticons: Emoticons = .none) -> RoomMessageEventContentWithoutRelation {
-        let parts = parts(for: text, mentions: mentions, emoticons: emoticons)
+                             emoticons: Emoticons = .none, markdown: Bool = true) -> RoomMessageEventContentWithoutRelation {
+        let parts = parts(for: text, mentions: mentions, emoticons: emoticons, markdown: markdown)
         let content: RoomMessageEventContentWithoutRelation
         if let html = parts.html {
             content = messageEventContentFromHtmlAsEmote(body: parts.plain, htmlBody: html)
@@ -148,7 +150,9 @@ enum MentionComposer {
     /// The pieces of a message (or a picture's caption): its plain text, as typed with each
     /// mention by name; HTML if formatting (Markdown), a mention or a custom emoji (its
     /// ":name:", typed for one of `emoticons`) calls for it; and who is mentioned.
-    static func parts(for text: String, mentions: [ComposedMention], emoticons: Emoticons = .none) -> Parts {
+    static func parts(for text: String, mentions: [ComposedMention], emoticons: Emoticons = .none,
+                      markdown: Bool = true) -> Parts {
+        guard markdown else { return plainParts(for: text, mentions: mentions, emoticons: emoticons) }
         if let withSpoilers = spoilerParts(of: text, mentions: mentions, emoticons: emoticons) { return withSpoilers }
         return parts(for: text, mentions: mentions, emoticons: emoticons, spoilers: false)
     }
@@ -235,22 +239,31 @@ enum MentionComposer {
         content(from: plainParts(for: text, mentions: mentions))
     }
 
-    /// Its pieces: HTML only to link the people it mentions.
-    static func plainParts(for text: String, mentions: [ComposedMention]) -> Parts {
+    /// Its pieces: HTML only to link the people it mentions, and show any custom emoji.
+    static func plainParts(for text: String, mentions: [ComposedMention], emoticons: Emoticons = .none) -> Parts {
         var plain = ""
         var html = ""
         var userIDs: [String] = []
         var mentionsRoom = false
-        var linksRooms = false
+        // A room linked or a custom emoji: HTML, for its link or picture.
+        var needsHTML = false
         for piece in pieces(of: text, mentions: mentions) {
             switch piece {
             case .text(let run):
                 plain += run
-                html += escape(run).replacingOccurrences(of: "\n", with: "<br>")
+                for part in emoticons.pieces(of: run) {
+                    switch part {
+                    case .text(let typed):
+                        html += escape(typed).replacingOccurrences(of: "\n", with: "<br>")
+                    case .emoticon(let emoticon):
+                        needsHTML = true
+                        html += emoticon.html
+                    }
+                }
             case .mention(let mention):
                 plain += sentName(of: mention)
                 if let link = mention.roomLink {
-                    linksRooms = true
+                    needsHTML = true
                     html += "<a href=\"\(RoomLink.url(for: link))\">\(escape(mention.label))</a>"
                     continue
                 }
@@ -264,21 +277,22 @@ enum MentionComposer {
             }
         }
         guard !userIDs.isEmpty || mentionsRoom else {
-            return (plain, linksRooms ? html : nil, nil)
+            return (plain, needsHTML ? html : nil, nil)
         }
         return (plain, html, Mentions(userIds: userIDs, room: mentionsRoom))
     }
 
     /// A message hidden until it's clicked (/spoiler), Markdown and mentions and all.
     static func spoilerContent(for text: String, mentions: [ComposedMention],
-                               emoticons: Emoticons = .none) -> RoomMessageEventContentWithoutRelation {
-        content(from: spoilerParts(for: text, mentions: mentions, emoticons: emoticons))
+                               emoticons: Emoticons = .none, markdown: Bool = true) -> RoomMessageEventContentWithoutRelation {
+        content(from: spoilerParts(for: text, mentions: mentions, emoticons: emoticons, markdown: markdown))
     }
 
     /// Its pieces. Its plain text says only that there's a spoiler, as the spec asks: plain text
     /// is what notifications, and apps without HTML, show.
-    static func spoilerParts(for text: String, mentions: [ComposedMention], emoticons: Emoticons = .none) -> Parts {
-        let parts = parts(for: text, mentions: mentions, emoticons: emoticons)
+    static func spoilerParts(for text: String, mentions: [ComposedMention], emoticons: Emoticons = .none,
+                             markdown: Bool = true) -> Parts {
+        let parts = parts(for: text, mentions: mentions, emoticons: emoticons, markdown: markdown)
         let inner = parts.html ?? escape(parts.plain).replacingOccurrences(of: "\n", with: "<br>")
         return ("[Spoiler]", "<span data-mx-spoiler>\(inner)</span>", parts.mentions)
     }

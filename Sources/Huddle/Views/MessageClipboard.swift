@@ -153,7 +153,8 @@ final class CopiedSelection: NSObject {
         unpad(result.mutableString)
         result.enumerateAttribute(.link, in: NSRange(location: 0, length: result.length)) { value, range, _ in
             let link = (value as? URL)?.absoluteString ?? value as? String
-            if link?.hasPrefix(Spoiler.scheme + ":") == true || link?.hasPrefix(PersonLink.scheme + ":") == true {
+            if link?.hasPrefix(Spoiler.scheme + ":") == true || link?.hasPrefix(PersonLink.scheme + ":") == true
+                || link?.hasPrefix(CollapsibleSection.scheme + ":") == true {
                 result.removeAttribute(.link, range: range)
             }
         }

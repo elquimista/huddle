@@ -150,10 +150,12 @@ extension Notifier {
 
 extension AccountSession {
     /// Sends a message typed outside the room's composer (in a notification), as the composer
-    /// would: Markdown, to the room or into a thread. Then marks what it answers as read.
+    /// would: in Markdown, unless it's turned off, to the room or into a thread. Then marks what
+    /// it answers as read.
     func sendReply(_ text: String, roomID: String, threadRoot: String?) async throws {
         let timeline = try await answeringTimeline(roomID: roomID, threadRoot: threadRoot)
-        _ = try await timeline.send(msg: MentionComposer.content(for: text, mentions: [], emoticons: emoticons(inRoom: roomID)))
+        _ = try await timeline.send(msg: MentionComposer.content(for: text, mentions: [], emoticons: emoticons(inRoom: roomID),
+                                                                 markdown: usesMarkdown))
         await markAnswered(roomID: roomID, threadRoot: threadRoot, timeline: timeline)
     }
 

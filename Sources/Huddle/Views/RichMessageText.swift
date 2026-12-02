@@ -316,13 +316,24 @@ private struct LinkActions: ViewModifier {
     let links: [MessageLinks.Link]
     @Environment(\.openURL) private var openURL
 
+    /// What a link's action is called: "Open “…”", "Show “Bob”" for a mention, and "Show" or
+    /// "Hide" for a collapsible section, by its summary.
+    private static func title(of link: MessageLinks.Link) -> String {
+        if CollapsibleSection.number(in: link.url) != nil {
+            let isOpen = link.text.hasPrefix("▾")
+            let summary = link.text.drop { $0 == "▸" || $0 == "▾" || $0.isWhitespace }
+            return isOpen ? "Hide “\(summary)”" : "Show “\(summary)”"
+        }
+        return PersonLink.userID(in: link.url) == nil ? "Open “\(link.text)”" : "Show “\(link.text)”"
+    }
+
     func body(content: Content) -> some View {
         content.accessibilityActions {
             // Last first: SwiftUI lists actions back to front, and VoiceOver should read them
             // in the message's order.
             ForEach(links.reversed()) { link in
-                // A mention shows the person's card.
-                Button(PersonLink.userID(in: link.url) == nil ? "Open “\(link.text)”" : "Show “\(link.text)”") { openURL(link.url) }
+                // A mention shows the person's card; a collapsible section's summary opens or shuts it.
+                Button(Self.title(of: link)) { openURL(link.url) }
             }
         }
     }
