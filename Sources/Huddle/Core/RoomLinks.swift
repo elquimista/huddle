@@ -109,7 +109,20 @@ struct RoomLinkJoin {
     }
 }
 
+/// A room about to be left from its menu in the room list, to ask about first in the window.
+struct LeaveRoomRequest: Identifiable, Equatable {
+    let roomID: String
+    let name: String
+    var id: String { roomID }
+}
+
 extension AccountSession {
+    /// A link to a room, as its "#" mention sends it: by its address, or by its ID and this
+    /// account's server (Copy Link, in its menu in the room list).
+    func link(toRoom room: RoomSummary) -> String {
+        RoomLink.url(for: RoomLink.target(alias: room.alias, roomID: room.id, server: userID.matrixServer))
+    }
+
     /// The room (or space) a link's address or ID is, among those this account is in.
     func joinedRoom(_ room: String) -> RoomSummary? {
         allRooms.first { !$0.isInvite && ($0.id == room || $0.alias == room) }

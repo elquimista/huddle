@@ -385,6 +385,16 @@ struct MainView: View {
             Text(question.message)
         }
         .ignoreQuestion($account.ignoreRequest, account: account)
+        // Leave…, from a room's menu in the list: as Room Info asks it.
+        .confirmationDialog("Leave “\(account.leaveRequest?.name ?? "")”?", isPresented: Binding(
+            get: { account.leaveRequest != nil }, set: { if !$0 { account.leaveRequest = nil } }
+        ), presenting: account.leaveRequest) { request in
+            Button("Leave", role: .destructive) {
+                FailureAlert.run("Couldn’t Leave “\(request.name)”") { try await account.leave(roomID: request.roomID) }
+            }
+        } message: { _ in
+            Text("You’ll stop getting its messages, and may need an invitation to come back.")
+        }
         .detailTitlebarSeparatorHidden()
     }
 }

@@ -360,6 +360,8 @@ final class AccountSession: Identifiable {
     var roomLinkQuestion: RoomLinkQuestion?
     /// Someone about to be ignored, from their card, to ask about first in the window.
     var ignoreRequest: IgnoreRequest?
+    /// A room about to be left, from its menu in the room list, to ask about first.
+    var leaveRequest: LeaveRoomRequest?
     /// Searching this account's messages; made the first time it's wanted.
     var search: MessageSearch {
         if let searchModel { return searchModel }
