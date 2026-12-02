@@ -322,7 +322,8 @@ private struct LinkActions: ViewModifier {
             // Last first: SwiftUI lists actions back to front, and VoiceOver should read them
             // in the message's order.
             ForEach(links.reversed()) { link in
-                Button("Open “\(link.text)”") { openURL(link.url) }
+                // A mention shows the person's card.
+                Button(PersonLink.userID(in: link.url) == nil ? "Open “\(link.text)”" : "Show “\(link.text)”") { openURL(link.url) }
             }
         }
     }

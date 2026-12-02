@@ -383,6 +383,7 @@ struct MainView: View {
         } } message: { question in
             Text(question.message)
         }
+        .ignoreQuestion($account.ignoreRequest, account: account)
         .detailTitlebarSeparatorHidden()
     } }
 }

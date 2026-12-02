@@ -77,6 +77,37 @@ private struct LinkPointer: ViewModifier {
     }
 }
 
+/// A click on a link in a message's text opens it, every time. SwiftUI opens a link clicked in
+/// selectable text only when the click is the one that starts selecting in it: once text in
+/// it has been clicked (a link opened, a person's card shown, words selected), clicks go to the
+/// editor selecting in it, which leaves links alone, and another click on a link did nothing.
+/// A click on a link there ends the selecting first, so the click is the first again.
+@MainActor
+final class LinkClicks {
+    static let shared = LinkClicks()
+    private var monitor: Any?
+
+    func install() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            Self.clickBegan(event)
+            return event
+        }
+    }
+
+    private static func clickBegan(_ event: NSEvent) {
+        // A plain click: Shift or Command extends what's selected, and a double click selects a word.
+        guard event.clickCount == 1,
+              event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
+              let window = event.window,
+              let field = SelectableText.field(in: window, at: event.locationInWindow),
+              field.currentEditor() != nil,
+              SelectableText.link(in: field, at: event.locationInWindow) != nil else { return }
+        window.endEditing(for: field)
+        if field.currentEditor() != nil { window.makeFirstResponder(nil) }
+    }
+}
+
 /// SwiftUI's selectable text (a message's, a topic's), as AppKit holds it: a text field laid
 /// over the text (SwiftUI's SelectionTextField), which has the text and its links, and lays it
 /// out as it's drawn.
@@ -134,6 +165,28 @@ enum SelectableText {
         guard layout.manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: layout.container)
             .insetBy(dx: -1, dy: -1).contains(inText) else { return nil }
         return index
+    }
+
+    /// Where the link under a point is drawn, in the field's coordinates: its part on the line
+    /// the point is on, for one that runs over two.
+    static func linkRect(in field: NSTextField, at locationInWindow: NSPoint) -> NSRect? {
+        let text = field.attributedStringValue
+        guard hasLinks(text), let cell = field.cell,
+              let index = characterIndex(in: field, text: text, at: locationInWindow) else { return nil }
+        var range = NSRange()
+        guard text.attribute(.link, at: index, effectiveRange: &range) != nil else { return nil }
+        let area = cell.drawingRect(forBounds: field.bounds)
+        let layout = laidOut(text, width: area.width, for: field)
+        let glyphs = layout.manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        let line = layout.manager.lineFragmentRect(forGlyphAt: layout.manager.glyphIndexForCharacter(at: index),
+                                                   effectiveRange: nil)
+        var rect = layout.manager.boundingRect(forGlyphRange: glyphs, in: layout.container).intersection(line)
+        guard !rect.isNull else { return nil }
+        // From the text's coordinates (down from its top) to the field's.
+        rect.origin.x += area.minX
+        let top = rect.minY + (field.isFlipped ? area.minY : field.bounds.height - area.maxY)
+        rect.origin.y = field.isFlipped ? top : field.bounds.height - top - rect.height
+        return rect
     }
 
     private static func hasLinks(_ text: NSAttributedString) -> Bool {

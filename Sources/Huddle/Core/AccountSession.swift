@@ -326,6 +326,8 @@ final class AccountSession: Identifiable {
     var sheet: AccountSheet?
     /// Whether to join a room a link clicked goes to, or why joining it didn't work.
     var roomLinkQuestion: RoomLinkQuestion?
+    /// Someone about to be ignored, from their card, to ask about first in the window.
+    var ignoreRequest: IgnoreRequest?
     /// Searching this account's messages; made the first time it's wanted.
     var search: MessageSearch {
         if let searchModel { return searchModel }

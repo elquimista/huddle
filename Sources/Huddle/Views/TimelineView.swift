@@ -2986,20 +2986,24 @@ private struct MessageView: View {
     private var modernRow: some View {
         HStack(alignment: .top, spacing: 10) {
             if message.showsHeader {
-                AvatarView(media: media,
-                           url: message.senderAvatarURL,
-                           name: message.senderName,
-                           seed: message.sender,
-                           size: 32)
+                senderButton {
+                    AvatarView(media: media,
+                               url: message.senderAvatarURL,
+                               name: message.senderName,
+                               seed: message.sender,
+                               size: 32)
+                }
             } else {
                 Color.clear.frame(width: 32, height: 1)
             }
             VStack(alignment: .leading, spacing: 3) {
                 if message.showsHeader {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(message.senderName)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(NameColors.shared.color(for: message.sender, inRoom: timeline.roomID))
+                        senderButton {
+                            Text(message.senderName)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(NameColors.shared.color(for: message.sender, inRoom: timeline.roomID))
+                        }
                         Text(message.date.formatted(date: .omitted, time: .shortened))
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -3026,7 +3030,7 @@ private struct MessageView: View {
                     .monospacedDigit()
                     .foregroundStyle(.tertiary)
                     .frame(width: 54, alignment: .trailing)
-                ircName
+                senderButton { ircName }
                     .frame(width: nameWidth, alignment: .trailing)
                     .help(message.sender)
             }
@@ -3154,17 +3158,21 @@ private struct MessageView: View {
                     .padding(.bottom, 5)
             }
             if message.showsHeader, bubbleShowsSender {
-                Text(message.senderName)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(NameColors.shared.color(for: message.sender, inRoom: timeline.roomID))
+                senderButton {
+                    Text(message.senderName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(NameColors.shared.color(for: message.sender, inRoom: timeline.roomID))
+                }
                     .padding(.leading, Bubble.avatarSize + Bubble.avatarGap + Bubble.tailWidth + Bubble.textInset.leading)
             }
             HStack(alignment: .bubbleFoot, spacing: Bubble.avatarGap) {
                 if message.isOwn { Spacer(minLength: 56) }
                 if bubbleShowsSender {
                     if message.endsRun {
-                        AvatarView(media: media, url: message.senderAvatarURL, name: message.senderName,
-                                   seed: message.sender, size: Bubble.avatarSize)
+                        senderButton {
+                            AvatarView(media: media, url: message.senderAvatarURL, name: message.senderName,
+                                       seed: message.sender, size: Bubble.avatarSize)
+                        }
                     } else {
                         Color.clear.frame(width: Bubble.avatarSize, height: 1)
                     }
@@ -3440,6 +3448,8 @@ private struct MessageView: View {
     /// a link doesn't come as a click, Show Spoilers shows them all.
     private var bodyView: some View {
         bodyContent
+            // A mention shows the person's card (PersonCard).
+            .mentionCards(timeline: timeline, media: media)
             .environment(\.openURL, OpenURLAction { url in
                 if let room = RoomLink.target(of: url.absoluteString) {
                     timeline.openRoomLink(room)
@@ -3454,6 +3464,12 @@ private struct MessageView: View {
                     Button("Show Spoilers") { shownSpoilers = Set(0..<spoilerCount) }
                 }
             }
+    }
+
+    /// The sender's name or picture, which shows their card on a click.
+    private func senderButton(@ViewBuilder label: () -> some View) -> some View {
+        PersonCardButton(userID: message.sender, timeline: timeline, media: media,
+                         avatarURL: message.senderAvatarURL, label: label)
     }
 
     /// How many spoilers the message has: at most, as many as its HTML names.

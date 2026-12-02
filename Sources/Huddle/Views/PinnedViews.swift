@@ -280,13 +280,17 @@ private struct PinnedRow: View {
     var body: some View { WithPerceptionTracking {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                AvatarView(media: media, url: message.senderAvatarURL, name: message.senderName,
-                           seed: message.sender, size: 24)
+                PersonCardButton(userID: message.sender, timeline: pins, media: media, avatarURL: message.senderAvatarURL) {
+                    AvatarView(media: media, url: message.senderAvatarURL, name: message.senderName,
+                               seed: message.sender, size: 24)
+                }
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(message.senderName)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(NameColors.shared.color(for: message.sender, inRoom: nameColorRoom))
-                        .lineLimit(1)
+                    PersonCardButton(userID: message.sender, timeline: pins, media: media, avatarURL: message.senderAvatarURL) {
+                        Text(message.senderName)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(NameColors.shared.color(for: message.sender, inRoom: nameColorRoom))
+                            .lineLimit(1)
+                    }
                     Text(subtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -296,6 +300,7 @@ private struct PinnedRow: View {
             }
             content
                 .environment(\.messageIsHovered, isHovering)
+                .mentionCards(timeline: pins, media: media)
         }
         .padding(Self.margin)
         .frame(maxWidth: .infinity, alignment: .leading)

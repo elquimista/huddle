@@ -119,13 +119,14 @@ final class MessageFormatterTests: XCTestCase {
     }
 
     /// VoiceOver gets an action for each link (RichMessageText.swift), a link in several runs
-    /// taken as one, and none for a spoiler's pill or a mention.
+    /// taken as one, and a mention's, which shows the person's card; none for a spoiler's pill.
     func testEachLinkHasItsAction() {
         let text = render("<a href=\"https://a.example\">one <b>link</b></a> and <a href=\"https://b.example\">two</a>, "
                           + "<span data-mx-spoiler>s</span>, <a href=\"https://matrix.to/#/@bob:example.org\">Bob</a>, https://c.example")
         let links = MessageLinks.links(in: text)
-        XCTAssertEqual(links.map(\.text), ["one link", "two", "https://c.example"])
-        XCTAssertEqual(links.map(\.url.absoluteString), ["https://a.example", "https://b.example", "https://c.example"])
+        XCTAssertEqual(links.map(\.text), ["one link", "two", "@bob", "https://c.example"])
+        XCTAssertEqual(links.map(\.url.absoluteString),
+                       ["https://a.example", "https://b.example", "x-huddle-person:@bob:example.org", "https://c.example"])
         let many = render(String(repeating: "<a href=\"https://a.example\">x</a> ", count: 100))
         XCTAssertEqual(MessageLinks.links(in: many).count, MessageLinks.most)
     }
