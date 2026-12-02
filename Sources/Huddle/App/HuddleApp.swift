@@ -308,10 +308,8 @@ struct MainView: View {
     var body: some View {
         NavigationSplitView {
             HStack(spacing: 0) {
-                if SpaceRail.isShown(for: account) {
-                    SpaceRail(account: account)
-                    Divider()
-                }
+                SpaceRail(account: account)
+                Divider()
                 RoomListView(account: account)
             }
             .id(account.id)

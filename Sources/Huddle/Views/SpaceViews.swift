@@ -4,15 +4,11 @@ import SwiftUI
 // MARK: - Rail
 
 /// Down the left of the sidebar: Home (direct chats and rooms in no space), then the account's
-/// spaces, the spaces it has been invited to, and a way to make a new one. Shown only for an account
-/// with spaces or an invitation to one; for the rest, the room list has the sidebar to itself.
+/// spaces, the spaces it has been invited to, and a way to make a new one. There for every
+/// account, one without spaces too, as Element's and Slack's are: where spaces are found, and
+/// made, and the sidebar the same shape whichever account is shown.
 struct SpaceRail: View {
     let account: AccountSession
-
-    /// Whether the account has anything for the rail to show.
-    static func isShown(for account: AccountSession) -> Bool {
-        !account.spaces.isEmpty || !account.invitedSpaces.isEmpty
-    }
 
     var body: some View {
         VStack(spacing: 0) {
