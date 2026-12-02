@@ -297,6 +297,11 @@ final class AccountSession: Identifiable {
     var showsOnlyUnread = false {
         didSet { if showsOnlyUnread != oldValue { rebuildSections() } }
     }
+    /// How each section's rooms are ordered (View ▸ Sort Rooms By): the Mac's choice, which the
+    /// list hands each account it shows.
+    var roomOrder = RoomListSort.activity {
+        didSet { if roomOrder != oldValue { rebuildSections() } }
+    }
 
     /// Rooms with notifications.
     private(set) var roomBadgeCount = 0
@@ -723,7 +728,7 @@ final class AccountSession: Identifiable {
         }
         var result: [RoomSection] = []
         func add(_ id: String, _ title: String, _ kind: RoomSection.Kind, keepEmpty: Bool = false) {
-            let rooms = buckets[id] ?? []
+            let rooms = roomOrder.ordered(buckets[id] ?? [])
             if !rooms.isEmpty || keepEmpty { result.append(RoomSection(id: id, kind: kind, title: title, rooms: rooms)) }
         }
         add(RoomSection.invitesID, "Invitations", .invites)
@@ -739,7 +744,8 @@ final class AccountSession: Identifiable {
         }
         add(RoomSection.lowPriorityID, "Low Priority", .lowPriority)
         if !elsewhere.isEmpty {
-            result.append(RoomSection(id: RoomSection.elsewhereID, kind: .elsewhere, title: "Elsewhere", rooms: elsewhere))
+            result.append(RoomSection(id: RoomSection.elsewhereID, kind: .elsewhere, title: "Elsewhere",
+                                      rooms: roomOrder.ordered(elsewhere)))
         }
         if result != sections { sections = result }
         let flattened = result.flatMap(\.rooms)

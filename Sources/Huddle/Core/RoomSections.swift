@@ -1,6 +1,45 @@
 import Foundation
 import MatrixRustSDK
 
+/// How each section of the room list is ordered (View ▸ Sort Rooms By): by activity, the most
+/// recent first, as the server's room list comes; or by name, as Element's A–Z. Element keeps
+/// its choice on each device, not with the account, so this is the Mac's.
+enum RoomListSort: String, CaseIterable, Identifiable {
+    case activity
+    case name
+
+    static let key = "roomListSort"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .activity: "Activity"
+        case .name: "Name"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .activity: "The most recent first"
+        case .name: "By name, A to Z"
+        }
+    }
+
+    /// A section's rooms in this order: as they come, or by name, as Finder orders names
+    /// ("Room 2" before "Room 10", "Émile" with "Emile"), two of a name by ID, so they stay put.
+    func ordered(_ rooms: [RoomSummary]) -> [RoomSummary] {
+        guard self == .name else { return rooms }
+        return rooms.sorted { a, b in
+            switch a.name.localizedStandardCompare(b.name) {
+            case .orderedAscending: true
+            case .orderedDescending: false
+            case .orderedSame: a.id < b.id
+            }
+        }
+    }
+}
+
 /// A part of the room list: invitations, favourites, people (direct chats), the account's own
 /// sections, rooms, and low priority.
 ///

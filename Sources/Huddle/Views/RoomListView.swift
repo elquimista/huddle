@@ -13,6 +13,7 @@ struct RoomListView: View {
     @State private var hover = RoomListHover()
     @AppStorage(RoomListStyle.key) private var rowStyle = RoomListStyle.standard
     @AppStorage(UnreadFilterToggle.key) private var showsOnlyUnread = false
+    @AppStorage(RoomListSort.key) private var sort = RoomListSort.activity
 
     private struct NewSection {
         var roomID: String?
@@ -25,9 +26,13 @@ struct RoomListView: View {
 
     var body: some View {
         dialogs(on: list)
-            // The Mac's choice, for the account shown.
-            .onAppear { account.showsOnlyUnread = showsOnlyUnread }
+            // The Mac's choices, for the account shown.
+            .onAppear {
+                account.showsOnlyUnread = showsOnlyUnread
+                account.roomOrder = sort
+            }
             .onChange(of: showsOnlyUnread) { account.showsOnlyUnread = showsOnlyUnread }
+            .onChange(of: sort) { account.roomOrder = sort }
     }
 
     private var list: some View {
@@ -35,7 +40,7 @@ struct RoomListView: View {
             List(selection: $account.selectedRoomID) {
                 // Under the search field, as Element's room list has its filters: a row of the
                 // list's own, which can't be chosen, rather than over it.
-                RoomListFilters(showsOnlyUnread: $showsOnlyUnread)
+                RoomListFilters(showsOnlyUnread: $showsOnlyUnread, sort: $sort)
                 ForEach(account.sections) { section in
                     RoomListSection(account: account, section: section, actions: actions)
                 }
@@ -785,16 +790,58 @@ struct UnreadFilterToggle: View {
     }
 }
 
+/// View ▸ Sort Rooms By: Activity or Name (RoomListSort), the Mac's choice.
+struct RoomSortPicker: View {
+    @AppStorage(RoomListSort.key) private var sort = RoomListSort.activity
+
+    var body: some View {
+        Picker("Sort Rooms By", selection: $sort) {
+            ForEach(RoomListSort.allCases) { order in
+                Text(order.title).tag(order)
+            }
+        }
+    }
+}
+
 /// The room list's filters, under its search field, as Element's (on the web and Element X)
-/// sit over theirs: Unread, which shows only rooms with news while it's on.
+/// sit over theirs: Unread, which shows only rooms with news while it's on. At the row's end,
+/// the list's order, as Mail has its sort over its messages: the order it's in, which a click
+/// changes (View ▸ Sort Rooms By).
 private struct RoomListFilters: View {
     @Binding var showsOnlyUnread: Bool
+    @Binding var sort: RoomListSort
 
     var body: some View {
         HStack(spacing: 6) {
             FilterChip(title: "Unread", isOn: $showsOnlyUnread)
                 .help(showsOnlyUnread ? "Show all rooms (⌥⌘U)" : "Show only unread rooms (⌥⌘U)")
             Spacer(minLength: 0)
+            Menu {
+                Picker("Sort Rooms By", selection: $sort) {
+                    ForEach(RoomListSort.allCases) { order in
+                        Text(order.title).tag(order)
+                    }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.system(size: 11, weight: .medium))
+                    Text(sort.title)
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            // A button's menu, plain: its label as drawn, the arrows and all, as a borderless
+            // menu's isn't (that keeps only the title).
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Sort rooms by activity or by name")
+            .accessibilityLabel("Sort rooms by")
+            .accessibilityValue(sort.title)
         }
         .padding(.top, 2)
         .listRowSeparator(.hidden)
