@@ -20,8 +20,12 @@ struct RoomSummary: Identifiable, Equatable {
     /// Its address ("#room:server"), if it has one.
     var alias: String?
     var isDirect = false
-    /// In a direct chat with one other person: who that is.
+    /// In a direct chat with one other person: who that is. Not in a group with one other
+    /// person left (DirectChats).
     var directUserID: String?
+    /// A group chat with one other person left, which the server names after them as it would
+    /// a chat with them (DirectChats).
+    var isGroupWithOneLeft = false
     var isInvite = false
     var notifications = 0
     var mentions = 0
@@ -836,6 +840,7 @@ final class AccountSession: Identifiable {
         _ = allController?.setFilter(kind: .all(filters: [.nonLeft, .deduplicateVersions]))
         handles.append(entries.entriesStream())
         // Diffs are processed strictly in order; summaries are built off the main actor.
+        let client = client
         allRoomsTask = Task.detached { [weak self] in
             for await updates in stream {
                 var diffs: [VectorDiff<(Room, RoomSummary)>] = []
@@ -843,7 +848,9 @@ final class AccountSession: Identifiable {
                 // wrote the newest message.
                 let names = await self?.contactNames ?? [:]
                 for update in updates {
-                    diffs.append(await update.diff.map { room in (room, await RoomSummary.make(from: room, names: names)) })
+                    diffs.append(await update.diff.map { room in
+                        (room, await RoomSummary.make(from: room, names: names, client: client))
+                    })
                 }
                 await self?.applyAll(diffs)
             }
@@ -1424,9 +1431,17 @@ final class AccountSession: Identifiable {
         await ServerSearch(client: client).userExists(userID)
     }
 
-    /// The direct chat already had with someone, if any.
+    /// The direct chat already had with someone, if any: with them alone, not a group they're
+    /// in that's filed under them too (DirectChats).
     func existingDirectChat(with userID: String) -> String? {
-        (try? client.getDmRoom(userId: userID))?.id()
+        let filed = ((try? client.getDmRooms(userId: userID)) ?? []).map { $0.id() }
+        let listed = Dictionary(allRooms.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return DirectChats.chat(with: userID, among: filed, listed: listed)
+    }
+
+    /// Whether a room is a group chat with one other person left (DirectChats).
+    func isGroupWithOneLeft(_ roomID: String) -> Bool {
+        allRooms.first { $0.id == roomID }?.isGroupWithOneLeft == true
     }
 
     /// The direct chat with someone, made (with them invited, and encrypted unless asked
@@ -1798,6 +1813,7 @@ final class AccountSession: Identifiable {
         timeline.isThisMacVerified = { [weak self] in self?.verification == .verified }
         timeline.roomName = { [weak self] in self?.roomName(forLink: $0) }
         timeline.openRoomLink = { [weak self] in self?.openRoomLink($0) }
+        timeline.isFiledAlone = { [client] in DirectChats.isFiled(roomID, withOnly: $0, client: client) }
         markReminders(on: timeline)
         madeTimelines.add(timeline)
         return timeline
@@ -1810,9 +1826,12 @@ final class AccountSession: Identifiable {
         for probe in probes.values { probe.namesChanged() }
         let handles = roomHandles
         let names = contactNames
+        let client = client
         Task { [weak self] in
             var fresh: [String: RoomSummary] = [:]
-            for (id, room) in handles { fresh[id] = await RoomSummary.make(from: room, names: names) }
+            for (id, room) in handles {
+                fresh[id] = await RoomSummary.make(from: room, names: names, client: client)
+            }
             guard let self, names == self.contactNames else { return }
             var all = self.allRooms
             for index in all.indices {
@@ -2161,15 +2180,24 @@ final class AccountSession: Identifiable {
 }
 
 extension RoomSummary {
-    /// - Parameter names: the user's own names for people (ContactNames.swift), for a direct
-    ///   chat's name and whoever wrote the newest message.
-    static func make(from room: Room, names: [String: String] = [:]) async -> RoomSummary {
+    /// - Parameters:
+    ///   - names: the user's own names for people (ContactNames.swift), for a direct chat's name
+    ///     and whoever wrote the newest message.
+    ///   - client: for whether a direct chat named after one person is filed under them alone,
+    ///     or is a group with one other person left (DirectChats). Without it, it's taken to be
+    ///     a chat with them.
+    static func make(from room: Room, names: [String: String] = [:], client: Client? = nil) async -> RoomSummary {
         var summary = RoomSummary(id: room.id(), name: ShownName.clean(room.displayName()) ?? room.id())
         // A direct chat with one other person: who wrote its newest message goes without saying.
         // One with more names them, as a room does (and as its notifications do).
         var isOneToOneChat = false
         if let info = try? await room.roomInfo() {
-            isOneToOneChat = info.isDirect && info.joinedMembersCount <= 2
+            let roomID = summary.id
+            let isGroup = DirectChats.isGroupWithOneLeft(
+                isDirect: info.isDirect, isInvite: info.membership == .invited, heroIDs: info.heroes.map(\.userId),
+                isFiledAlone: { userID in client.map { DirectChats.isFiled(roomID, withOnly: userID, client: $0) } ?? true })
+            summary.isGroupWithOneLeft = isGroup
+            isOneToOneChat = info.isDirect && info.joinedMembersCount <= 2 && !isGroup
             summary.name = ShownName.clean(info.displayName) ?? info.canonicalAlias ?? "Empty room"
             summary.avatarURL = info.avatarUrl
             summary.alias = info.canonicalAlias
@@ -2189,12 +2217,13 @@ extension RoomSummary {
             summary.isOneToOne = info.activeMembersCount == 2
             summary.hasCall = info.hasRoomCall
             summary.callParticipantCount = info.activeRoomCallParticipants.count
-            if info.isDirect, info.heroes.count == 1 {
+            if info.isDirect, info.heroes.count == 1, !isGroup {
                 summary.directUserID = info.heroes[0].userId
                 if summary.avatarURL == nil { summary.avatarURL = info.heroes[0].avatarUrl }
             }
             if let name = ContactRoomName.name(computed: info.displayName, hasOwnName: info.hasOwnName,
-                                               isDirect: info.isDirect, heroes: info.heroes, names: names) {
+                                               isDirect: info.isDirect && !isGroup, heroes: info.heroes,
+                                               names: names) {
                 summary.name = ShownName.clean(name) ?? summary.name
             }
         }
