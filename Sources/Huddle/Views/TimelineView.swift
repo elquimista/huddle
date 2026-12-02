@@ -4341,6 +4341,8 @@ private struct ThreadChip: View {
         }
         .buttonStyle(.plain)
         .onHoverInFrontWindow { isHovering = $0 }
+        // "3 replies", in the accent colour, reads as a link, and goes where one would.
+        .linkPointer()
         .padding(.leading, -6)
         .padding(.top, 1)
     }
