@@ -203,7 +203,15 @@ final class PresenceTracker {
 }
 
 /// Tells the server whether this account is around: online while Huddle is in front, away a
-/// couple of minutes after it isn't, and nothing at all if the user has chosen not to share it.
+/// couple of minutes after it isn't (or while the user has set themself away), and nothing at
+/// all if the user has chosen not to share it.
+///
+/// Told again every 20 seconds while Huddle runs. Synapse holds a device's presence only while
+/// it hears from the device: a sync, or a presence update. Sliding sync, which Huddle uses, isn't
+/// counted, so it took Huddle to be offline half a minute after its last update, online or away
+/// (away was never seen at all). Told again, unchanged, it goes no further than the server: those
+/// it's shared with hear of a repeated "online" once a minute at most, of "away" not again. Once
+/// Huddle quits, the server stops hearing, and after half a minute it's offline.
 @MainActor
 final class OwnPresence {
     static let sharingKey = "sharesPresence"
@@ -211,6 +219,14 @@ final class OwnPresence {
     private let client: Client
     private var observers: [NSObjectProtocol] = []
     private var awayTask: Task<Void, Never>?
+    /// What the server was last told, told again every so often (`heartbeat`).
+    private var current: PresenceState?
+    private var heartbeat: Task<Void, Never>?
+    /// The last update on its way: each waits for the one before, so one told again can't land
+    /// after a change.
+    private var sending: Task<Void, Never>?
+    /// Within Synapse's half a minute (SYNC_ONLINE_TIMEOUT), its timers being coarse.
+    private static let heartbeatInterval: TimeInterval = 20
     /// Away as the user set it (AccountSession.isAway): told the server whatever else happens.
     var isAway = false {
         didSet { if isAway != oldValue, !observers.isEmpty { update() } }
@@ -246,6 +262,8 @@ final class OwnPresence {
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         awayTask?.cancel()
+        heartbeat?.cancel()
+        current = nil
     }
 
     private var lastSharing = true
@@ -273,14 +291,35 @@ final class OwnPresence {
         }
     }
 
-    /// Tells the SDK, which sends it with every sync from now on, and the server straight away.
-    ///
+    /// Tells the SDK, which sends it with every sync from now on, and the server straight away,
+    /// then again every so often while it stands (not offline, which needs no telling again).
+    private func set(_ state: PresenceState) {
+        current = state
+        send(state, toSDK: true)
+        heartbeat?.cancel()
+        heartbeat = nil
+        guard state != .offline else { return }
+        heartbeat = Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: .seconds(DevHooks.presenceHeartbeat ?? Self.heartbeatInterval))
+                guard !Task.isCancelled, let self, self.current == state else { return }
+                self.send(state, toSDK: false)
+            }
+        }
+    }
+
     /// The SDK's own "straight away" would also wipe any status message set elsewhere (it has no
     /// way to pass one), so the server is told here instead, keeping the message as it is.
-    private func set(_ state: PresenceState) {
+    private func send(_ state: PresenceState, toSDK: Bool) {
         let client = client
-        Task.detached {
-            try? await client.setPresence(presence: state, immediate: false)
+        let previous = sending
+        sending = Task.detached {
+            await previous?.value
+            if toSDK { try? await client.setPresence(presence: state, immediate: false) }
+            if DevHooks.logsPresence {
+                print("DEV_PRESENCE \(Self.wireName(state))\(toSDK ? "" : " again")")
+                fflush(stdout)
+            }
             guard let session = try? client.session(), let base = URL(string: session.homeserverUrl) else { return }
             var allowed = CharacterSet.urlPathAllowed
             allowed.remove(charactersIn: "/?#")
