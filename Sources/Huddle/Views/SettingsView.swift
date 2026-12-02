@@ -684,9 +684,19 @@ private struct ComposingSettingsTab: View {
                                   detail: "Return starts a new line, as in Mail.",
                                   isOn: { $0.sendsWithCommandReturn },
                                   save: { try await $0.setComposerSetting(.commandReturn, $1) })
+                ElementSettingRow(account: account, title: "Add a dash after a starting mention",
+                                  detail: "“Bob - see you at 3”, where Element puts a colon, which reads as if Bob said it.",
+                                  isOn: { $0.addsDashAfterLeadingMention },
+                                  save: { try await $0.setComposerSetting(.leadingMention, $1) })
+                ElementSettingRow(account: account, title: "Suggest emoji as you type",
+                                  detail: ":thu offers 👍. Off, a name typed in full still becomes its emoji.",
+                                  isOn: { $0.suggestsEmoji }, save: { try await $0.setComposerSetting(.emojiSuggestions, $1) })
                 ElementSettingRow(account: account, title: "Replace emoticons with emoji",
                                   detail: ":) becomes 🙂 and <3 becomes ❤️ as you type.",
                                   isOn: { $0.replacesEmoticons }, save: { try await $0.setComposerSetting(.emoticons, $1) })
+                ElementSettingRow(account: account, title: "Show stickers",
+                                  detail: "Beside emoji, under the smiley in the message field.",
+                                  isOn: { $0.showsStickers }, save: { try await $0.setComposerSetting(.stickers, $1) })
             } footer: { several in
                 SectionNote(text: several ? "Each account has its own, as Element keeps them. /plain sends one message as typed."
                                           : "/plain sends one message as typed, Markdown on or off.")
