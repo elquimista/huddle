@@ -1878,6 +1878,7 @@ struct TimelinePermissions: Equatable {
     var canJoinCalls = true
     /// What it may change about the room, for the commands that change it (SlashCommands.swift).
     var canRename = false
+    var canChangeAvatar = false
     var canInvite = false
     var canRemove = false
     var canBan = false
@@ -1891,6 +1892,7 @@ struct TimelinePermissions: Equatable {
         canPin = levels.canOwnUserPinUnpin()
         canJoinCalls = levels.canOwnUserSendState(stateEvent: .callMember)
         canRename = levels.canOwnUserSendState(stateEvent: .roomName)
+        canChangeAvatar = levels.canOwnUserSendState(stateEvent: .roomAvatar)
         canInvite = levels.canOwnUserInvite()
         canRemove = levels.canOwnUserKick()
         canBan = levels.canOwnUserBan()
@@ -1901,6 +1903,7 @@ struct TimelinePermissions: Equatable {
     func allows(_ need: SlashCommand.Need) -> Bool {
         switch need {
         case .name: canRename
+        case .avatar: canChangeAvatar
         case .invite: canInvite
         case .remove: canRemove
         case .ban: canBan

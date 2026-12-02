@@ -9,9 +9,11 @@ enum SlashCommand: String, CaseIterable, Identifiable {
     // Sending a message, of a kind
     case me, spoiler, shrug, tableflip, unflip, lenny, plain, html
     // Changing the room
-    case topic, roomname, invite, join, leave, remove, ban, unban, op, deop
+    case topic, roomname, roomavatar, invite, join, leave, remove, ban, unban, op, deop
+    // The room, as you have it
+    case mute, unmute, who, search
     // Yourself, and others
-    case nick, msg, whois, ignore, unignore
+    case nick, myroomnick, myavatar, myroomavatar, away, msg, whois, ignore, unignore
 
     var id: String { rawValue }
 
@@ -35,10 +37,13 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         case .roomname: "<name>"
         case .invite, .deop, .unban, .whois, .ignore, .unignore: "<user-id>"
         case .join: "<room-address>"
-        case .leave: ""
+        case .leave, .mute, .unmute, .who, .away: ""
         case .remove, .ban: "<user-id> [<reason>]"
         case .op: "<user-id> [<power-level>]"
         case .nick: "<display-name>"
+        case .myroomnick: "[<display-name>]"
+        case .roomavatar, .myavatar, .myroomavatar: "[<mxc-url>]"
+        case .search: "[<words>]"
         case .msg: "<user-id> [<message>]"
         }
     }
@@ -53,6 +58,7 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         case .html: "Sends the message as HTML"
         case .topic: "Sets the room’s topic, or shows it"
         case .roomname: "Renames the room"
+        case .roomavatar: "Changes the room’s picture, choosing one"
         case .invite: "Invites someone to the room"
         case .join: "Joins a room by its address, or goes to it"
         case .leave: "Leaves the room"
@@ -62,6 +68,14 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         case .op: "Gives someone a power level: a moderator’s (50) if not given"
         case .deop: "Takes someone back to a member’s power level"
         case .nick: "Changes your display name"
+        case .myroomnick: "Changes your display name in this room only, or back"
+        case .myavatar: "Changes your picture, choosing one"
+        case .myroomavatar: "Changes your picture in this room only, choosing one"
+        case .away: "Sets you as away, or as active again"
+        case .mute: "Mutes this room: no alerts from it"
+        case .unmute: "Unmutes this room"
+        case .who: "Says who’s in this room"
+        case .search: "Searches this room’s messages"
         case .msg: "Opens a direct chat with someone, sending a message if given"
         case .whois: "Shows who someone is, and where they stand in the room"
         case .ignore: "Hides someone’s messages and invitations from you, everywhere"
@@ -84,6 +98,7 @@ enum SlashCommand: String, CaseIterable, Identifiable {
     var needs: Need? {
         switch self {
         case .roomname: .name
+        case .roomavatar: .avatar
         case .invite: .invite
         case .remove: .remove
         case .op, .deop: .roles
@@ -93,7 +108,7 @@ enum SlashCommand: String, CaseIterable, Identifiable {
     }
 
     enum Need {
-        case name, invite, remove, ban, roles
+        case name, avatar, invite, remove, ban, roles
     }
 
     /// Whether what's typed after it starts with someone's Matrix ID, which a mention picked
@@ -175,6 +190,16 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         /// Nil: a member's level, the room's default.
         case setPowerLevel(userID: String, level: Int64?)
         case setDisplayName(String)
+        /// Nil: back to your own display name.
+        case setRoomDisplayName(String?)
+        /// Each by a picture's address, or (nil) one to choose.
+        case setAvatar(String?)
+        case setRoomAvatar(String?)
+        case setRoomMemberAvatar(String?)
+        case toggleAway
+        case setMuted(Bool)
+        case listMembers
+        case search(String)
         case message(userID: String, text: String?)
         case whois(userID: String)
         case ignore(userID: String)
@@ -243,6 +268,35 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         case .leave:
             guard arguments.isEmpty else { return problem("/leave leaves this room, and takes nothing after it.") }
             return .success(.leave)
+        case .mute, .unmute, .who, .away:
+            guard arguments.isEmpty else { return problem("/\(rawValue) takes nothing after it.") }
+            let action: Action = switch self {
+            case .mute: .setMuted(true)
+            case .unmute: .setMuted(false)
+            case .who: .listMembers
+            default: .toggleAway
+            }
+            return .success(action)
+        case .search:
+            return .success(.search(arguments))
+        case .myroomnick:
+            return .success(.setRoomDisplayName(arguments.isEmpty ? nil : arguments))
+        case .myavatar, .roomavatar, .myroomavatar:
+            let address: String?
+            if arguments.isEmpty {
+                address = nil
+            } else {
+                guard words.count == 1, Self.isMediaAddress(arguments) else {
+                    return problem("Type a picture’s mxc:// address after /\(rawValue), or nothing, to choose one.")
+                }
+                address = arguments
+            }
+            let action: Action = switch self {
+            case .myavatar: .setAvatar(address)
+            case .roomavatar: .setRoomAvatar(address)
+            default: .setRoomMemberAvatar(address)
+            }
+            return .success(action)
         case .join:
             guard words.count == 1, let address = Self.roomAddress(words[0], ownServer: ownServer) else {
                 return problem("Type a room’s address after /join, like /join #room:\(ownServer).")
@@ -281,6 +335,19 @@ enum SlashCommand: String, CaseIterable, Identifiable {
             }
             return .success(.message(userID: userID, text: rest))
         }
+    }
+
+    // MARK: Who's in the room (/who)
+
+    /// What /who says: how many are in the room, and who (you first), those after the first few
+    /// counted; and how many are invited.
+    static func whoIsHere(_ names: [String], invited: Int = 0) -> String {
+        let count = names.count
+        let shown = count > 8 ? Array(names.prefix(7)) + ["\(count - 7) others"] : names
+        let list = shown.count > 1 ? shown.dropLast().joined(separator: ", ") + " and " + shown.last! : shown.joined()
+        let invitedPart = invited > 0 ? "; \(invited) invited" : ""
+        return (count == 1 ? "1 member: " : "\(count) members: ") + list + invitedPart
+            + (count > 8 ? ". Room Info lists them all." : ".")
     }
 
     // MARK: Who someone is (/whois)
@@ -402,6 +469,11 @@ enum SlashCommand: String, CaseIterable, Identifiable {
             }
             return Problem(message: "Nobody \(place) has the username “\(name)”. Type their full Matrix ID.")
         }
+    }
+
+    /// "mxc://server.org/id": a file on a Matrix server.
+    static func isMediaAddress(_ text: String) -> Bool {
+        text.wholeMatch(of: #/mxc:\/\/[^\s\/]+\/[A-Za-z0-9_\-]+/#) != nil
     }
 
     /// "@name:server.org": an "@", a name, a ":" and a server.

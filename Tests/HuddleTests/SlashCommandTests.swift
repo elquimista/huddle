@@ -138,7 +138,7 @@ final class SlashCommandTests: XCTestCase {
         XCTAssertTrue(fails("/ignore"))
         XCTAssertTrue(fails("/ignore @alex:example.org now"))
         XCTAssertEqual(SlashCommand.matching("ig"), [.ignore])
-        XCTAssertEqual(SlashCommand.matching("un"), [.unflip, .unban, .unignore])
+        XCTAssertEqual(SlashCommand.matching("un"), [.unflip, .unban, .unmute, .unignore])
     }
 
     /// What /whois says: who, and where they stand in the room.
@@ -194,9 +194,44 @@ final class SlashCommandTests: XCTestCase {
         // Those this account may not use are left out.
         XCTAssertEqual(SlashCommand.matching("o", allowed: { $0 != .roles }), [])
         XCTAssertEqual(SlashCommand.matching("o"), [.op])
-        XCTAssertEqual(SlashCommand.matching("u"), [.unflip, .unban, .unignore])
-        XCTAssertEqual(SlashCommand.matching("u", allowed: { $0 != .ban }), [.unflip, .unignore])
-        XCTAssertEqual(SlashCommand.matching("w"), [.whois])
+        XCTAssertEqual(SlashCommand.matching("u"), [.unflip, .unban, .unmute, .unignore])
+        XCTAssertEqual(SlashCommand.matching("u", allowed: { $0 != .ban }), [.unflip, .unmute, .unignore])
+        XCTAssertEqual(SlashCommand.matching("w"), [.who, .whois])
+        XCTAssertEqual(SlashCommand.matching("roomav", allowed: { $0 != .avatar }), [])
+    }
+
+    // MARK: The room as you have it, and yourself
+
+    func testMutingWhoAndSearch() {
+        XCTAssertEqual(succeeds("/mute"), .setMuted(true))
+        XCTAssertEqual(succeeds("/unmute"), .setMuted(false))
+        XCTAssertTrue(fails("/mute everything"))
+        XCTAssertEqual(succeeds("/who"), .listMembers)
+        XCTAssertEqual(succeeds("/search lunch plans"), .search("lunch plans"))
+        XCTAssertEqual(succeeds("/search"), .search(""))
+        XCTAssertEqual(succeeds("/away"), .toggleAway)
+        XCTAssertTrue(fails("/away for lunch"))
+    }
+
+    func testANameAndPicturesOfYourOwn() {
+        XCTAssertEqual(succeeds("/myroomnick Bobby"), .setRoomDisplayName("Bobby"))
+        // Nothing after it: your own name again.
+        XCTAssertEqual(succeeds("/myroomnick"), .setRoomDisplayName(nil))
+        XCTAssertEqual(succeeds("/myavatar"), .setAvatar(nil))
+        XCTAssertEqual(succeeds("/myavatar mxc://example.org/AbC_1-2"), .setAvatar("mxc://example.org/AbC_1-2"))
+        XCTAssertEqual(succeeds("/roomavatar mxc://example.org/pic"), .setRoomAvatar("mxc://example.org/pic"))
+        XCTAssertEqual(succeeds("/myroomavatar"), .setRoomMemberAvatar(nil))
+        XCTAssertTrue(fails("/myavatar https://example.org/me.png"))
+        XCTAssertTrue(fails("/myroomavatar mxc://example.org/a mxc://example.org/b"))
+        XCTAssertEqual(SlashCommand.roomavatar.needs, .avatar)
+    }
+
+    func testWhoIsHere() {
+        XCTAssertEqual(SlashCommand.whoIsHere(["you", "Bob"]), "2 members: you and Bob.")
+        XCTAssertEqual(SlashCommand.whoIsHere(["you"], invited: 2), "1 member: you; 2 invited.")
+        let many = ["you"] + (1...11).map { "P\($0)" }
+        XCTAssertEqual(SlashCommand.whoIsHere(many),
+                       "12 members: you, P1, P2, P3, P4, P5, P6 and 5 others. Room Info lists them all.")
     }
 
     // MARK: What's sent

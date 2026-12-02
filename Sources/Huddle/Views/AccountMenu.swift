@@ -39,8 +39,9 @@ enum AccountMenu {
         let signOut: () -> Void
     }
 
-    /// Copy User ID and Label; the profile, password and devices; this Mac's verification and
-    /// the recovery key, where there's something to do; the place's own group; Sign Out.
+    /// Away or active; Copy User ID and Label; the profile, password and devices; this Mac's
+    /// verification and the recovery key, where there's something to do; the place's own group;
+    /// Sign Out.
     @MainActor
     static func sections(for account: AccountSession, actions: Actions, extras: [AccountMenuItem] = []) -> [[AccountMenuItem]] {
         let security = [
@@ -51,6 +52,9 @@ enum AccountMenu {
                 : nil,
         ].compactMap { $0 }
         let sections: [[AccountMenuItem]] = [
+            // As Slack has it. Not while you don't share whether you're online, when nobody sees it.
+            [AccountMenuItem(account.isAway ? "Set Yourself as Active" : "Set Yourself as Away",
+                             isEnabled: OwnPresence.isSharing, asks: false) { account.isAway.toggle() }],
             [AccountMenuItem("Copy User ID", asks: false) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(account.userID, forType: .string)

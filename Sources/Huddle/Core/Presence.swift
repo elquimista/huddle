@@ -211,6 +211,10 @@ final class OwnPresence {
     private let client: Client
     private var observers: [NSObjectProtocol] = []
     private var awayTask: Task<Void, Never>?
+    /// Away as the user set it (AccountSession.isAway): told the server whatever else happens.
+    var isAway = false {
+        didSet { if isAway != oldValue, !observers.isEmpty { update() } }
+    }
 
     init(client: Client) {
         self.client = client
@@ -255,7 +259,9 @@ final class OwnPresence {
     private func update() {
         awayTask?.cancel()
         guard Self.isSharing else { return set(.offline) }
-        if NSApp.isActive || DevHooks.assumesActive {
+        if isAway {
+            set(.unavailable)
+        } else if NSApp.isActive || DevHooks.assumesActive {
             set(.online)
         } else {
             // Not straight away: switching to another app for a moment isn't being away.
