@@ -74,6 +74,7 @@ import Foundation
 ///   HUDDLE_DEV_EMOJI_NAMES  outline where custom emoji in messages show their names on hover
 ///   HUDDLE_DEV_SLOW_ANIMATIONS  slow the timeline's animations down by this factor, to inspect them
 ///   HUDDLE_DEV_PRESENCE_INTERVAL  seconds between presence checks, instead of 30 and 90
+///   HUDDLE_DEV_PRESENCE_HEARTBEAT  seconds between telling the server your own presence again, instead of 20
 ///   HUDDLE_DEV_NO_BROWSER  print the OAuth sign-in URL (DEV_OAUTH_URL ...) instead of opening it
 ///   HUDDLE_DEV_EMOJI_SETS  with HUDDLE_DEV_SELECT: "own" opens your custom emoji set at launch; "room",
 ///                        the selected room's sets
@@ -260,6 +261,11 @@ enum DevHooks {
     static let audioStartDelay: TimeInterval = AppEnvironment.isDev
         ? ProcessInfo.processInfo.environment["HUDDLE_DEV_AUDIO_DELAY"].flatMap(TimeInterval.init) ?? 0 : 0
 
+    /// How often your own presence is told again (OwnPresence), in seconds, in place of 20.
+    nonisolated static let presenceHeartbeat: TimeInterval? = AppEnvironment.isDev
+        ? ProcessInfo.processInfo.environment["HUDDLE_DEV_PRESENCE_HEARTBEAT"].flatMap(TimeInterval.init) : nil
+    /// Writes each presence update sent to the log (DEV_PRESENCE).
+    nonisolated static let logsPresence = AppEnvironment.isDev
     nonisolated static let presenceInterval: TimeInterval? = AppEnvironment.isDev
         ? ProcessInfo.processInfo.environment["HUDDLE_DEV_PRESENCE_INTERVAL"].flatMap(TimeInterval.init) : nil
 
