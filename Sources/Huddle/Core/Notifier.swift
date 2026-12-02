@@ -156,6 +156,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         // The user's own name for them, where they've given one (ContactNames.swift).
         let sender = account.contactName(for: senderID) ?? Self.senderName(item, senderID)
         let isDirect = item.roomInfo.isDirect && item.roomInfo.joinedMembersCount <= 2
+            && !account.isGroupWithOneLeft(roomID)
         let recipient = arrival(on: account)
 
         let content = UNMutableNotificationContent()

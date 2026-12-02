@@ -105,9 +105,11 @@ final class RoomDetails {
     }
 
     /// The name, with the user's names for people where it's made from theirs.
-    func shownName(names: [String: String]) -> String {
-        ShownName.clean(ContactRoomName.name(computed: name, hasOwnName: nameSource.hasOwnName, isDirect: isDirect,
-                                             heroes: nameSource.heroes, names: names)) ?? name
+    /// - Parameter isGroup: a direct chat that has had more than one other person (DirectChats).
+    func shownName(names: [String: String], isGroup: Bool = false) -> String {
+        ShownName.clean(ContactRoomName.name(computed: name, hasOwnName: nameSource.hasOwnName,
+                                             isDirect: isDirect && !isGroup, heroes: nameSource.heroes,
+                                             names: names)) ?? name
     }
 
     /// This account's power level here, once the members are known.

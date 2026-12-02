@@ -329,6 +329,9 @@ final class RoomTimeline {
     @ObservationIgnored private var latestReaction: ReactionPreview?
     /// A two-person direct chat shows ticks on your messages; other rooms show who has read.
     @ObservationIgnored private(set) var isOneToOne = false
+    /// Whether the account files this room as a direct chat with this person alone, rather than
+    /// it being a group with one other person left (DirectChats). Nil: taken to be.
+    @ObservationIgnored var isFiledAlone: ((String) -> Bool)?
     /// Just two people in the room, direct chat or not: a call there is one person calling the other.
     @ObservationIgnored private var hasTwoPeople = false
     /// One-to-one calls' events met so far, by event ID: read once each from the event itself.
@@ -530,6 +533,12 @@ final class RoomTimeline {
             }
             let isDirect = await room.isDirect()
             isOneToOne = isDirect && room.activeMembersCount() <= 2
+            // A group with one other person left still names who wrote what (DirectChats).
+            if isOneToOne, let isFiledAlone, let info = try? await room.roomInfo(),
+               DirectChats.isGroupWithOneLeft(isDirect: true, isInvite: info.membership == .invited,
+                                              heroIDs: info.heroes.map(\.userId), isFiledAlone: isFiledAlone) {
+                isOneToOne = false
+            }
             hasTwoPeople = room.activeMembersCount() <= 2
             refreshNameColors()
             isLoading = false

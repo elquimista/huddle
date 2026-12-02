@@ -82,10 +82,12 @@ private struct RoomInfoContent: View {
     /// In a direct chat with one other person, that person: whether they are who they say is
     /// what matters most about the chat.
     private var directPerson: RoomDetails.Member? {
-        guard details.isDirect else { return nil }
+        guard details.isDirect, !isGroup else { return nil }
         let others = details.members.filter { !$0.isInvited && $0.userID != account.userID }
         return others.count == 1 ? others[0] : nil
     }
+    /// A group chat with one other person left: still a group (DirectChats).
+    private var isGroup: Bool { account.isGroupWithOneLeft(details.roomID) }
     private var noun: String { details.isDirect ? "Chat" : "Room" }
 
     var body: some View {
@@ -179,7 +181,7 @@ private struct RoomInfoContent: View {
                 // A direct chat is the person: the user's name for them, where they've given one,
                 // with their own beneath.
                 let nickname = directPerson.flatMap { account.contactName(for: $0.userID) }
-                Text(nickname ?? details.shownName(names: account.contactNames))
+                Text(nickname ?? details.shownName(names: account.contactNames, isGroup: isGroup))
                     .font(.title3.weight(.semibold))
                     .multilineTextAlignment(.center)
                     .textSelection(.enabled)
@@ -245,7 +247,7 @@ private struct RoomInfoContent: View {
                 // colour, and the initial of the name it goes by.
                 AvatarView(media: account.media, url: shown,
                            name: directPerson.flatMap { account.contactName(for: $0.userID) }
-                               ?? details.shownName(names: account.contactNames),
+                               ?? details.shownName(names: account.contactNames, isGroup: isGroup),
                            seed: directPerson?.userID ?? details.roomID, size: 76)
             })
     }
