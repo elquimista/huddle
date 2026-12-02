@@ -683,44 +683,25 @@ private struct ConversationPreview: View {
 /// above them (the one showing in the window, to begin with): a switch for each account under
 /// each of three would make the tab taller than the screen.
 private struct ComposingSettingsTab: View {
-    @Environment(AccountStore.self) private var store
-    @State private var chosenID: String?
-
-    private var account: AccountSession? {
-        store.accounts.first { $0.id == chosenID } ?? store.selected ?? store.accounts.first
-    }
-
-    var body: some View { WithPerceptionTracking {
+    var body: some View {
         SettingsForm {
-            if let account {
-                Section {
-                    if store.accounts.count > 1 {
-                        Picker("Account", selection: Binding(get: { account.id }, set: { chosenID = $0 })) {
-                            ForEach(store.accounts) { each in
-                                Text("\(each.displayName ?? each.userID.matrixLocalpart) (\(each.userID))").tag(each.id)
-                            }
-                        }
-                    }
-                    ElementSettingRows(accounts: [account], title: "Write in Markdown",
-                                       detail: "**Bold**, _italics_, `code`, lists and links. Off, messages go as typed.",
-                                       isOn: { $0.usesMarkdown }, save: { try await $0.setComposerSetting(.markdown, $1) })
-                    ElementSettingRows(accounts: [account], title: "Send with ⌘-Return",
-                                       detail: "Return starts a new line, as in Mail.",
-                                       isOn: { $0.sendsWithCommandReturn },
-                                       save: { try await $0.setComposerSetting(.commandReturn, $1) })
-                    ElementSettingRows(accounts: [account], title: "Replace emoticons with emoji",
-                                       detail: ":) becomes 🙂 and <3 becomes ❤️ as you type.",
-                                       isOn: { $0.replacesEmoticons }, save: { try await $0.setComposerSetting(.emoticons, $1) })
-                } footer: {
-                    SectionNote(text: store.accounts.count > 1
-                                ? "Each account has its own, as Element keeps them. /plain sends one message as typed."
-                                : "/plain sends one message as typed, Markdown on or off.")
-                }
-                // A failure to save one account's, said under its switch, not under another's.
-                .id(account.id)
+            AccountSettingsSection { account in
+                ElementSettingRow(account: account, title: "Write in Markdown",
+                                  detail: "**Bold**, _italics_, `code`, lists and links. Off, messages go as typed.",
+                                  isOn: { $0.usesMarkdown }, save: { try await $0.setComposerSetting(.markdown, $1) })
+                ElementSettingRow(account: account, title: "Send with ⌘-Return",
+                                  detail: "Return starts a new line, as in Mail.",
+                                  isOn: { $0.sendsWithCommandReturn },
+                                  save: { try await $0.setComposerSetting(.commandReturn, $1) })
+                ElementSettingRow(account: account, title: "Replace emoticons with emoji",
+                                  detail: ":) becomes 🙂 and <3 becomes ❤️ as you type.",
+                                  isOn: { $0.replacesEmoticons }, save: { try await $0.setComposerSetting(.emoticons, $1) })
+            } footer: { several in
+                SectionNote(text: several ? "Each account has its own, as Element keeps them. /plain sends one message as typed."
+                                          : "/plain sends one message as typed, Markdown on or off.")
             }
         }
-    } }
+    }
 }
 
 private struct PrivacySettingsTab: View {
@@ -744,9 +725,16 @@ private struct PrivacySettingsTab: View {
                     Text("Show when I’m online")
                     Text("Lets people in your rooms see when you’re online.")
                 }
-                TypingSharingRows(accounts: store.accounts)
             } footer: {
-                SectionNote(text: "Turning one off also hides it from you. Some servers don’t share online status.")
+                SectionNote(text: "Turning it off also hides when others are online. Some servers don’t share it.")
+            }
+            AccountSettingsSection { account in
+                ElementSettingRow(account: account, title: "Show when I’m typing",
+                                  detail: "Lets people see when you’re typing.",
+                                  isOn: { $0.sharesTyping }, save: { try await $0.setSharesTyping($1) })
+            } footer: { several in
+                SectionNote(text: "Turning it off also hides when others are typing."
+                            + (several ? " Each account has its own, as Element keeps it." : ""))
             }
             Section {
                 Toggle(isOn: $indexesFullHistory) {
@@ -899,62 +887,138 @@ private struct IgnoredPersonRow: View {
     } }
 }
 
-/// Element's "Send typing notifications", kept with each account (Typing.swift).
-private struct TypingSharingRows: View {
-    let accounts: [AccountSession]
-
-    var body: some View {
-        ElementSettingRows(accounts: accounts, title: "Show when I’m typing",
-                           detail: "Lets people see when you’re typing.",
-                           isOn: { $0.sharesTyping }, save: { try await $0.setSharesTyping($1) })
-    }
-}
-
-/// One of Element's own settings, kept with each account on the server: one switch for one
-/// account, or one for each, saying it also applies in Element.
-private struct ElementSettingRows: View {
-    let accounts: [AccountSession]
+/// One of Element's own settings, kept with each account on the server: its switch, saying it
+/// applies in Element too. The same row whichever account it's for, so choosing another account
+/// only turns its switch, rather than drawing the row anew (which nudged the switches).
+private struct ElementSettingRow: View {
+    let account: AccountSession
     let title: String
     let detail: String
     let isOn: (AccountSession) -> Bool
-    /// Whether it can be changed now (one that only applies while another is on).
-    var isEnabled: (AccountSession) -> Bool = { _ in true }
     let save: (AccountSession, Bool) async throws -> Void
 
+    var body: some View {
+        ElementSettingToggle(account: account, isOn: isOn, save: save) {
+            Text(title)
+            Text("\(detail) Also applies in Element.")
+        }
+    }
+}
+
+/// Settings kept with each account, one account at a time, as Settings ▸ Composing and Privacy
+/// have them: with several, a menu of the accounts above them, which starts on the one showing
+/// in the window whenever the tab is shown, or that account changes. (A switch for each account
+/// under each setting made the tabs taller than the screen.)
+private struct AccountSettingsSection<Rows: View, Footer: View>: View {
+    @Environment(AccountStore.self) private var store
+    @ViewBuilder let rows: (AccountSession) -> Rows
+    /// Given whether there are several accounts.
+    @ViewBuilder let footer: (Bool) -> Footer
+    @State private var chosenID: String?
+
+    private var account: AccountSession? {
+        store.accounts.first { $0.id == chosenID } ?? store.selected ?? store.accounts.first
+    }
+
     var body: some View { WithPerceptionTracking {
-        if accounts.count == 1, let account = accounts.first {
-            ElementSettingToggle(account: account, isOn: isOn, save: save) {
-                Text(title)
-                Text("\(detail) Also applies in Element.")
-            }
-            .disabled(!isEnabled(account))
-        } else if !accounts.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                Text("\(detail) Set for each account; also applies in Element.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(accounts) { account in WithPerceptionTracking {
-                ElementSettingToggle(account: account, isOn: isOn, save: save) {
-                    HStack(spacing: 8) {
-                        AvatarView(media: account.media, url: account.avatarURL,
-                                   name: account.displayName ?? account.userID, seed: account.userID, size: 20)
-                        Text(account.displayName ?? account.userID.matrixLocalpart)
-                        Text(account.userID)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
+        if let account {
+            Section {
+                if store.accounts.count > 1 {
+                    AccountPicker(accounts: store.accounts,
+                                  selection: Binding(get: { account.id }, set: { chosenID = $0 }))
                 }
-                .disabled(!isEnabled(account))
+                rows(account)
+            } footer: {
+                footer(store.accounts.count > 1)
             }
-            // Its own row for each setting: two of these in one section would list the same
-            // accounts, which by their IDs alone the form would take for the same rows.
-            .id("\(title)|\(account.id)")
-            }
+            .onAppear { chosenID = nil }
+            .onChanged(of: store.selected?.id) { chosenID = nil }
         }
     } }
+}
+
+/// A menu of the accounts, each with its picture, as the title bar shows it (its initial, in its
+/// colour, until the picture is in), and its name and Matrix ID. An AppKit pop-up button: a
+/// SwiftUI picker shows a picture on the button but not in the menu that opens from it.
+private struct AccountPicker: View {
+    let accounts: [AccountSession]
+    @Binding var selection: String
+    /// Goes up as the pictures come in, for the menu to show them.
+    @State private var picturesLoaded = 0
+
+    private static let size = 16
+
+    var body: some View { WithPerceptionTracking {
+        let _ = picturesLoaded
+        LabeledContent("Account") {
+            AccountPopUp(items: accounts.map { account in
+                AccountPopUp.Item(id: account.id,
+                                  title: "\(account.displayName ?? account.userID.matrixLocalpart) (\(account.userID))",
+                                  picture: Self.picture(of: account))
+            }, selection: $selection)
+            .fixedSize()
+        }
+        .task(id: accounts.map { "\($0.id)|\($0.avatarURL ?? "")" }) {
+            for account in accounts {
+                guard let url = account.avatarURL, account.media.cached(url: url, size: Self.size) == nil else { continue }
+                _ = await account.media.thumbnail(url: url, size: Self.size)
+            }
+            picturesLoaded += 1
+        }
+    } }
+
+    @MainActor private static func picture(of account: AccountSession) -> NSImage {
+        let avatar = AvatarView(media: account.media, url: account.avatarURL, name: account.displayName ?? account.userID,
+                                seed: account.userID, size: CGFloat(size))
+        let renderer = ImageRenderer(content: avatar)
+        renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
+        return renderer.nsImage ?? NSImage(size: NSSize(width: size, height: size))
+    }
+}
+
+/// The pop-up button itself: its menu's items with their pictures, as Mac menus have them.
+private struct AccountPopUp: NSViewRepresentable {
+    struct Item {
+        let id: String
+        let title: String
+        let picture: NSImage
+    }
+
+    let items: [Item]
+    @Binding var selection: String
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        // As a picker in a settings form is drawn: its value and the arrows, without a bezel.
+        button.isBordered = false
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.chose(_:))
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        context.coordinator.choose = { selection = $0 }
+        let menu = NSMenu()
+        for item in items {
+            let menuItem = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
+            menuItem.image = item.picture
+            menuItem.representedObject = item.id
+            menu.addItem(menuItem)
+        }
+        button.menu = menu
+        if let index = items.firstIndex(where: { $0.id == selection }) { button.selectItem(at: index) }
+    }
+
+    final class Coordinator: NSObject {
+        var choose: (String) -> Void = { _ in }
+
+        @objc func chose(_ sender: NSPopUpButton) {
+            guard let id = sender.selectedItem?.representedObject as? String else { return }
+            choose(id)
+        }
+    }
 }
 
 private struct ElementSettingToggle<Label: View>: View {
@@ -971,6 +1035,8 @@ private struct ElementSettingToggle<Label: View>: View {
                 Text(failure).foregroundStyle(.red)
             }
         }
+        // One account's failure to save isn't another's.
+        .onChanged(of: account.id) { failure = nil }
     } }
 
     private func change(_ on: Bool) {
