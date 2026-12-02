@@ -842,26 +842,44 @@ private struct IgnoredPersonRow: View {
     }
 }
 
-/// Element's own setting, kept with each account on the server: one switch for one account, or
-/// one for each.
+/// Element's "Send typing notifications", kept with each account (Typing.swift).
 private struct TypingSharingRows: View {
     let accounts: [AccountSession]
 
     var body: some View {
+        ElementSettingRows(accounts: accounts, title: "Show when I’m typing",
+                           detail: "Lets people see when you’re typing.",
+                           isOn: { $0.sharesTyping }, save: { try await $0.setSharesTyping($1) })
+    }
+}
+
+/// One of Element's own settings, kept with each account on the server: one switch for one
+/// account, or one for each, saying it also applies in Element.
+private struct ElementSettingRows: View {
+    let accounts: [AccountSession]
+    let title: String
+    let detail: String
+    let isOn: (AccountSession) -> Bool
+    /// Whether it can be changed now (one that only applies while another is on).
+    var isEnabled: (AccountSession) -> Bool = { _ in true }
+    let save: (AccountSession, Bool) async throws -> Void
+
+    var body: some View {
         if accounts.count == 1, let account = accounts.first {
-            TypingSharingToggle(account: account) {
-                Text("Show when I’m typing")
-                Text("Lets people see when you’re typing. Also applies in Element.")
+            ElementSettingToggle(account: account, isOn: isOn, save: save) {
+                Text(title)
+                Text("\(detail) Also applies in Element.")
             }
+            .disabled(!isEnabled(account))
         } else if !accounts.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Show when I’m typing")
-                Text("Lets people see when you’re typing. Set for each account; also applies in Element.")
+                Text(title)
+                Text("\(detail) Set for each account; also applies in Element.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
             ForEach(accounts) { account in
-                TypingSharingToggle(account: account) {
+                ElementSettingToggle(account: account, isOn: isOn, save: save) {
                     HStack(spacing: 8) {
                         AvatarView(media: account.media, url: account.avatarURL,
                                    name: account.displayName ?? account.userID, seed: account.userID, size: 20)
@@ -872,18 +890,24 @@ private struct TypingSharingRows: View {
                             .truncationMode(.middle)
                     }
                 }
+                .disabled(!isEnabled(account))
+                // Its own row for each setting: two of these in one section list the same
+                // accounts, which by their IDs alone the form would take for the same rows.
+                .id("\(title)|\(account.id)")
             }
         }
     }
 }
 
-private struct TypingSharingToggle<Label: View>: View {
+private struct ElementSettingToggle<Label: View>: View {
     let account: AccountSession
+    let isOn: (AccountSession) -> Bool
+    let save: (AccountSession, Bool) async throws -> Void
     @ViewBuilder let label: Label
     @State private var failure: String?
 
     var body: some View {
-        Toggle(isOn: Binding(get: { account.sharesTyping }, set: save)) {
+        Toggle(isOn: Binding(get: { isOn(account) }, set: change)) {
             label
             if let failure {
                 Text(failure).foregroundStyle(.red)
@@ -891,11 +915,11 @@ private struct TypingSharingToggle<Label: View>: View {
         }
     }
 
-    private func save(_ shares: Bool) {
+    private func change(_ on: Bool) {
         failure = nil
         Task {
             do {
-                try await account.setSharesTyping(shares)
+                try await save(account, on)
             } catch {
                 failure = "Couldn’t save: \(error.actionMessage)"
             }

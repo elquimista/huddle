@@ -146,6 +146,14 @@ final class AccountSession: Identifiable {
     var sectionOrder: [String] = ElementSections.order(from: nil, sections: [:]) {
         didSet { if sectionOrder != oldValue { rebuildSections() } }
     }
+    /// Element's "Show sections" and "Show People section" for this account: with sections off,
+    /// one list with every room in it; with People off, direct chats among the rooms, in Chats.
+    var showsSections = true {
+        didSet { if showsSections != oldValue { rebuildSections() } }
+    }
+    var showsPeopleSection = true {
+        didSet { if showsPeopleSection != oldValue { rebuildSections() } }
+    }
     /// The section tag each room carries, if any.
     var roomSectionTags: [String: String] = [:] {
         didSet { if roomSectionTags != oldValue { rebuildSections() } }
@@ -745,25 +753,39 @@ final class AccountSession: Identifiable {
                 continue
             }
             let ownSection = roomSectionTags[room.id].flatMap { sectionData[$0] != nil ? $0 : nil }
-            buckets[RoomSection.id(for: room, ownSection: ownSection), default: []].append(room)
+            var section = RoomSection.id(for: room, ownSection: ownSection)
+            // Without sections, one list; without People, direct chats among the rooms.
+            if !showsSections {
+                section = RoomSection.allID
+            } else if section == RoomSection.peopleID, !showsPeopleSection {
+                section = RoomSection.roomsID
+            }
+            buckets[section, default: []].append(room)
         }
         var result: [RoomSection] = []
         func add(_ id: String, _ title: String, _ kind: RoomSection.Kind, keepEmpty: Bool = false) {
             let rooms = roomOrder.ordered(buckets[id] ?? [])
             if !rooms.isEmpty || keepEmpty { result.append(RoomSection(id: id, kind: kind, title: title, rooms: rooms)) }
         }
-        add(RoomSection.invitesID, "Invitations", .invites)
-        add(RoomSection.favouritesID, "Favourites", .favourites)
-        for tag in sectionOrder {
-            switch tag {
-            case ElementSections.peopleTag: add(RoomSection.peopleID, "People", .people)
-            case ElementSections.chatsTag: add(RoomSection.roomsID, "Rooms", .rooms)
-            default:
-                guard let section = sectionData[tag] else { continue }
-                add(tag, section.name, .custom, keepEmpty: query.isEmpty && filter == .all && isShowingSpace(of: section))
+        if !showsSections {
+            add(RoomSection.allID, "", .all)
+        } else {
+            add(RoomSection.invitesID, "Invitations", .invites)
+            add(RoomSection.favouritesID, "Favourites", .favourites)
+            for tag in sectionOrder {
+                switch tag {
+                case ElementSections.peopleTag:
+                    if showsPeopleSection { add(RoomSection.peopleID, "People", .people) }
+                case ElementSections.chatsTag:
+                    // Holding direct chats too, it's Chats, as Element calls it then.
+                    add(RoomSection.roomsID, showsPeopleSection ? "Rooms" : "Chats", .rooms)
+                default:
+                    guard let section = sectionData[tag] else { continue }
+                    add(tag, section.name, .custom, keepEmpty: query.isEmpty && filter == .all && isShowingSpace(of: section))
+                }
             }
+            add(RoomSection.lowPriorityID, "Low Priority", .lowPriority)
         }
-        add(RoomSection.lowPriorityID, "Low Priority", .lowPriority)
         if !elsewhere.isEmpty {
             result.append(RoomSection(id: RoomSection.elsewhereID, kind: .elsewhere, title: "Elsewhere",
                                       rooms: roomOrder.ordered(elsewhere)))

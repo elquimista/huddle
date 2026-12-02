@@ -88,6 +88,8 @@ struct RoomSection: Identifiable, Equatable {
         case invites, favourites, custom, lowPriority, people, rooms
         /// While searching: rooms found outside the list showing.
         case elsewhere
+        /// Every room, in one list with no heading: with Element's "Show sections" off.
+        case all
     }
 
     let id: String
@@ -101,6 +103,7 @@ struct RoomSection: Identifiable, Equatable {
     static let peopleID = "people"
     static let roomsID = "rooms"
     static let elsewhereID = "elsewhere"
+    static let allID = "all"
 
     /// Its place in the order that can be changed, for People, Rooms and the account's own.
     var orderTag: String? {
@@ -159,6 +162,10 @@ enum ElementSections {
     /// Direct chats: Huddle's People.
     static let peopleTag = "im.vector.fake.direct"
     static let homeSpace = "home-space"
+    /// Element's "Show sections" and "Show People section", both on unless turned off: account
+    /// settings, kept with the sections.
+    static let showSectionsKey = "RoomList.showSections"
+    static let showPeopleKey = "RoomList.showPeopleSection"
 
     static func newTag() -> String { tagPrefix + UUID().uuidString.lowercased() }
 
@@ -214,9 +221,11 @@ extension AccountSession {
         return .usual
     }
 
-    /// "People" or "Rooms": where a room goes when it's in none of the others.
+    /// "People" or "Rooms": where a room goes when it's in none of the others. Without a People
+    /// section, as Element has it, "Chats", which holds both.
     func usualSectionTitle(of room: RoomSummary) -> String {
-        room.isDirect ? "People" : "Rooms"
+        guard showsPeopleSection else { return "Chats" }
+        return room.isDirect ? "People" : "Rooms"
     }
 
     // MARK: Following the sections
@@ -286,6 +295,20 @@ extension AccountSession {
         let order = ElementSections.order(from: settings[ElementSections.orderKey], sections: sections)
         if sections != sectionData { sectionData = sections }
         if order != sectionOrder { sectionOrder = order }
+        let showsSections = settings[ElementSections.showSectionsKey] as? Bool ?? true
+        let showsPeople = settings[ElementSections.showPeopleKey] as? Bool ?? true
+        if showsSections != self.showsSections { self.showsSections = showsSections }
+        if showsPeople != showsPeopleSection { showsPeopleSection = showsPeople }
+    }
+
+    /// Element's "Show sections", for this account, here and in Element.
+    func setShowsSections(_ shows: Bool) async throws {
+        try await updateSettings { $0[ElementSections.showSectionsKey] = shows }
+    }
+
+    /// Element's "Show People section", for this account, here and in Element.
+    func setShowsPeopleSection(_ shows: Bool) async throws {
+        try await updateSettings { $0[ElementSections.showPeopleKey] = shows }
     }
 
     // MARK: Changing them
@@ -357,17 +380,22 @@ extension AccountSession {
         }
     }
 
-    /// Moves People, Rooms or one of the account's own sections up (-1) or down (+1).
+    /// Moves People, Rooms or one of the account's own sections up (-1) or down (+1), past the
+    /// next one showing: not past People while it isn't, which keeps its place for when it is.
     func moveSection(_ orderTag: String, by offset: Int) async throws {
+        let hidesPeople = !showsPeopleSection
         try await updateSections { _, order in
-            guard let index = order.firstIndex(of: orderTag), order.indices.contains(index + offset) else { return }
-            order.swapAt(index, index + offset)
+            let shown = order.filter { !hidesPeople || $0 != ElementSections.peopleTag }
+            guard let index = shown.firstIndex(of: orderTag), shown.indices.contains(index + offset),
+                  let from = order.firstIndex(of: orderTag), let to = order.firstIndex(of: shown[index + offset]) else { return }
+            order.swapAt(from, to)
         }
     }
 
     func canMoveSection(_ orderTag: String, by offset: Int) -> Bool {
-        guard let index = sectionOrder.firstIndex(of: orderTag) else { return false }
-        return sectionOrder.indices.contains(index + offset)
+        let shown = showsPeopleSection ? sectionOrder : sectionOrder.filter { $0 != ElementSections.peopleTag }
+        guard let index = shown.firstIndex(of: orderTag) else { return false }
+        return shown.indices.contains(index + offset)
     }
 
     /// Marks every room in a section read.
@@ -375,26 +403,32 @@ extension AccountSession {
         for room in section.rooms where Self.isUnread(room) { setRoom(room.id, unread: false) }
     }
 
-    /// Changes the sections in Element's settings: read fresh from the server, so nothing
-    /// changed elsewhere is lost, changed, shown at once, and written back with every other
-    /// setting in it as it was.
+    /// Changes the sections in Element's settings.
     private func updateSections(_ change: (inout [String: CustomSection], inout [String]) -> Void) async throws {
+        try await updateSettings { settings in
+            var sections = ElementSections.sections(from: settings[ElementSections.dataKey])
+            var order = ElementSections.order(from: settings[ElementSections.orderKey], sections: sections)
+            change(&sections, &order)
+            settings[ElementSections.dataKey] = ElementSections.data(of: sections)
+            settings[ElementSections.orderKey] = order
+        }
+    }
+
+    /// Changes Element's settings: read fresh from the server, so nothing changed elsewhere is
+    /// lost, changed, shown at once, and written back with every other setting in it as it was.
+    private func updateSettings(_ change: (inout [String: Any]) -> Void) async throws {
         sectionWrites += 1
         defer { sectionWrites -= 1 }
         let path = "user/\(Self.pathComponent(userID))/account_data/\(ElementSections.settingsEventType)"
         let (status, current) = try await clientAPI("GET", path)
         guard status == 200 || status == 404 else { throw ClientAPIError.refused(status: status, message: current["error"] as? String) }
         var settings = status == 200 ? current : [:]
-        var sections = ElementSections.sections(from: settings[ElementSections.dataKey])
-        var order = ElementSections.order(from: settings[ElementSections.orderKey], sections: sections)
-        change(&sections, &order)
-        settings[ElementSections.dataKey] = ElementSections.data(of: sections)
-        settings[ElementSections.orderKey] = order
-        let previous = (sectionData, sectionOrder)
+        change(&settings)
+        let previous = (sectionData, sectionOrder, showsSections, showsPeopleSection)
         showSettings(settings)
         let (written, reply) = try await clientAPI("PUT", path, body: settings)
         guard written == 200 else {
-            (sectionData, sectionOrder) = previous
+            (sectionData, sectionOrder, showsSections, showsPeopleSection) = previous
             throw ClientAPIError.refused(status: written, message: reply["error"] as? String)
         }
     }

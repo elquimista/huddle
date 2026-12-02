@@ -40,7 +40,7 @@ struct RoomListView: View {
             List(selection: $account.selectedRoomID) {
                 // Under the search field, as Element's room list has its filters: a row of the
                 // list's own, which can't be chosen, rather than over it.
-                RoomListFilters(filter: $filter, sort: $sort)
+                RoomListFilters(account: account, filter: $filter, sort: $sort)
                 ForEach(account.sections) { section in
                     RoomListSection(account: account, section: section, actions: actions)
                 }
@@ -232,12 +232,13 @@ private struct RoomListSection: View {
     /// usual section this isn't (a direct chat dropped on Rooms).
     private func place(for room: RoomSummary) -> SectionPlace? {
         switch section.kind {
-        case .invites, .elsewhere: nil
+        case .invites, .elsewhere, .all: nil
         case .favourites: .favourites
         case .custom: .custom(section.id)
         case .lowPriority: .lowPriority
         case .people: room.isDirect ? .usual : nil
-        case .rooms: room.isDirect ? nil : .usual
+        // Chats, without a People section, holds direct chats too.
+        case .rooms: room.isDirect && account.showsPeopleSection ? nil : .usual
         }
     }
 
@@ -252,6 +253,17 @@ private struct RoomListSection: View {
     }
 
     var body: some View {
+        if section.kind == .all {
+            // Every room, without a heading to fold it by (Element's "Show sections" off).
+            ForEach(section.rooms) { room in
+                RoomListRow(account: account, room: room, actions: actions)
+            }
+        } else {
+            sectioned
+        }
+    }
+
+    private var sectioned: some View {
         Section(isExpanded: isExpanded) {
             ForEach(section.rooms) { room in
                 RoomListRow(account: account, room: room, actions: actions)
@@ -681,6 +693,12 @@ private struct RoomRow: View {
             }
         }
         .padding(.vertical, 1)
+        // What the standard row's second line says, on hover anywhere over the row: the newest
+        // message, or who's typing, or the draft. (A direct chat's picture says whether they're
+        // around instead.) The whole row its shape, or the help shows only over what's drawn
+        // in it, its name and badges, not the space between.
+        .contentShape(Rectangle())
+        .help(typing ?? draft.map { ($0.inThread ? "Draft in thread: " : "Draft: ") + $0.text } ?? preview)
     }
 
     /// Accept and Decline, on an invitation's row, as Element X has them: in place of its
@@ -828,6 +846,25 @@ struct RoomFilterToggle: View {
     }
 }
 
+/// View ▸ Show Sections and Show People Section: Element's own switches for the account
+/// showing, kept with it, so Element's list follows them too (RoomSections.swift).
+struct SectionSwitches: View {
+    let account: AccountSession?
+
+    var body: some View {
+        Toggle("Show Sections", isOn: Binding(get: { account?.showsSections ?? true }, set: { on in
+            guard let account else { return }
+            FailureAlert.run("Couldn’t Change the Sections") { try await account.setShowsSections(on) }
+        }))
+        .disabled(account == nil)
+        Toggle("Show People Section", isOn: Binding(get: { account?.showsPeopleSection ?? true }, set: { on in
+            guard let account else { return }
+            FailureAlert.run("Couldn’t Change the Sections") { try await account.setShowsPeopleSection(on) }
+        }))
+        .disabled(account == nil || account?.showsSections == false)
+    }
+}
+
 /// View ▸ Sort Rooms By: Activity or Name (RoomListSort), the Mac's choice.
 struct RoomSortPicker: View {
     @AppStorage(RoomListSort.key) private var sort = RoomListSort.activity
@@ -843,10 +880,12 @@ struct RoomSortPicker: View {
 
 /// The room list's filters, under its search field, as Element's (on the web and Element X)
 /// sit over theirs: Unread, which shows only rooms with news while it's on, and Mentions, only
-/// those mentioning you; one at a time, as Element's are. At the row's end,
-/// the list's order, as Mail has its sort over its messages: the order it's in, which a click
-/// changes (View ▸ Sort Rooms By).
+/// those mentioning you; one at a time, as Element's are. At the row's end, the list's options,
+/// as Element has them over its room list: its order (View ▸ Sort Rooms By), which the menu's
+/// label says, as Mail has its sort over its messages; and the account's Show Sections and Show
+/// People Section.
 private struct RoomListFilters: View {
+    let account: AccountSession
     @Binding var filter: RoomListFilter
     @Binding var sort: RoomListSort
 
@@ -864,6 +903,8 @@ private struct RoomListFilters: View {
                     }
                 }
                 .pickerStyle(.inline)
+                Divider()
+                SectionSwitches(account: account)
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.up.arrow.down")
@@ -880,9 +921,9 @@ private struct RoomListFilters: View {
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("Sort rooms by activity or by name")
-            .accessibilityLabel("Sort rooms by")
-            .accessibilityValue(sort.title)
+            .help("Sort rooms, and show or hide sections")
+            .accessibilityLabel("Room list options")
+            .accessibilityValue("Sorted by \(sort.title.lowercased())")
         }
         .padding(.top, 2)
         .listRowSeparator(.hidden)
