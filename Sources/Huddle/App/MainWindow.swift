@@ -134,6 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             CopiedSelection.shared.install()
             MessageTextMenu.shared.install()
             LinkCursor.shared.install()
+            LinkClicks.shared.install()
         }
         // By now macOS has put back what windows it could. If Huddle's isn't among them, it
         // never will be, and the app would sit there with only its menu bar: open it. Not while

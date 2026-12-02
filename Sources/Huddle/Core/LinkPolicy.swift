@@ -20,8 +20,9 @@ enum LinkPolicy {
     @MainActor
     static func open(_ url: URL) -> OpenURLAction.Result {
         if url.scheme == checkScheme { return confirmMisleading(url) }
-        // A spoiler's pill, where nothing shows spoilers (the timeline does): nothing to open.
-        if url.scheme == Spoiler.scheme { return .handled }
+        // A spoiler's pill, where nothing shows spoilers (the timeline does), or a mention's,
+        // where nothing shows people's cards: nothing to open.
+        if url.scheme == Spoiler.scheme || url.scheme == PersonLink.scheme { return .handled }
         guard isOpenable(url) else {
             refuse(url)
             return .discarded

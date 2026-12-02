@@ -112,9 +112,11 @@ enum MessageFormatter {
 
     // MARK: Pills
 
-    static func pill(_ label: String, isOwn: Bool) -> AttributedString {
+    /// - Parameter person: whose it is, for a click on it to show their card.
+    static func pill(_ label: String, isOwn: Bool, person: String? = nil) -> AttributedString {
         // Narrow no-break spaces pad the coloured background.
         var pill = AttributedString("\u{202F}\(label)\u{202F}")
+        if let person { pill.link = PersonLink.link(person) }
         // Other people: coloured text, nothing more. A mention of you (or the room): bold on an
         // amber wash, so it is the one that stands out.
         if isOwn {
@@ -173,7 +175,7 @@ enum MessageFormatter {
     /// "@alice:example.org" typed or pasted into plain text.
     private static func pillBareUserIDs(in text: inout AttributedString, ownUserID: String, name: (String) -> String?) {
         replaceMatches(of: userIDPattern, in: &text) { id in
-            pill(mentionLabel(for: id, given: nil, name: name), isOwn: id == ownUserID)
+            pill(mentionLabel(for: id, given: nil, name: name), isOwn: id == ownUserID, person: id)
         }
     }
 
@@ -327,6 +329,24 @@ enum HeadingStyle {
 
 /// A spoiler (`<span data-mx-spoiler>`): hidden behind a pill until it's clicked. The pill links
 /// to its number in the message, which the timeline takes as the click (not a link to open).
+/// A mention's pill, as a link: a click on it shows the person's card (PersonCard).
+enum PersonLink {
+    static let scheme = "x-huddle-person"
+
+    static func link(_ userID: String) -> URL? {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/?#")
+        return userID.addingPercentEncoding(withAllowedCharacters: allowed).flatMap { URL(string: "\(scheme):\($0)") }
+    }
+
+    /// The person a click on a pill is for.
+    static func userID(in url: URL) -> String? {
+        guard url.scheme == scheme else { return nil }
+        let id = String(url.absoluteString.dropFirst(scheme.count + 1))
+        return (id.removingPercentEncoding ?? id).hasPrefix("@") ? id.removingPercentEncoding ?? id : nil
+    }
+}
+
 enum Spoiler {
     static let scheme = "x-huddle-spoiler"
 
@@ -854,7 +874,7 @@ private struct HTMLParser {
             var pill = MessageFormatter.pill(
                 MessageFormatter.mentionLabel(for: mention.userID, given: mention.label,
                                               keepsLinkText: keepsLinkText, name: name),
-                isOwn: mention.userID == ownUserID)
+                isOwn: mention.userID == ownUserID, person: keepsLinkText ? nil : mention.userID)
             // Bold or italic round it, as the text round it is.
             var intent = pill.inlinePresentationIntent ?? []
             if bold > 0 { intent.insert(.stronglyEmphasized) }

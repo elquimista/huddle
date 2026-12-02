@@ -147,18 +147,28 @@ final class PresenceTracker {
             if b == focused { return false }
             return (fetchedAt[a] ?? .distantPast) < (fetchedAt[b] ?? .distantPast)
         }
-        for user in ordered.prefix(max(0, Self.mostAtOnce - inFlight.count)) {
-            inFlight.insert(user)
-            Task { [weak self] in
-                guard let self else { return }
-                let result = await self.fetch(user)
-                self.inFlight.remove(user)
-                self.fetchedAt[user] = Date()
-                switch result {
-                case .info(let info): if self.isShown, self.people[user] != info { self.people[user] = info }
-                case .unsupported: self.isUnsupported = true
-                case .failed: break
-                }
+        for user in ordered.prefix(max(0, Self.mostAtOnce - inFlight.count)) { ask(about: user) }
+    }
+
+    /// Someone's presence, asked for now (their card is open), unless it was a moment ago: kept
+    /// with the rest, and as they are, only while you share yours.
+    func lookUp(_ user: String) {
+        guard !isUnsupported, isShown, !inFlight.contains(user),
+              Date().timeIntervalSince(fetchedAt[user] ?? .distantPast) > 10 else { return }
+        ask(about: user)
+    }
+
+    private func ask(about user: String) {
+        inFlight.insert(user)
+        Task { [weak self] in
+            guard let self else { return }
+            let result = await self.fetch(user)
+            self.inFlight.remove(user)
+            self.fetchedAt[user] = Date()
+            switch result {
+            case .info(let info): if self.isShown, self.people[user] != info { self.people[user] = info }
+            case .unsupported: self.isUnsupported = true
+            case .failed: break
             }
         }
     }

@@ -147,13 +147,15 @@ final class CopiedSelection: NSObject {
     }
 
     /// Rich text copied: a quote indented rather than barred, a list's items hanging from their
-    /// bullets and numbers, mentions their names alone, and a spoiler's pill no link.
+    /// bullets and numbers, mentions their names alone, and a spoiler's or a mention's pill no link.
     nonisolated static func tidied(_ text: NSAttributedString) -> NSAttributedString {
         let result = NSMutableAttributedString(attributedString: text)
         unpad(result.mutableString)
         result.enumerateAttribute(.link, in: NSRange(location: 0, length: result.length)) { value, range, _ in
             let link = (value as? URL)?.absoluteString ?? value as? String
-            if link?.hasPrefix(Spoiler.scheme + ":") == true { result.removeAttribute(.link, range: range) }
+            if link?.hasPrefix(Spoiler.scheme + ":") == true || link?.hasPrefix(PersonLink.scheme + ":") == true {
+                result.removeAttribute(.link, range: range)
+            }
         }
         let bar = MessageFormatter.quoteBar as NSString
         var starts: [Int] = []
