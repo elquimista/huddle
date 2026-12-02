@@ -28,6 +28,30 @@ enum MainWindow {
         }
     }
 
+    /// Where the window was, kept in the app's defaults as it's moved and resized: for the window
+    /// opened after it's closed (⌘W, then the Dock or Window ▸ Huddle), which SwiftUI would
+    /// otherwise open at its default size and place. (AppKit's own frame autosave keeps nothing
+    /// for a SwiftUI window.) Not while it's full screen, a size it can't be opened at.
+    private static let frameKey = "MainWindowFrame"
+    private static let adopted = NSHashTable<NSWindow>.weakObjects()
+
+    /// A window as it shows Huddle: put where the last one was, and its place kept from now on.
+    static func adopt(_ window: NSWindow) {
+        guard !adopted.contains(window) else { return }
+        adopted.add(window)
+        if let saved = UserDefaults.standard.string(forKey: frameKey) {
+            window.setFrame(from: saved)
+        }
+        for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.willCloseNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak window] _ in
+                MainActor.assumeIsolated {
+                    guard let window, !window.styleMask.contains(.fullScreen), !window.isMiniaturized else { return }
+                    UserDefaults.standard.set(window.frameDescriptor, forKey: frameKey)
+                }
+            }
+        }
+    }
+
     /// Whether this is Huddle's window, open (in view or in the Dock).
     static func isShowing(_ window: NSWindow) -> Bool {
         window.identifier?.rawValue.hasPrefix(id) == true && (window.isVisible || window.isMiniaturized)
@@ -43,6 +67,19 @@ enum MainWindow {
     static var isOnScreen: Bool {
         NSApp.windows.contains { window in
             window.identifier?.rawValue.hasPrefix(id) == true && window.occlusionState.contains(.visible)
+        }
+    }
+}
+
+/// Gives the window it's in to `MainWindow.adopt`, as it shows Huddle.
+struct MainWindowFrame: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { WindowWatcher() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class WindowWatcher: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { MainWindow.adopt(window) }
         }
     }
 }
@@ -100,10 +137,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MessageTextMenu.shared.install()
         }
         // By now macOS has put back what windows it could. If Huddle's isn't among them, it
-        // never will be, and the app would sit there with only its menu bar: open it.
+        // never will be, and the app would sit there with only its menu bar: open it. Not while
+        // Huddle is hidden, whose window doesn't show though it's there (a second one would
+        // open); unhidden, from the Dock, it opens one if there's none.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
             MainActor.assumeIsolated {
-                if !NSApp.windows.contains(where: MainWindow.isShowing) { MainWindow.show() }
+                if !NSApp.isHidden, !NSApp.windows.contains(where: MainWindow.isShowing) { MainWindow.show() }
             }
         }
     }

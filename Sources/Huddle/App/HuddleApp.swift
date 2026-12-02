@@ -283,6 +283,7 @@ struct RootView: View {
             }
         }
         .background { CallPages() }
+        .background { MainWindowFrame() }
         .overlay {
             // Fades in and out quickly, as Spotlight or Open Quickly do.
             ZStack {
