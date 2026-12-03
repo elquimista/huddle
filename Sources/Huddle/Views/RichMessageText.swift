@@ -192,23 +192,40 @@ struct MessageTableView: View {
 }
 
 /// A block of code in a message: in its monospaced font, on a faint wash in a rounded frame, as
-/// wide as its longest line (its lines wrapping where there isn't the room). In a list, it lines
-/// up with its item's text. In its top corner, the language its sender named ("Swift"); while
-/// the pointer is over the message, a button there instead, which copies the code. Either has
-/// room of its own on the right, so neither covers the code.
+/// wide as its longest line (its lines wrapping where there isn't the room), each line numbered
+/// down its side unless Element's "Show line numbers in code blocks" is off. One over `longest`
+/// lines shows its first `shownShort`, fading out, with a button under them for the rest (and,
+/// open, one to cut it short again), unless "Expand code blocks by default" is on
+/// (ElementPreferences.swift). In a list, it lines up with its item's text. In its top corner,
+/// the language its sender named ("Swift"); while the pointer is over the message, a button there
+/// instead, which copies all the code. Either has room of its own on the right, so neither covers
+/// the code.
 struct MessageCodeView: View {
     let code: AttributedString
     let indent: String
     var language: String?
     @Environment(\.messageIsHovered) private var messageIsHovered
+    @Environment(\.codeBlockPreferences) private var preferences
     @State private var isHovering = false
     @State private var isOverButton = false
+    @State private var isOverToggle = false
     @State private var copied = false
+    /// Opened or cut short with its button; until then, as the preference has it.
+    @State private var opened: Bool?
 
+    /// A block longer than this is cut short to its first `shownShort` lines: about a third of the
+    /// window's height, as Element cuts one.
+    static let longest = 15
+    static let shownShort = 12
     private static let buttonSize: CGFloat = 20
     private static let buttonInset: CGFloat = 4
+    private static let toggleHeight: CGFloat = 24
 
     var body: some View {
+        let lines = Self.lines(of: code)
+        let isLong = lines.count > Self.longest
+        let isShort = isLong && !(opened ?? preferences.showsInFull)
+        let shown = isShort ? Array(lines.prefix(Self.shownShort)) : lines
         HStack(alignment: .top, spacing: 0) {
             if !indent.isEmpty {
                 // As wide as the item's bullet or number, in the text's own font. (The word
@@ -219,11 +236,15 @@ struct MessageCodeView: View {
                     .accessibilityHidden(true)
             }
             HStack(alignment: .top, spacing: 6) {
-                Text(code)
+                codeLines(shown, among: lines.count)
                     .font(CodeStyle.font)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .mask(fade(isShort))
                     .padding(.leading, 10)
                     .padding(.vertical, 7)
+                    // Room for the button under it.
+                    .frame(minWidth: isLong ? 130 : nil, alignment: .leading)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(text(of: shown, among: lines.count)))
                     .accessibilityAction(named: "Copy Code", copy)
                     .accessibilityHint(language.map { "\(SyntaxHighlighter.Grammar.displayName(of: $0)) code" } ?? "")
                 ZStack(alignment: .topTrailing) {
@@ -232,6 +253,10 @@ struct MessageCodeView: View {
                 }
                 .padding(.top, Self.buttonInset)
                 .padding(.trailing, Self.buttonInset)
+            }
+            .padding(.bottom, isLong ? Self.toggleHeight : 0)
+            .overlay(alignment: .bottom) {
+                if isLong { toggleButton(lines: lines.count, isOpen: !isShort) }
             }
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay {
@@ -245,6 +270,73 @@ struct MessageCodeView: View {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             copied = false
         }
+    }
+
+    /// Where each line is in the code, its line break left out.
+    static func lines(of code: AttributedString) -> [Range<AttributedString.Index>] {
+        code.characters.split(separator: "\n", omittingEmptySubsequences: false).map { $0.startIndex..<$0.endIndex }
+    }
+
+    /// The lines shown: numbered, each its own row, so that a number stays beside its line when
+    /// the line wraps; or as one text.
+    @ViewBuilder private func codeLines(_ shown: [Range<AttributedString.Index>], among count: Int) -> some View {
+        if preferences.numbersLines {
+            // As wide as the last number, in the code's own font, so it doesn't move as it opens.
+            let widest = String(repeating: "0", count: String(count).count)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(shown.indices, id: \.self) { index in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(widest)
+                            .hidden()
+                            .overlay(alignment: .trailing) {
+                                Text(String(index + 1)).foregroundStyle(.tertiary)
+                            }
+                        // An empty line a space, to keep its height.
+                        Text(shown[index].isEmpty ? AttributedString(" ") : AttributedString(code[shown[index]]))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        } else {
+            Text(text(of: shown, among: count))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// The code of the lines shown, all of it or the first lines.
+    private func text(of shown: [Range<AttributedString.Index>], among count: Int) -> AttributedString {
+        guard shown.count < count, let first = shown.first, let last = shown.last else { return code }
+        return AttributedString(code[first.lowerBound..<last.upperBound])
+    }
+
+    /// Cut short, its last lines fading out, as there's more.
+    private func fade(_ isShort: Bool) -> LinearGradient {
+        LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: isShort ? 0.82 : 1),
+                               .init(color: .black.opacity(isShort ? 0.05 : 1), location: 1)],
+                       startPoint: .top, endPoint: .bottom)
+    }
+
+    /// Under a long block, across it: "Show All 40 Lines", or open, "Show Less".
+    private func toggleButton(lines: Int, isOpen: Bool) -> some View {
+        VStack(spacing: 0) {
+            Divider()
+            Button { opened = !isOpen } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .accessibilityHidden(true)
+                    Text(isOpen ? "Show Less" : "Show All \(lines) Lines")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .foregroundStyle(isOverToggle ? .primary : .secondary)
+                .padding(.leading, 10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHoverInFrontWindow { isOverToggle = $0 }
+        }
+        .frame(height: Self.toggleHeight)
     }
 
     private var showsButton: Bool { messageIsHovered || isHovering || copied }
@@ -299,6 +391,8 @@ struct MessageCodeView: View {
 }
 
 extension EnvironmentValues {
+    /// How blocks of code show, as the account has Element's preferences for them (RoomView).
+    @Entry var codeBlockPreferences = CodeBlockPreferences()
     /// Whether the pointer is over the message this is part of (its row in the timeline, its
     /// place in the pinned messages panel): its code blocks show their Copy buttons then.
     @Entry var messageIsHovered = false

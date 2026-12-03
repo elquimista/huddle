@@ -709,6 +709,20 @@ private struct ComposingSettingsTab: View {
             } footer: { several in
                 SectionNote(text: several ? "Each account has its own, as Element keeps them. /plain sends one message as typed."
                                           : "/plain sends one message as typed, Markdown on or off.")
+            } more: { account in
+                Section {
+                    ElementSettingRow(account: account, title: "Show line numbers",
+                                      detail: "Down the side of each block of code in messages.",
+                                      isOn: { $0.codeBlockPreferences.numbersLines },
+                                      save: { try await $0.setElementPreference(.codeLineNumbers, $1) })
+                    ElementSettingRow(account: account, title: "Show long code in full",
+                                      detail: "Off, a block over \(MessageCodeView.longest) lines shows its first \(MessageCodeView.shownShort), "
+                                          + "with a button for the rest.",
+                                      isOn: { $0.codeBlockPreferences.showsInFull },
+                                      save: { try await $0.setElementPreference(.expandedCode, $1) })
+                } header: {
+                    Text("Code Blocks")
+                }
             }
         }
     }
@@ -919,11 +933,13 @@ private struct ElementSettingRow: View {
 /// have them: with several, a menu of the accounts above them, which starts on the one showing
 /// in the window whenever the tab is shown, or that account changes. (A switch for each account
 /// under each setting made the tabs taller than the screen.)
-private struct AccountSettingsSection<Rows: View, Footer: View>: View {
+private struct AccountSettingsSection<Rows: View, Footer: View, More: View>: View {
     @Environment(AccountStore.self) private var store
     @ViewBuilder let rows: (AccountSession) -> Rows
     /// Given whether there are several accounts.
     @ViewBuilder let footer: (Bool) -> Footer
+    /// Sections after it, for the same account.
+    @ViewBuilder var more: (AccountSession) -> More
     @State private var chosenID: String?
 
     private var account: AccountSession? {
@@ -932,18 +948,27 @@ private struct AccountSettingsSection<Rows: View, Footer: View>: View {
 
     var body: some View {
         if let account {
-            Section {
-                if store.accounts.count > 1 {
-                    AccountPicker(accounts: store.accounts,
-                                  selection: Binding(get: { account.id }, set: { chosenID = $0 }))
+            Group {
+                Section {
+                    if store.accounts.count > 1 {
+                        AccountPicker(accounts: store.accounts,
+                                      selection: Binding(get: { account.id }, set: { chosenID = $0 }))
+                    }
+                    rows(account)
+                } footer: {
+                    footer(store.accounts.count > 1)
                 }
-                rows(account)
-            } footer: {
-                footer(store.accounts.count > 1)
+                more(account)
             }
             .onAppear { chosenID = nil }
             .onChange(of: store.selected?.id) { chosenID = nil }
         }
+    }
+}
+
+extension AccountSettingsSection where More == EmptyView {
+    init(@ViewBuilder rows: @escaping (AccountSession) -> Rows, @ViewBuilder footer: @escaping (Bool) -> Footer) {
+        self.init(rows: rows, footer: footer, more: { _ in EmptyView() })
     }
 }
 
