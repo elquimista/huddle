@@ -10,7 +10,8 @@
 # Needs the local Synapse (dev/synapse/setup.sh) with the seed, a current Dev build
 # (Scripts/run-dev.sh, or Scripts/build-app.sh debug), cwebp (brew install webp), and Accessibility
 # access for the terminal. Dev opens in the background, behind your windows and clear of the
-# pointer (window.swift). Never the release app.
+# pointer (window.swift), and comes forward only for the moment of each shot, so it's drawn as the
+# window in use (capture_in_front). Never the release app.
 #
 # Maya is signed in to Dev the first time and stays signed in, beside the test accounts: that first
 # session sets up her cross-signing, so it's verified, and a later one couldn't be (Dev would then
@@ -54,6 +55,33 @@ launch_dev() {
   exit 1
 }
 
+# Seconds since the keyboard or mouse was last used.
+idle() { ioreg -c IOHIDSystem | awk '/HIDIdleTime/ { printf "%d", $NF / 1000000000; exit }'; }
+
+# Captures Dev's window as macOS draws the window you're using (coloured traffic lights, the
+# selection in the accent colour), which it does only for the app in front: Dev comes forward for
+# about a second, once the keyboard and mouse have been left alone for a few seconds, and whatever
+# was in front goes back. Taken again if you did something meanwhile, which may have gone to Dev.
+capture_in_front() {
+  local out="$1" window previous attempt start
+  for attempt in 1 2 3 4 5; do
+    window="$(swift site/screenshots/window.swift "$PID")"
+    until [ "$(idle)" -ge 3 ]; do sleep 0.5; done
+    start="$(date +%s)"
+    previous="$(osascript -e 'tell application "System Events" to get bundle identifier of first application process whose frontmost is true' 2> /dev/null || true)"
+    osascript -e 'tell application id "app.huddle.Huddle.dev" to activate'
+    sleep 1
+    screencapture -x -l "$window" "$out"
+    if [ -n "$previous" ] && [ "$previous" != app.huddle.Huddle.dev ]; then
+      osascript -e "tell application id \"$previous\" to activate" || true
+    fi
+    [ "$(idle)" -ge $(($(date +%s) - start)) ] && return 0
+    echo "You used the keyboard or mouse while Dev was in front: taking it again." >&2
+  done
+  echo "Couldn't take the shot with Dev in front undisturbed." >&2
+  exit 1
+}
+
 shoot() {
   local name="$1"; shift
   local appearance
@@ -61,10 +89,7 @@ shoot() {
     launch_dev "HUDDLE_DEV_ACCOUNTS=$MAYA" "HUDDLE_DEV_APPEARANCE=$appearance" ${CLEAR:+"$CLEAR"} "$@"
     CLEAR=""
     sleep 10 # sync, pictures and the layout settling
-    local window
-    window="$(swift site/screenshots/window.swift "$PID")"
-    sleep 1
-    screencapture -x -l "$window" "$WORK/$name-$appearance.png"
+    capture_in_front "$WORK/$name-$appearance.png"
     local w h
     read -r w h <<< "$(sips -g pixelWidth -g pixelHeight "$WORK/$name-$appearance.png" | awk '/pixel/ {print $2}' | tr '\n' ' ')"
     cwebp -quiet -q 85 -alpha_q 90 -m 6 "$WORK/$name-$appearance.png" -o "$OUT/$name-$appearance-2x.webp"
