@@ -306,7 +306,9 @@ final class CallCenter {
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.isMovableByWindowBackground = true
-        panel.level = .floating
+        // Over Notification Center's alerts (level 23), which take the same corner: another
+        // app's alert left there would otherwise hide the call while it rings.
+        panel.level = .statusBar
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
