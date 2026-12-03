@@ -868,7 +868,7 @@ struct RoomFilterToggle: View {
 struct SectionSwitches: View {
     let account: AccountSession?
 
-    var body: some View {
+    var body: some View { WithPerceptionTracking {
         Toggle("Show Sections", isOn: Binding(get: { account?.showsSections ?? true }, set: { on in
             guard let account else { return }
             FailureAlert.run("Couldn’t Change the Sections") { try await account.setShowsSections(on) }
@@ -879,7 +879,7 @@ struct SectionSwitches: View {
             FailureAlert.run("Couldn’t Change the Sections") { try await account.setShowsPeopleSection(on) }
         }))
         .disabled(account == nil || account?.showsSections == false)
-    }
+    } }
 }
 
 /// View ▸ Sort Rooms By: Activity or Name (RoomListSort), the Mac's choice.

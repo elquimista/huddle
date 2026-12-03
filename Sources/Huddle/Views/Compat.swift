@@ -358,3 +358,29 @@ extension EnvironmentValues {
         if #available(macOS 14, *) { accessibilityPlayAnimatedImages } else { true }
     }
 }
+
+/// SF Symbols that came with macOS 14, and what stands in for each on macOS 13, which draws
+/// nothing for a name it doesn't know (and a toolbar button with nothing in it doesn't show).
+enum Symbols {
+    /// Threads: their list's button and empty state, a message's Reply in Thread, its replies.
+    static var threads: String {
+        if #available(macOS 14, *) { "bubble.left.and.text.bubble.right" } else { "bubble.left.and.bubble.right" }
+    }
+    /// Settings ▸ Ignored.
+    static var ignored: String {
+        if #available(macOS 14, *) { "person.slash" } else { "person.crop.circle.badge.xmark" }
+    }
+}
+
+extension View {
+    /// The sidebar's width: 340 points to start with, and between 280 and 460 as it's dragged.
+    /// macOS 13 opens a split view's column at its minimum rather than its ideal, too narrow
+    /// for the filters over the room list and an invitation's row, so there it's 340 at least.
+    @ViewBuilder func sidebarColumnWidth() -> some View {
+        if #available(macOS 14, *) {
+            navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 460)
+        } else {
+            navigationSplitViewColumnWidth(min: 340, ideal: 340, max: 460)
+        }
+    }
+}

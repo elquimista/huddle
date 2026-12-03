@@ -138,14 +138,14 @@ struct HuddleApp: App {
             // Grouped, as the menu bar takes ten parts at most.
             Group {
                 // View ▸ Show Only Unread Rooms (⌥⌘U), under Show Sidebar.
-                CommandGroup(after: .sidebar) {
+                CommandGroup(after: .sidebar) { WithPerceptionTracking {
                     RoomFilterToggle(filter: .unread, title: "Show Only Unread Rooms")
                         .keyboardShortcut("u", modifiers: [.command, .option])
                     RoomFilterToggle(filter: .mentions, title: "Show Only Mentions")
                     // Element's, for the account showing, kept with it.
                     SectionSwitches(account: store.selected)
                     RoomSortPicker()
-                }
+                } }
                 // Moving around: rooms, spaces, and the way back. Paused while something is over the
                 // conversation, which has keys of its own.
                 CommandMenu("Go") { WithPerceptionTracking {
@@ -342,7 +342,7 @@ struct MainView: View {
             // Measured inside the column-width modifier: outside it, the split view no longer
             // sees the width and opens the sidebar far narrower than its minimum.
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sidebar.width = $0 }
-            .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 460)
+            .sidebarColumnWidth()
             .toolbar {
                 ToolbarItem(placement: .automatic) {
                     AccountBar(sidebar: sidebar)

@@ -283,7 +283,7 @@ private struct ThreadListView: View {
                         ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         EmptyState("No Threads Yet",
-                                               systemImage: "bubble.left.and.text.bubble.right",
+                                               systemImage: Symbols.threads,
                                                description: Text("Hover over a message and choose Reply in thread to start one."))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }

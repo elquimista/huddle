@@ -3501,7 +3501,7 @@ private struct MessageView: View {
             }
             if let openThread {
                 ActionButton(help: "Reply in Thread", action: openThread) {
-                    Image(systemName: "bubble.left.and.text.bubble.right")
+                    Image(systemName: Symbols.threads)
                 }
             }
             if !menuSections(includingReplies: false).isEmpty {
@@ -3556,6 +3556,8 @@ private struct MessageView: View {
     /// a link doesn't come as a click, Show Spoilers shows them all.
     private var bodyView: some View {
         bodyContent
+            // Where its links go, for a click on one before macOS 15 (LinkClicks).
+            .linkClickHandler()
             // A mention shows the person's card (PersonCard).
             .mentionCards(timeline: timeline, media: media)
             .environment(\.openURL, OpenURLAction { url in
@@ -4833,7 +4835,7 @@ private struct NewThreadRepliesPill: View {
     var body: some View { WithPerceptionTracking {
         Button(action: open) {
             HStack(spacing: 6) {
-                Image(systemName: "bubble.left.and.text.bubble.right")
+                Image(systemName: Symbols.threads)
                     .foregroundStyle(Color.accentColor)
                 Text(title)
                     .layoutPriority(1)

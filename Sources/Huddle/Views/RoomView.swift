@@ -174,7 +174,7 @@ struct RoomView: View {
                                 Text("Threads")
                             } icon: {
                                 // A dot while a thread has replies you haven't seen.
-                                Image(systemName: "bubble.left.and.text.bubble.right")
+                                Image(systemName: Symbols.threads)
                                     .overlay(alignment: .topTrailing) {
                                         if newThreads > 0 {
                                             Circle()

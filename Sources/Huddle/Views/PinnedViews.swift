@@ -192,6 +192,8 @@ struct PinnedListView: View {
                             } }
                             bannerNote
                         } }
+                        // Where their links go, for a click on one before macOS 15 (LinkClicks).
+                        .linkClickHandler()
                         .environment(\.messageContentWidth, contentWidth)
                         .environment(\.mediaLoader, account.media)
                         // A room's link opens the room, or asks to join it, as in the conversation.

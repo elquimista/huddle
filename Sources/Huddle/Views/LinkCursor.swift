@@ -26,7 +26,8 @@ final class LinkCursor {
 
     private func pointerMoved(_ event: NSEvent) {
         let field = event.window.flatMap { SelectableText.field(in: $0, at: event.locationInWindow) }
-        if let field, SelectableText.link(in: field, at: event.locationInWindow) != nil {
+        let onLink = field.map { SelectableText.link(in: $0, at: event.locationInWindow) != nil } ?? false
+        if onLink || event.window.map({ LinkPointerView.contains(event.locationInWindow, in: $0) }) == true {
             // Every move while on it: the field's own I-beam comes as the pointer enters it.
             NSCursor.pointingHand.set()
             showsHand = true
@@ -56,23 +57,42 @@ extension View {
 }
 
 private struct LinkPointer: ViewModifier {
-    /// Whether the hand is pushed, before macOS 15, to pop it again.
-    @State private var pushed = false
-
     func body(content: Content) -> some View {
         if #available(macOS 15, *) {
             content.pointerStyle(.link)
         } else {
-            content
-                .onHover { inside in
-                    guard inside != pushed else { return }
-                    pushed = inside
-                    if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-                }
-                .onDisappear {
-                    if pushed { NSCursor.pop() }
-                    pushed = false
-                }
+            // Shown by LinkCursor, as over a link, on every move while over it: set from SwiftUI
+            // (pushed as the pointer came in, or set as it moved), the window's own cursor took
+            // over again straight away.
+            content.background(LinkPointerArea())
+        }
+    }
+}
+
+private struct LinkPointerArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> LinkPointerView { LinkPointerView() }
+    func updateNSView(_ view: LinkPointerView, context: Context) {}
+}
+
+/// Before macOS 15, where a button reads as a link (`linkPointer`), for LinkCursor to show the
+/// hand over it.
+final class LinkPointerView: NSView {
+    private static let all = NSHashTable<LinkPointerView>.weakObjects()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        Self.all.add(self)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// Whether a point in a window is over one.
+    static func contains(_ locationInWindow: NSPoint, in window: NSWindow) -> Bool {
+        all.allObjects.contains { area in
+            area.window === window && !area.isHiddenOrHasHiddenAncestor
+                && area.convert(area.bounds, to: nil).contains(locationInWindow)
         }
     }
 }
@@ -82,29 +102,101 @@ private struct LinkPointer: ViewModifier {
 /// it has been clicked (a link opened, a person's card shown, words selected), clicks go to the
 /// editor selecting in it, which leaves links alone, and another click on a link did nothing.
 /// A click on a link there ends the selecting first, so the click is the first again.
+///
+/// Before macOS 15, SwiftUI hands a link clicked in selectable text to the system, never to the
+/// view's `openURL`: a spoiler, a mention, a room's link or a folded section came up as a URL no
+/// app opens, and other links went by LinkPolicy. There, the click is taken here and handed to
+/// what handles the links in the text it's on (`linkClickHandler`), as a click would be later.
 @MainActor
 final class LinkClicks {
     static let shared = LinkClicks()
     private var monitor: Any?
+    private var upMonitor: Any?
+    /// A click on a link taken here, before macOS 15: its release is taken too, as SwiftUI,
+    /// given that alone, opens the link again (a folded section shut as it opened).
+    private static var takenClick: (window: Int, time: TimeInterval)?
 
     func install() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
-            Self.clickBegan(event)
-            return event
+            Self.clickBegan(event) ? nil : event
+        }
+        upMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { event in
+            guard let taken = Self.takenClick else { return event }
+            Self.takenClick = nil
+            return taken.window == event.windowNumber && event.timestamp - taken.time < 5 ? nil : event
         }
     }
 
-    private static func clickBegan(_ event: NSEvent) {
+    /// Whether the click was taken here, opening the link it's on.
+    private static func clickBegan(_ event: NSEvent) -> Bool {
         // A plain click: Shift or Command extends what's selected, and a double click selects a word.
         guard event.clickCount == 1,
               event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
               let window = event.window,
               let field = SelectableText.field(in: window, at: event.locationInWindow),
-              field.currentEditor() != nil,
-              SelectableText.link(in: field, at: event.locationInWindow) != nil else { return }
-        window.endEditing(for: field)
-        if field.currentEditor() != nil { window.makeFirstResponder(nil) }
+              let link = SelectableText.link(in: field, at: event.locationInWindow) else { return false }
+        if field.currentEditor() != nil {
+            window.endEditing(for: field)
+            if field.currentEditor() != nil { window.makeFirstResponder(nil) }
+        }
+        if #available(macOS 15, *) { return false }
+        takenClick = (event.windowNumber, event.timestamp)
+        LinkHandlerView.open(link, at: event.locationInWindow, in: window)
+        return true
+    }
+}
+
+extension View {
+    /// What handles the links in this text (its `openURL`), for a click on one before macOS 15,
+    /// which LinkClicks hands to it; nothing from macOS 15, where SwiftUI hands it itself.
+    @ViewBuilder func linkClickHandler() -> some View {
+        if #available(macOS 15, *) {
+            self
+        } else {
+            background(LinkHandlerAnchor())
+        }
+    }
+}
+
+private struct LinkHandlerAnchor: View {
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        LinkHandlerRepresentable(action: openURL)
+    }
+}
+
+private struct LinkHandlerRepresentable: NSViewRepresentable {
+    let action: OpenURLAction
+
+    func makeNSView(context: Context) -> LinkHandlerView { LinkHandlerView() }
+
+    func updateNSView(_ view: LinkHandlerView, context: Context) {
+        view.action = action
+    }
+}
+
+/// Behind a text, where its links go: found by where a click is, taking nothing itself.
+final class LinkHandlerView: NSView {
+    var action: OpenURLAction?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// Opens a link clicked at a point by what handles links there: the innermost text's, or,
+    /// over none, LinkPolicy's, which is everywhere else's.
+    static func open(_ link: URL, at locationInWindow: NSPoint, in window: NSWindow) {
+        var found: (view: LinkHandlerView, area: CGFloat)?
+        func search(_ view: NSView) {
+            if let handler = view as? LinkHandlerView, !handler.isHiddenOrHasHiddenAncestor {
+                let frame = handler.convert(handler.bounds, to: nil)
+                let area = frame.width * frame.height
+                if frame.contains(locationInWindow), area < found?.area ?? .infinity { found = (handler, area) }
+            }
+            view.subviews.forEach(search)
+        }
+        if let frame = window.contentView?.superview { search(frame) }
+        (found?.view.action ?? LinkPolicy.action)(link)
     }
 }
 

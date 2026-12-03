@@ -242,7 +242,7 @@ private struct MentionCards: ViewModifier {
                 return .handled
             })
             .background(ViewAnchorReader(anchor: anchor))
-            .popover(item: $request, attachmentAnchor: .rect(request?.anchor.map { .rect($0) } ?? .bounds),
+            .popover(item: $request, attachmentAnchor: .rect(Self.attachment(for: request?.anchor)),
                      arrowEdge: .bottom) { request in WithPerceptionTracking {
                 if let account {
                     PersonCard.inRoom(request.userID, timeline: timeline, account: account, media: media) {
@@ -250,6 +250,17 @@ private struct MentionCards: ViewModifier {
                     }
                 }
             } }
+    }
+}
+
+extension MentionCards {
+    /// Where the card points: at the mention, or the text for VoiceOver's action. Before macOS 15,
+    /// beside it instead, just left of the text on the mention's line: AppKit there, opening a
+    /// popover, finds what's under the point it opens from, and looking into selectable text's
+    /// links for it throws, which ends the app.
+    static func attachment(for anchor: CGRect?) -> Anchor<CGRect>.Source {
+        if #available(macOS 15, *) { return anchor.map { .rect($0) } ?? .bounds }
+        return .rect(CGRect(x: -6, y: anchor?.midY ?? 0, width: 1, height: 1))
     }
 }
 

@@ -230,7 +230,7 @@ struct SettingsView: View {
                 .tabItem { Label("Privacy", systemImage: "hand.raised") }
                 .tag(Tab.privacy)
             IgnoredSettingsTab()
-                .tabItem { Label("Ignored", systemImage: "person.slash") }
+                .tabItem { Label("Ignored", systemImage: Symbols.ignored) }
                 .tag(Tab.ignored)
             AccountsSettingsTab()
                 .tabItem { Label("Accounts", systemImage: "at") }
