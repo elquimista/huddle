@@ -734,6 +734,41 @@ private struct RoomRow: View {
     /// How strong a room's "#" is beside its name.
     private static let markOpacity = 0.5
 
+    /// What a row's second line says: who's typing, the draft, or the newest message.
+    @ViewBuilder private var secondLineText: some View {
+        if let typing {
+            // In colour, as it's news; on the open room's row, as the row's own text
+            // is, since that row may be in the accent colour itself.
+            Text(typing)
+                .font(.callout)
+                .foregroundStyle(isSelected ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.accentColor))
+                .lineLimit(1)
+        } else if let draftLine {
+            draftLine
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        } else {
+            Text(preview)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    /// The marks at a row's second line's end, before its badge: a reminder come due, muted.
+    @ViewBuilder private var secondLineMarks: some View {
+        if hasDueReminder { reminderMark }
+        if room.isMuted {
+            Image(systemName: "bell.slash.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+                .frame(width: Self.badgeWidth)
+                .help("Muted")
+                .accessibilityLabel("Muted")
+        }
+    }
+
     private var standard: some View {
         HStack(spacing: 10) {
             AvatarView(media: media, url: room.avatarURL, name: room.name, seed: room.avatarSeed, size: 36)
@@ -759,38 +794,31 @@ private struct RoomRow: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                HStack(alignment: .center) {
-                    if let typing {
-                        // In colour, as it's news; on the open room's row, as the row's own text
-                        // is, since that row may be in the accent colour itself.
-                        Text(typing)
-                            .font(.callout)
-                            .foregroundStyle(isSelected ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.accentColor))
-                            .lineLimit(1)
-                    } else if let draftLine {
-                        draftLine
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    } else {
-                        Text(preview)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                if let invitation {
+                    // Accept and Decline beside what it says where they fit; under it, on a line
+                    // of their own as Element X has them, where they'd leave "Invited by Alice"
+                    // as "…" (a narrow sidebar, scroll bars showing).
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .center) {
+                            secondLineText
+                            Spacer(minLength: 4)
+                            secondLineMarks
+                            invitationButtons(invitation)
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .center) {
+                                secondLineText
+                                Spacer(minLength: 4)
+                                secondLineMarks
+                            }
+                            invitationButtons(invitation)
+                        }
                     }
-                    Spacer(minLength: 4)
-                    if hasDueReminder { reminderMark }
-                    if room.isMuted {
-                        Image(systemName: "bell.slash.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
-                            .frame(width: Self.badgeWidth)
-                            .help("Muted")
-                            .accessibilityLabel("Muted")
-                    }
-                    if let invitation {
-                        invitationButtons(invitation)
-                    } else {
+                } else {
+                    HStack(alignment: .center) {
+                        secondLineText
+                        Spacer(minLength: 4)
+                        secondLineMarks
                         badge
                     }
                 }
@@ -906,11 +934,25 @@ private struct RoomListFilters: View {
     @Binding var sort: RoomListSort
 
     var body: some View {
+        // The filters in full whatever the width (Unread, not "Un…"); the sort order's name
+        // where there's room for it, and the arrows alone where there isn't (a narrow sidebar,
+        // scroll bars showing).
+        ViewThatFits(in: .horizontal) {
+            row(namingOrder: true)
+            row(namingOrder: false)
+        }
+        .padding(.top, 2)
+        .listRowSeparator(.hidden)
+    }
+
+    private func row(namingOrder: Bool) -> some View {
         HStack(spacing: 6) {
             FilterChip(title: "Unread", accessibilityLabel: "Show only unread rooms", isOn: isOn(.unread))
                 .help(filter == .unread ? "Show all rooms (⌥⌘U)" : "Show only unread rooms (⌥⌘U)")
+                .fixedSize()
             FilterChip(title: "Mentions", accessibilityLabel: "Show only rooms mentioning you", isOn: isOn(.mentions))
                 .help(filter == .mentions ? "Show all rooms" : "Show only rooms where you’re mentioned")
+                .fixedSize()
             Spacer(minLength: 0)
             Menu {
                 Picker("Sort Rooms By", selection: $sort) {
@@ -925,7 +967,7 @@ private struct RoomListFilters: View {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.up.arrow.down")
                         .font(.system(size: 11, weight: .medium))
-                    Text(sort.title)
+                    if namingOrder { Text(sort.title) }
                 }
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -941,8 +983,6 @@ private struct RoomListFilters: View {
             .accessibilityLabel("Room list options")
             .accessibilityValue("Sorted by \(sort.title.lowercased())")
         }
-        .padding(.top, 2)
-        .listRowSeparator(.hidden)
     }
 
     /// A chip's state: on while it's the filter; turned on, it's the filter, another one going off.
