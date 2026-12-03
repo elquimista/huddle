@@ -41,7 +41,9 @@ final class AudioDeviceTests: XCTestCase {
     private final class Page {
         let context = JSContext()!
 
-        init(microphone: String?, speaker: String?) {
+        /// - Parameter granted: whether the page may use the microphone already, and so knows the
+        ///   devices' names.
+        init(microphone: String?, speaker: String?, granted: Bool = true) {
             context.exceptionHandler = { _, exception in XCTFail("JavaScript: \(exception?.toString() ?? "?")") }
             context.evaluateScript("""
             var window = globalThis;
@@ -62,18 +64,28 @@ final class AudioDeviceTests: XCTestCase {
                     { kind: "audiooutput", label: "MacBook Pro Speakers", deviceId: "s1" },
                     { kind: "audiooutput", label: "AirPods Pro", deviceId: "s2" },
                 ],
-                async enumerateDevices() { return this.devices; },
+                // Named only once the page may use the microphone, as WebKit has them.
+                granted: false,
+                async enumerateDevices() {
+                    return this.granted ? this.devices : this.devices.map((device) => ({ ...device, label: "" }));
+                },
                 // A stream from the device asked for by name, else macOS's (the first); what was
                 // asked for, and what was stopped, kept.
                 asked: [],
                 stopped: [],
+                // What happened, in order: "ask <id or ->" and "stop <id>".
+                events: [],
                 async getUserMedia(constraints) {
                     const audio = constraints.audio || {};
-                    const id = audio.deviceId ? audio.deviceId.exact : "m1";
-                    this.asked.push(audio.deviceId ? id : "-");
+                    const exact = audio.deviceId && audio.deviceId.exact;
+                    const id = exact || this.unnamedGives || "m1";
+                    this.granted = true;
+                    this.asked.push(exact ? id : "-");
+                    this.events.push("ask " + (exact ? id : "-"));
                     const device = this.devices.find((device) => device.deviceId === id);
                     const stopped = this.stopped;
-                    const track = { label: device.label, stop() { stopped.push(device.deviceId); } };
+                    const events = this.events;
+                    const track = { label: device.label, stop() { stopped.push(device.deviceId); events.push("stop " + device.deviceId); } };
                     return { getAudioTracks: () => [track], getTracks: () => [track] };
                 },
                 listeners: [],
@@ -85,6 +97,7 @@ final class AudioDeviceTests: XCTestCase {
                 },
             } };
             """)
+            context.evaluateScript("navigator.mediaDevices.granted = \(granted);")
             context.evaluateScript(CallAudio.script(microphone: microphone, speaker: speaker, log: nil))
         }
 
@@ -131,16 +144,29 @@ final class AudioDeviceTests: XCTestCase {
     /// A call asking for a microphone without naming one gets the one chosen, macOS's given
     /// back; one asking by name gets that one.
     func testACallGetsTheChosenMicrophoneFromTheFirst() {
-        let page = Page(microphone: "AirPods Pro", speaker: nil)
+        let page = Page(microphone: "AirPods Pro", speaker: nil, granted: false)
         let label = "navigator.mediaDevices.getUserMedia(%@).then((stream) => stream.getAudioTracks()[0].label)"
         XCTAssertEqual(page.settled(String(format: label, "{ audio: { echoCancellation: true } }")), #""AirPods Pro""#)
-        XCTAssertEqual(page.settled("navigator.mediaDevices.asked.join(' ')"), #""- m3""#)
-        XCTAssertEqual(page.settled("navigator.mediaDevices.stopped.join(' ')"), #""m1""#)
+        // macOS's let go of before the chosen one is asked for.
+        XCTAssertEqual(page.settled("navigator.mediaDevices.events.join(', ')"), #""ask -, stop m1, ask m3""#)
         XCTAssertEqual(page.settled(String(format: label, #"{ audio: { deviceId: { exact: "m2" } } }"#)),
                        #""Jump Desktop Microphone""#)
-        let macOSs = Page(microphone: "MacBook Pro Microphone", speaker: nil)
+        let macOSs = Page(microphone: "MacBook Pro Microphone", speaker: nil, granted: false)
         XCTAssertEqual(macOSs.settled(String(format: label, "{ audio: true }")), #""MacBook Pro Microphone""#)
         XCTAssertEqual(macOSs.settled("navigator.mediaDevices.asked.join(' ')"), #""-""#)
+    }
+
+    /// Once the page knows the devices by name, a request is left as the call made it, whatever
+    /// it gets: as LiveKit's, while the call's microphone is live, gets another device from
+    /// WebKit on macOS 13.
+    func testALaterRequestIsLeftAlone() {
+        let page = Page(microphone: "MacBook Pro Microphone", speaker: nil, granted: false)
+        let label = "navigator.mediaDevices.getUserMedia(%@).then((stream) => stream.getAudioTracks()[0].label)"
+        XCTAssertEqual(page.settled(String(format: label, "{ audio: true }")), #""MacBook Pro Microphone""#)
+        page.context.evaluateScript(#"navigator.mediaDevices.unnamedGives = "m2";"#)
+        XCTAssertEqual(page.settled(String(format: label, #"{ audio: { deviceId: { ideal: "default" } } }"#)),
+                       #""Jump Desktop Microphone""#)
+        XCTAssertEqual(page.settled("navigator.mediaDevices.events.join(', ')"), #""ask -, ask -""#)
     }
 
     /// The speaker is set on what plays as it starts, and again as the choice changes; with
