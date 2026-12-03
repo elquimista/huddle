@@ -93,22 +93,26 @@ enum CallAudio {
                 speaker: () => named("audiooutput"),
             };
             // The microphone, from the first: WebKit names devices only once the page may use the
-            // microphone, so the first a call asks for, unnamed, is macOS's. Given that one, the
-            // one chosen is asked for in its place, unless the call asked for one by name.
+            // microphone, so the first a call asks for, before then, is macOS's. Given that one, it's
+            // let go and the one chosen asked for in its place (macOS's again if that fails), unless
+            // the call asked for one by name. One at a time: on macOS 13, WebKit answers a second
+            // request while the first is live with another device, and then lists the first no more.
             const getUserMedia = media.getUserMedia.bind(media);
             media.getUserMedia = async (constraints) => {
-                let stream = await getUserMedia(constraints);
-                const track = stream.getAudioTracks()[0];
                 const asked = constraints && typeof constraints.audio === "object" ? constraints.audio : {};
                 const pinned = asked.deviceId && (typeof asked.deviceId === "string" || asked.deviceId.exact);
-                if (track && chosen.audioinput && track.label !== chosen.audioinput && !pinned) {
+                const unnamed = chosen.audioinput && !pinned && !(await enumerate()).some((device) => device.label);
+                let stream = await getUserMedia(constraints);
+                const track = stream.getAudioTracks()[0];
+                if (unnamed && track && track.label !== chosen.audioinput) {
                     const id = await window.huddleAudio.microphone();
                     if (id) {
+                        for (const old of stream.getTracks()) old.stop();
                         try {
-                            const instead = await getUserMedia({ ...constraints, audio: { ...asked, deviceId: { exact: id } } });
-                            for (const old of stream.getTracks()) old.stop();
-                            stream = instead;
-                        } catch (error) {}
+                            stream = await getUserMedia({ ...constraints, audio: { ...asked, deviceId: { exact: id } } });
+                        } catch (error) {
+                            stream = await getUserMedia(constraints);
+                        }
                     }
                 }
                 if (log) for (const track of stream.getAudioTracks()) log("audio: microphone " + track.label);
