@@ -59,7 +59,7 @@ enum MentionComposer {
     /// mentions or custom emoji, the HTML linking each mentioned person and the message naming
     /// them, so their client notifies them, and showing each custom emoji's picture.
     /// - Parameter markdown: whether it's written in Markdown, or sent as typed (Element's
-    ///   "Enable Markdown", ComposerSettings.swift).
+    ///   "Enable Markdown", ElementPreferences.swift).
     static func content(for text: String, mentions: [ComposedMention],
                         emoticons: Emoticons = .none, markdown: Bool = true) -> RoomMessageEventContentWithoutRelation {
         content(from: parts(for: text, mentions: mentions, emoticons: emoticons, markdown: markdown))

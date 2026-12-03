@@ -444,10 +444,10 @@ final class AccountSession: Identifiable {
     @ObservationIgnored var typingSettingObserver: NSObjectProtocol?
     /// The setting as just changed here, until the account's copy of its data catches up.
     @ObservationIgnored var typingSettingSaved: (value: Bool, date: Date)?
-    /// Element's settings for writing messages, as read (ComposerSettings.swift), and those just
+    /// Element's preferences kept with the account, as read (ElementPreferences.swift), and those just
     /// changed here.
-    var composerSettings: [ComposerSetting: Bool] = [:]
-    @ObservationIgnored var composerSettingsSaved: [ComposerSetting: (value: Bool, date: Date)] = [:]
+    var elementPreferences: [ElementPreference: Bool] = [:]
+    @ObservationIgnored var elementPreferencesSaved: [ElementPreference: (value: Bool, date: Date)] = [:]
     /// A name of the user's own for this account ("Work"), to tell it from their others
     /// (AccountLabel.swift); nil without one.
     var label: String?

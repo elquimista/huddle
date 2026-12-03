@@ -71,6 +71,11 @@ struct RoomView: View {
                             // A fresh view for each timeline it shows: where it is scrolled to
                             // belongs to that timeline.
                             .id(focused.map(ObjectIdentifier.init))
+                            // Confetti and the like, as a message brings them (ChatEffects.swift).
+                            .overlay {
+                                ChatEffectsOverlay(effect: account.showsChatEffects ? timeline.effectToPlay : nil)
+                                    .allowsHitTesting(false)
+                            }
                             .transition(.opacity)
                             .environment(\.timelineWidth, roomForPanel && layout.sideBySide
                                          ? layout.width - layout.panelWidth : layout.width)

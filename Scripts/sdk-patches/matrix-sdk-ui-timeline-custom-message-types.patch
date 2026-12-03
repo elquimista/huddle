@@ -1,0 +1,15 @@
+diff --git a/crates/matrix-sdk-ui/src/timeline/controller/mod.rs b/crates/matrix-sdk-ui/src/timeline/controller/mod.rs
+--- a/crates/matrix-sdk-ui/src/timeline/controller/mod.rs
++++ b/crates/matrix-sdk-ui/src/timeline/controller/mod.rs
+@@ -332,7 +332,10 @@
+                                 | MessageType::VerificationRequest(_) => true,
+                                 #[cfg(feature = "unstable-msc4274")]
+                                 MessageType::Gallery(_) => true,
+-                                _ => false,
++                                // A type of its own (Element's chat effects, a bot's):
++                                // shown by its text, as the spec has a client show a
++                                // message whose type it doesn't know.
++                                _ => true,
+                             }
+                         }
+ 

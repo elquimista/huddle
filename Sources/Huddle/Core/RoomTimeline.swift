@@ -359,7 +359,13 @@ final class RoomTimeline {
     @ObservationIgnored private var typingKeeper: Task<Void, Never>?
     /// Whether the account shares when it's typing. Nothing is said until the account says so.
     @ObservationIgnored var sharesTyping: () -> Bool = { false }
-    /// Whether what's typed is written in Markdown (ComposerSettings.swift).
+    /// The effect to play over the conversation, as a message brings one (ChatEffects.swift).
+    var effectToPlay: PlayedEffect?
+    /// The messages looked at for effects (nil until the first are in, which bring none), and
+    /// when that was: only those that arrive as the room is open bring one.
+    @ObservationIgnored private var effectsSeen: Set<String>?
+    @ObservationIgnored private var effectsFrom = Date()
+    /// Whether what's typed is written in Markdown (ElementPreferences.swift).
     @ObservationIgnored var usesMarkdown: () -> Bool = { true }
     /// The typing notices sent so far, each after the one before, so the room hears them in order.
     @ObservationIgnored private var typingNotice: Task<Void, Never>?
@@ -567,11 +573,41 @@ final class RoomTimeline {
                 for diff in diffs { items.apply(diff.diff) }
                 rebuildRows()
                 refreshNameColors()
+                if isLive { lookForEffects() }
             }
         } catch {
             self.error = error.actionMessage
             isLoading = false
         }
+    }
+
+    /// An effect brought by a message just arrived from someone else (ChatEffects.swift): one in
+    /// the room itself, not a thread, sent as the room is open. The newest of them plays. One not
+    /// yet readable (still to decrypt) is looked at once it is.
+    private func lookForEffects() {
+        let isFirst = effectsSeen == nil
+        if isFirst { effectsFrom = Date() }
+        var seen = effectsSeen ?? []
+        var found: ChatEffect?
+        for item in items.suffix(12) {
+            guard let event = item.asEvent(), case .eventId(let eventID) = event.eventOrTransactionId,
+                  !seen.contains(eventID), case .msgLike(let content) = event.content,
+                  case .message(let message) = content.kind else { continue }
+            seen.insert(eventID)
+            let sent = Date(matrixTimestamp: event.timestamp)
+            guard !isFirst, event.sender != ownUserID, content.threadRoot == nil,
+                  sent > effectsFrom.addingTimeInterval(-10), Date().timeIntervalSince(sent) < 120 else { continue }
+            let typed: (type: String, body: String)? = switch message.msgType {
+            case .text(let text): ("m.text", text.body)
+            case .emote(let emote): ("m.emote", emote.body)
+            case .notice(let notice): ("m.notice", notice.body)
+            case .other(let type, let body): (type, body)
+            default: nil
+            }
+            if let typed, let effect = ChatEffect.brought(byType: typed.type, body: typed.body) { found = effect }
+        }
+        effectsSeen = seen
+        if let found { effectToPlay = PlayedEffect(effect: found) }
     }
 
     /// When this user last marked the room read, from their read receipts. Thread replies sent
