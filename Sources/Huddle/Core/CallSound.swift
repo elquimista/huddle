@@ -29,6 +29,8 @@ enum CallSound: String {
               let sound = NSSound(contentsOf: Self.folder.appendingPathComponent(rawValue + ".caf"), byReference: true)
         else { return }
         Self.playing.removeAll { !$0.isPlaying }
+        // Through the speaker chosen for calls.
+        sound.playbackDeviceIdentifier = AudioDevices.shared.chosenSpeakerUID
         if sound.play() { Self.playing.append(sound) }
     }
 }

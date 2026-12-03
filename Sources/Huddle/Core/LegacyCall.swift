@@ -867,6 +867,10 @@ final class CallMedia: NSObject, WKNavigationDelegate, WKUIDelegate {
         // The call goes on at full speed with Huddle's window covered, in the Dock or closed.
         configuration.preferences.inactiveSchedulingPolicy = .none
         configuration.userContentController.add(CallMediaMessages(self), name: "legacyCall")
+        // The microphone and speaker chosen (CallAudio); in Dev, what it takes in the log.
+        let log = #"(text) => window.webkit.messageHandlers.legacyCall.postMessage({ kind: "log", text })"#
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: CallAudio.script(log: log), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1, height: 1), configuration: configuration)
         view.navigationDelegate = self
         view.uiDelegate = self
@@ -931,7 +935,8 @@ final class CallMedia: NSObject, WKNavigationDelegate, WKUIDelegate {
     "use strict";
     const post = (message) => window.webkit.messageHandlers.legacyCall.postMessage(message);
     const sound = document.getElementById("sound");
-    let peer = null, local = null, context = null, trickling = false, reported = null;
+    let peer = null, local = null, context = null, trickling = false, reported = null, silentInput = false;
+    const voice = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 
     // Waits a moment for candidates to be found, so the offer or answer carries them.
     function gathered(limit) {
@@ -963,14 +968,46 @@ final class CallMedia: NSObject, WKNavigationDelegate, WKUIDelegate {
             return destination.stream;
         }
         try {
-            return await navigator.mediaDevices.getUserMedia({
-                audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false,
-            });
+            // The one chosen (CallAudio), or, if it's just gone, macOS's.
+            const chosen = window.huddleAudio ? await window.huddleAudio.microphone() : null;
+            if (chosen) {
+                try {
+                    return await navigator.mediaDevices.getUserMedia({ audio: { ...voice, deviceId: { exact: chosen } }, video: false });
+                } catch (error) {
+                    if (error.name !== "OverconstrainedError" && error.name !== "NotFoundError") throw error;
+                }
+            }
+            return await navigator.mediaDevices.getUserMedia({ audio: voice, video: false });
         } catch (error) {
             post({ kind: "log", text: "microphone: " + error.name + " (secure context: " + window.isSecureContext + ")" });
             throw new Error("huddle:microphone");
         }
     }
+
+    // The microphone chosen (CallAudio), taken up as the choice changes: the other person hears
+    // the new one without the call starting over. One change at a time, in turn. (The speaker
+    // the script sets itself, on the sound as it plays.)
+    async function useDevices() {
+        if (!window.huddleAudio || !peer || !local || silentInput) return;
+        const track = local.getAudioTracks()[0];
+        const chosen = await window.huddleAudio.microphone();
+        if (!track || !chosen || track.getSettings().deviceId === chosen) return;
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...voice, deviceId: { exact: chosen } }, video: false });
+            const next = stream.getAudioTracks()[0];
+            next.enabled = track.enabled;
+            const sender = peer.getSenders().find((sender) => sender.track === track);
+            if (sender) await sender.replaceTrack(next);
+            local.removeTrack(track);
+            local.addTrack(next);
+            track.stop();
+        } catch (error) {
+            post({ kind: "log", text: "microphone change: " + error.name });
+        }
+    }
+    let changing = Promise.resolve();
+    const devicesChanged = () => { changing = changing.then(useDevices, useDevices); };
+    navigator.mediaDevices.addEventListener("devicechange", devicesChanged);
 
     function report(state) {
         if (state === reported) return;
@@ -981,7 +1018,9 @@ final class CallMedia: NSObject, WKNavigationDelegate, WKUIDelegate {
     window.huddle = {
         async open(iceServers, silent, muted) {
             sound.muted = muted;
+            silentInput = silent;
             local = await microphone(silent);
+            devicesChanged();
             peer = new RTCPeerConnection({ iceServers });
             for (const track of local.getAudioTracks()) peer.addTrack(track, local);
             peer.onicecandidate = (event) => {

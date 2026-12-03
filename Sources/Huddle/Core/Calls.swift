@@ -173,6 +173,9 @@ final class CallSession {
         content.add(bridge, name: CallBridge.name)
         content.addUserScript(WKUserScript(source: CallBridge.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.addUserScript(WKUserScript(source: CallBridge.quietEffectsScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        // The microphone and speaker chosen (CallAudio); in Dev, what it takes in the log.
+        content.addUserScript(WKUserScript(source: CallAudio.script(log: "(text) => console.info(text)"),
+                                           injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if DevHooks.mutesAudio {
             content.addUserScript(WKUserScript(source: CallBridge.muteScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
@@ -387,9 +390,15 @@ private final class CallBridge: NSObject, WKScriptMessageHandler, WKNavigationDe
 
     /// Element Call's own sound effects (someone joining or leaving, a ring declined or run out,
     /// a hand raised) turned all the way down, before it reads its settings: Huddle plays its
-    /// own, macOS's, for both kinds of call (`CallSound`). The call's sound is untouched.
+    /// own, macOS's, for both kinds of call (`CallSound`). The call's sound is untouched. And no
+    /// microphone or speaker of its own choosing: it takes the first it's told of, which Huddle
+    /// makes the one chosen (CallAudio).
     static let quietEffectsScript = """
-    try { localStorage.setItem("matrix-setting-sound-effect-volume", "0"); } catch (error) {}
+    try {
+        localStorage.setItem("matrix-setting-sound-effect-volume", "0");
+        localStorage.removeItem("matrix-setting-audio-input");
+        localStorage.removeItem("matrix-setting-audio-output");
+    } catch (error) {}
     """
 
     /// Dev: the call's sound stays silent (HUDDLE_DEV_MUTE_AUDIO), as the other test audio does.

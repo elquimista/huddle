@@ -93,7 +93,7 @@ final class VoiceRecorder {
         do {
             let fake = DevHooks.fakeMicrophone
             if fake == nil { try await Self.askForMicrophone() }
-            let capture = try VoiceCapture(fakeInput: fake)
+            let capture = try VoiceCapture(fakeInput: fake, microphone: AudioDevices.shared.chosenInputID)
             capture.onProgress = { [weak self] samples, levels in
                 Task { @MainActor in self?.progress(samples: samples, levels: levels, session: session) }
             }
@@ -216,6 +216,8 @@ final class VoiceCapture: @unchecked Sendable {
     private let queue = DispatchQueue(label: "app.huddle.voice-capture", qos: .userInitiated)
     private let encoder: OggOpusEncoder
     private let fakeInput: URL?
+    /// The microphone chosen (Settings ▸ Audio), or nil for macOS's.
+    private let microphone: AudioDeviceID?
     private var engine: AVAudioEngine?
     private var converter: AVAudioConverter?
     private var fakeFile: AVAudioFile?
@@ -226,10 +228,13 @@ final class VoiceCapture: @unchecked Sendable {
     private var windowCount = 0
     private let windowLength = Int(OggOpusEncoder.sampleRate * VoiceRecorder.levelInterval)
 
-    /// - Parameter fakeInput: a sound file to record instead of the microphone (Dev testing).
-    init(fakeInput: URL?) throws {
+    /// - Parameters:
+    ///   - fakeInput: a sound file to record instead of the microphone (Dev testing).
+    ///   - microphone: the microphone to record from, or nil for macOS's.
+    init(fakeInput: URL?, microphone: AudioDeviceID?) throws {
         encoder = try OggOpusEncoder()
         self.fakeInput = fakeInput
+        self.microphone = microphone
     }
 
     func start() async throws {
@@ -248,6 +253,13 @@ final class VoiceCapture: @unchecked Sendable {
     private func startMicrophone() throws {
         let engine = AVAudioEngine()
         let input = engine.inputNode
+        if let microphone {
+            try? input.auAudioUnit.setDeviceID(microphone)
+            if AppEnvironment.isDev {
+                print("DEV_VOICE_MICROPHONE chose \(microphone), recording from \(input.auAudioUnit.deviceID)")
+                fflush(stdout)
+            }
+        }
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw VoiceRecorder.Failure.noMicrophone }
         // A tenth of a second at a time. The buffer is the engine's to reuse, so it's copied.
