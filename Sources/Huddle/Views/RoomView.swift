@@ -196,6 +196,8 @@ struct RoomView: View {
             }
         }
         .environment(\.accountSession, account)
+        // Blocks of code in its messages and panels, as Element's preferences have them.
+        .environment(\.codeBlockPreferences, account.codeBlockPreferences)
         .onAppear {
             // The room's now, to stop when done (`focused` took it as the room was made).
             if let view = account.takeReturnView(for: roomID), view !== focused { view.stop() }

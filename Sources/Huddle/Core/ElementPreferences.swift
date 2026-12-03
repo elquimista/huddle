@@ -6,8 +6,10 @@ import Foundation
 /// ⌘-Return to send, Return then starting a new line; emoticons typed as text made emoji
 /// (TextEmoticons); something after a person picked to start a message (Element's colon, but a
 /// dash here: "Bob - see you at 3", as "Bob:" reads as if Bob said what follows); emoji suggested
-/// as their names are typed; and stickers beside emoji. For reading (Settings ▸ Appearance):
-/// chat effects, confetti and the like, as messages bring them (ChatEffects.swift).
+/// as their names are typed; and stickers beside emoji. For reading: blocks of code in messages
+/// with their lines numbered, and long ones cut short until opened unless set to show in full
+/// (Settings ▸ Composing ▸ Code Blocks, MessageCodeView); and chat effects, confetti and the like,
+/// as messages bring them (Settings ▸ Notifications, ChatEffects.swift).
 enum ElementPreference: String, CaseIterable {
     case markdown = "MessageComposerInput.useMarkdown"
     case commandReturn = "MessageComposerInput.ctrlEnterToSend"
@@ -16,12 +18,14 @@ enum ElementPreference: String, CaseIterable {
     case emojiSuggestions = "MessageComposerInput.suggestEmoji"
     case stickers = "MessageComposerInput.showStickersButton"
     case chatEffects = "showChatEffects"
+    case codeLineNumbers = "showCodeLineNumbers"
+    case expandedCode = "expandCodeByDefault"
 
     /// As Element has it until it's set.
     var defaultValue: Bool {
         switch self {
-        case .commandReturn, .emoticons: false
-        case .markdown, .leadingMention, .emojiSuggestions, .stickers, .chatEffects: true
+        case .commandReturn, .emoticons, .expandedCode: false
+        case .markdown, .leadingMention, .emojiSuggestions, .stickers, .chatEffects, .codeLineNumbers: true
         }
     }
 }
@@ -45,6 +49,12 @@ extension AccountSession {
     /// Whether confetti and the like play across the conversation as messages bring them (and
     /// Reduce Motion is off).
     var showsChatEffects: Bool { elementPreferences[.chatEffects] ?? ElementPreference.chatEffects.defaultValue }
+    /// How blocks of code in messages show: their lines numbered or not, and long ones in full
+    /// or cut short until opened.
+    var codeBlockPreferences: CodeBlockPreferences {
+        CodeBlockPreferences(numbersLines: elementPreferences[.codeLineNumbers] ?? ElementPreference.codeLineNumbers.defaultValue,
+                             showsInFull: elementPreferences[.expandedCode] ?? ElementPreference.expandedCode.defaultValue)
+    }
 
     /// Reads them from the account's own copy of its data, with the typing setting
     /// (followTypingSetting): one just changed here keeps its new value until sync brings it
@@ -83,4 +93,12 @@ extension AccountSession {
             throw error
         }
     }
+}
+
+/// Element's two preferences for blocks of code in messages (MessageCodeView), as the account has
+/// them: "Show line numbers in code blocks", on unless turned off; and "Expand code blocks by
+/// default", off unless turned on.
+struct CodeBlockPreferences: Equatable {
+    var numbersLines = ElementPreference.codeLineNumbers.defaultValue
+    var showsInFull = ElementPreference.expandedCode.defaultValue
 }

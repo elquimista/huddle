@@ -19,8 +19,27 @@ final class ComposingAndSectionsTests: XCTestCase {
                        ["MessageComposerInput.useMarkdown", "MessageComposerInput.ctrlEnterToSend",
                         "MessageComposerInput.autoReplaceEmoji", "MessageComposerInput.insertTrailingColon",
                         "MessageComposerInput.suggestEmoji", "MessageComposerInput.showStickersButton",
-                        "showChatEffects"])
+                        "showChatEffects", "showCodeLineNumbers", "expandCodeByDefault"])
         XCTAssertTrue(ElementPreference.chatEffects.defaultValue)
+        XCTAssertTrue(ElementPreference.codeLineNumbers.defaultValue)
+        XCTAssertFalse(ElementPreference.expandedCode.defaultValue)
+    }
+
+    // MARK: Code blocks
+
+    func testACodeBlocksLinesAreNumberedAsTheyAre() {
+        let code = AttributedString("let a = 1\n\nprint(a)")
+        let lines = MessageCodeView.lines(of: code)
+        XCTAssertEqual(lines.map { String(code[$0].characters) }, ["let a = 1", "", "print(a)"])
+        XCTAssertEqual(MessageCodeView.lines(of: AttributedString("one")).count, 1)
+    }
+
+    func testOnlyALongBlockIsCutShort() {
+        // Cut short, it keeps most of itself back, never a line or two.
+        XCTAssertLessThan(MessageCodeView.shownShort, MessageCodeView.longest - 2)
+        let long = AttributedString((1...40).map { "line \($0)" }.joined(separator: "\n"))
+        XCTAssertGreaterThan(MessageCodeView.lines(of: long).count, MessageCodeView.longest)
+        XCTAssertEqual(CodeBlockPreferences(), CodeBlockPreferences(numbersLines: true, showsInFull: false))
     }
 
     // MARK: Commands typed in full
