@@ -1,0 +1,63 @@
+# Builds Huddle's website (site/) with the newest release written in, and publishes it on GitHub
+# Pages, at huddle4matrix.com.
+#
+# When: after every Release run that succeeds for a pushed tag, of either line (the site shows main's
+# newest release and the macOS 13 line's, from the appcast: site/build.py), so a new version is on
+# the site a minute after it is published. And by hand, Run workflow on the Actions tab, to publish
+# changes to the site itself. Nothing else starts it: no branch pushes, no pull requests. It runs on
+# Linux, not on the macOS runners the releases need.
+#
+# Set up once (site/README.md): Settings > Pages > Source: GitHub Actions, and the custom domain.
+name: Site
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+# The newest run reads the newest appcast, so an older one still going can stop.
+concurrency:
+  group: site
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Not after a trial run (Run workflow on Release), nor a release that failed.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Where the release workflow publishes (release.yml's UPDATES_REPO).
+      UPDATES_REPO: ${{ vars.UPDATES_REPO || format('{0}/huddle-releases', github.repository_owner) }}
+    steps:
+      # The default branch's site, whichever tag's release started this.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build the site
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 site/build.py --out "$RUNNER_TEMP/site"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

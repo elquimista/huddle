@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Huddle – a native Matrix client for Mac</title>
+<meta name="description" content="{{description}}">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="{{base_url}}">
+<link rel="icon" href="images/favicon.png" sizes="64x64" type="image/png">
+<link rel="apple-touch-icon" href="images/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css?v={{style_hash}}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Huddle">
+<meta property="og:title" content="Huddle – a native Matrix client for Mac">
+<meta property="og:description" content="{{description}}">
+<meta property="og:url" content="{{base_url}}">
+<meta property="og:image" content="{{base_url}}images/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{{structured_data_html}}
+</script>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-native" viewBox="0 0 24 24"><rect x="2.75" y="4" width="18.5" height="16" rx="3.25"/><path d="M2.75 8.75h18.5"/><path d="M5.75 6.4h.01M8.25 6.4h.01M10.75 6.4h.01" stroke-width="2.2"/></symbol>
+  <symbol id="i-fast" viewBox="0 0 24 24"><path d="M13.25 2.75 4.75 13.5h6.75l-1 7.75 8.5-10.75h-6.75l1-7.75z"/></symbol>
+  <symbol id="i-accounts" viewBox="0 0 24 24"><circle cx="9" cy="8.25" r="3.5"/><path d="M2.75 19.75c0-3.5 2.8-5.75 6.25-5.75s6.25 2.25 6.25 5.75"/><circle cx="17" cy="9" r="2.75"/><path d="M17.25 14.1c2.35.35 4 2.15 4 4.9"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4.75" y="10.25" width="14.5" height="10.5" rx="2.75"/><path d="M8.25 10.25V7.5a3.75 3.75 0 0 1 7.5 0v2.75"/><path d="M12 14.5v2.25"/></symbol>
+  <symbol id="i-threads" viewBox="0 0 24 24"><path d="M4.5 3.75h9.5a2.25 2.25 0 0 1 2.25 2.25v5.25A2.25 2.25 0 0 1 14 13.5H9.25L5.5 16.5v-3h-1a2.25 2.25 0 0 1-2.25-2.25V6A2.25 2.25 0 0 1 4.5 3.75z"/><path d="M18.75 8.25h.75A2.25 2.25 0 0 1 21.75 10.5v5.25A2.25 2.25 0 0 1 19.5 18h-.75v2.75L15.25 18H11.5a2.25 2.25 0 0 1-1.9-1.05"/></symbol>
+  <symbol id="i-spaces" viewBox="0 0 24 24"><rect x="3.25" y="3.25" width="7.5" height="7.5" rx="2.25"/><rect x="13.25" y="3.25" width="7.5" height="7.5" rx="2.25"/><rect x="3.25" y="13.25" width="7.5" height="7.5" rx="2.25"/><rect x="13.25" y="13.25" width="7.5" height="7.5" rx="2.25"/></symbol>
+  <symbol id="i-call" viewBox="0 0 24 24"><path d="M6.9 3.25h2.4l1.7 4.4-2.15 1.45a11.5 11.5 0 0 0 6.05 6.05l1.45-2.15 4.4 1.7v2.4a2.25 2.25 0 0 1-2.4 2.25A16.75 16.75 0 0 1 4.65 5.65 2.25 2.25 0 0 1 6.9 3.25z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.75"/><path d="m15.5 15.5 5.25 5.25"/></symbol>
+  <symbol id="i-voice" viewBox="0 0 24 24"><path d="M3.5 10.5v3M7.25 7.5v9M11 4v16M14.75 8v8M18.5 6v12M22 10.75v2.5"/></symbol>
+  <symbol id="i-reminder" viewBox="0 0 24 24"><circle cx="12" cy="13" r="7.75"/><path d="M12 8.75V13l2.75 2.25M3.5 5.5 6.25 3M20.5 5.5 17.75 3"/></symbol>
+  <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M9 9V6.75A2.25 2.25 0 1 0 6.75 9H9zm0 0h6M9 9v6m6-6V6.75A2.25 2.25 0 1 1 17.25 9H15zm0 0v6m0 0H9m6 0v2.25A2.25 2.25 0 1 0 17.25 15H15zm-6 0v2.25A2.25 2.25 0 1 1 6.75 15H9z"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2.75 4.75 5.75v5.5c0 4.6 3.1 8.15 7.25 9.75 4.15-1.6 7.25-5.15 7.25-9.75v-5.5L12 2.75z"/><path d="m8.75 12 2.25 2.25 4.25-4.5"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="./"><img src="images/icon-64.png" srcset="images/icon-128.png 2x" width="28" height="28" alt=""> Huddle</a>
+    <nav aria-label="Sections">
+      <a href="#features">Features</a>
+      <a href="#whats-new">What’s new</a>
+      <a class="nav-download" href="download/">Download</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <img class="hero-icon" src="images/icon-256.png" srcset="images/icon-512.png 2x" width="128" height="128" alt="Huddle’s icon">
+    <h1>Matrix, at home on&nbsp;your&nbsp;Mac.</h1>
+    <p class="lede">Huddle is a fast, native Matrix client built with SwiftUI on the same engine as Element&nbsp;X. Every account, every space and every conversation, in one light, quick window.</p>
+    <div class="cta">
+      <a class="button" href="download/">
+        <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.75v11.5m0 0-4.5-4.5m4.5 4.5 4.5-4.5M5 19.75h14"/></svg>
+        Download for Mac
+      </a>
+      <p class="cta-meta">Version {{version}} · {{macos}} or later · Apple&nbsp;Silicon and&nbsp;Intel · Free</p>
+      {{#older}}<p class="cta-older">On {{older_macos}}? <a href="{{older_path}}">Get Huddle {{older_version}}</a></p>{{/older}}
+    </div>
+  </section>
+
+  <figure class="shot hero-shot">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="images/main-dark-1x.webp 1348w, images/main-dark-2x.webp 2696w" sizes="(min-width: 1180px) 1156px, calc(100vw - 24px)">
+      <img src="images/main-light-1x.webp" srcset="images/main-light-1x.webp 1348w, images/main-light-2x.webp 2696w" sizes="(min-width: 1180px) 1156px, calc(100vw - 24px)" width="1348" height="888" alt="Huddle’s window: spaces and rooms in the sidebar, and a conversation with a picture, reactions and replies." fetchpriority="high">
+    </picture>
+  </figure>
+
+  <section class="features" id="features" aria-labelledby="features-title">
+    <div class="section-head">
+      <h2 id="features-title">Everything you use Matrix for. Built the Mac&nbsp;way.</h2>
+      <p>Huddle speaks Matrix the way Element X does, with native sliding sync and end-to-end encryption, and looks and feels like it came with your Mac.</p>
+    </div>
+    <ul class="grid">
+      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-native"/></svg><h3>Truly native</h3><p>SwiftUI throughout, with no Electron or web view inside. About 50&nbsp;MB, and around 65&nbsp;MB of memory while it waits for messages.</p></li>
+      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-fast"/></svg><h3>Instant, at any size</h3><p>Native sliding sync shows the room list at once, however many rooms you’re in, and keeps the ones on screen up to date.</p></li>
+      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-accounts"/></svg><h3>All your accounts at once</h3><p>Sign in to several accounts, on different servers. They sync side by side, each with its own unread badge, and ⌃1–9 switches between them.</p></li>
+      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg><h3>Encrypted end to end</h3><p>Encrypted rooms just work. Verify your Mac with emoji or your recovery key, and see every device signed in to your account.</p></li>
+      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-threads"/></svg><h3>Threads, Slack-style</h3><p>Replies stay out of the room. A thread opens in a panel beside the conversation, with its own place to write.</p></li>
+      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-spaces"/></svg><h3>Spaces and sections</h3><p>Spaces sit in a rail beside your rooms. Favourites, People and your own sections are Element’s, so they match on every device.</p></li>
+      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-call"/></svg><h3>Voice calls</h3><p>Talk with people on Element&nbsp;X and Element&nbsp;Web through Element Call, one to one or with a whole room.</p></li>
+      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><h3>Search everything</h3><p>⌘F finds words in the room you’re in, ⇧⌘F in every room, with each match highlighted and a click away.</p></li>
+      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg><h3>Voice messages</h3><p>Record one with ⇧⌘R. Play any with a waveform to scrub through, at 1×, 1.5× or 2× speed.</p></li>
+      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-reminder"/></svg><h3>Reminders</h3><p>Remind Me About This brings a message back when you choose: in an hour, tomorrow morning, or next Monday.</p></li>
+      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg><h3>Made for the keyboard</h3><p>⌘K goes to any room in any account. ⌘[ and ⌘] go back and forward, and typing anywhere goes to the message.</p></li>
+      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><h3>Careful with links</h3><p>Only web and email links open, and one whose text shows a different address from where it goes asks first.</p></li>
+    </ul>
+  </section>
+
+  <section class="showcase" aria-labelledby="threads-title">
+    <div class="showcase-text">
+      <h2 id="threads-title">Threads that stay out of the&nbsp;way.</h2>
+      <p>Long side conversations live in their own panel, beside the room when the window has space and over it when it doesn’t. A thread stays unread until you’ve read it, here or on any of your devices, so nothing slips by.</p>
+    </div>
+    <figure class="shot">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="images/thread-dark-1x.webp 1348w, images/thread-dark-2x.webp 2696w" sizes="(min-width: 1180px) 1156px, calc(100vw - 24px)">
+        <img src="images/thread-light-1x.webp" srcset="images/thread-light-1x.webp 1348w, images/thread-light-2x.webp 2696w" sizes="(min-width: 1180px) 1156px, calc(100vw - 24px)" width="1348" height="888" alt="A thread open in a panel beside the conversation, with its replies and a field to answer in." loading="lazy" decoding="async">
+      </picture>
+    </figure>
+  </section>
+
+  <section class="showcase" aria-labelledby="search-title">
+    <div class="showcase-text">
+      <h2 id="search-title">Find it again, in&nbsp;any&nbsp;room.</h2>
+      <p>Search opens beside the conversation and looks through one room or all of them, encrypted rooms included. A click on a result goes straight to the message.</p>
+    </div>
+    <figure class="shot">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="images/search-dark-1x.webp 1348w, images/search-dark-2x.webp 2696w" sizes="(min-width: 1180px) 1156px, calc(100vw - 24px)">
+        <img src="images/search-light-1x.webp" srcset="images/search-light-1x.webp 1348w, images/search-light-2x.webp 2696w" sizes="(min-width: 1180px) 1156px, calc(100vw - 24px)" width="1348" height="888" alt="Search results beside the conversation, with the words found highlighted." loading="lazy" decoding="async">
+      </picture>
+    </figure>
+  </section>
+
+  <section class="download" id="download" aria-labelledby="download-title">
+    <img src="images/icon-256.png" srcset="images/icon-512.png 2x" width="96" height="96" alt="" loading="lazy">
+    <h2 id="download-title">Get Huddle</h2>
+    <p class="download-version">Version {{version}} · <time datetime="{{date_iso}}">{{date}}</time> · {{size}}</p>
+    <a class="button" href="download/">
+      <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.75v11.5m0 0-4.5-4.5m4.5 4.5 4.5-4.5M5 19.75h14"/></svg>
+      Download for Mac
+    </a>
+    <ul class="requirements">
+      <li><strong>{{macos}}</strong> or later</li>
+      <li><strong>Apple Silicon or Intel</strong>, one app for both</li>
+      <li>A Matrix account on a server with <strong>native sliding sync</strong>, as Element&nbsp;X needs too</li>
+    </ul>
+    <p class="download-note">Huddle keeps itself up to date: it checks once a day and shows what’s new before it installs a signed update.</p>
+    {{#older}}<p class="download-note">Still on {{older_macos}}? <a href="{{older_path}}">Huddle {{older_version}}</a> is made for it, and is updated alongside this one.</p>{{/older}}
+  </section>
+
+  <section class="whats-new" id="whats-new" aria-labelledby="whats-new-title">
+    <h2 id="whats-new-title">What’s new in {{version}}</h2>
+    <p class="whats-new-date"><time datetime="{{date_iso}}">{{date}}</time></p>
+    <div class="notes">{{notes_html}}</div>
+    <p class="whats-new-more"><a href="{{releases_url}}">Every release, on GitHub</a></p>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <p class="footer-links"><a href="{{source_url}}">Source code</a><a href="{{releases_url}}">Releases</a><a href="https://matrix.org">About Matrix</a></p>
+    <p class="footer-fine">Huddle is an independent app, not made by Element or The Matrix.org Foundation. It is built on the Matrix Rust SDK.</p>
+  </div>
+</footer>
+</body>
+</html>

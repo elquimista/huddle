@@ -1,0 +1,7 @@
+{
+  "base_url": "https://huddle4matrix.com/",
+  "description": "Huddle is a fast, native Matrix client for macOS, built with SwiftUI on the Matrix Rust SDK. Several accounts at once, end-to-end encryption, threads, spaces and voice calls.",
+  "releases_repo": "elquimista/huddle-releases",
+  "source_repo": "elquimista/huddle",
+  "notarized": false
+}
