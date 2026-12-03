@@ -3,7 +3,7 @@ import WebKit
 import Perception
 
 /// A call going on, at the foot of the room list wherever you are in Huddle: who it's with, how
-/// it's going, Mute and End. Clicking who it's with goes to its room.
+/// it's going, its microphone and speaker, Mute and End. Clicking who it's with goes to its room.
 struct CallStrip: View {
     let call: any HuddleCall
 
@@ -86,8 +86,8 @@ private enum CallStripStatus {
     }
 }
 
-/// The strip itself, whichever kind of call: who, how it's going, Mute and End (or Close, once it
-/// has failed).
+/// The strip itself, whichever kind of call: who, how it's going, the microphone and speaker,
+/// Mute and End (or Close, once it has failed).
 private struct CallStripLayout<Avatar: View>: View {
     let call: any HuddleCall
     let status: CallStripStatus
@@ -134,6 +134,7 @@ private struct CallStripLayout<Avatar: View>: View {
             if status.isFailure {
                 CallStripButton(title: "Close", systemImage: "xmark", style: .normal) { call.hangUp() }
             } else {
+                CallAudioMenu()
                 CallStripButton(title: isMuted ? "Unmute" : "Mute",
                                 systemImage: isMuted ? "mic.slash.fill" : "mic.fill",
                                 style: isMuted ? .on : .normal, action: toggleMute)

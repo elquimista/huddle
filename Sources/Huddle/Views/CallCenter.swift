@@ -198,7 +198,10 @@ final class CallCenter {
                 }
                 first = false
                 // Without the ringtone, the alert sound now and then.
-                if self?.ringtone == nil, !DevHooks.mutesAudio { NSSound(named: "Submarine")?.play() }
+                if self?.ringtone == nil, !DevHooks.mutesAudio, let alert = NSSound(named: "Submarine")?.copy() as? NSSound {
+                    alert.playbackDeviceIdentifier = AudioDevices.shared.chosenSpeakerUID
+                    alert.play()
+                }
                 try? await Task.sleep(for: .seconds(2.5))
             }
             guard !Task.isCancelled, let self else { return }
@@ -279,6 +282,8 @@ final class CallCenter {
         if AppEnvironment.isDev { print("DEV_RINGTONE on"); fflush(stdout) }
         guard !DevHooks.mutesAudio, let sound = NSSound(contentsOf: Self.ringtoneURL, byReference: true) else { return }
         sound.loops = true
+        // Through the speaker chosen for calls.
+        sound.playbackDeviceIdentifier = AudioDevices.shared.chosenSpeakerUID
         if sound.play() { ringtone = sound }
     }
 

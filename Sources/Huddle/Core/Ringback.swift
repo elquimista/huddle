@@ -17,6 +17,8 @@ final class Ringback {
               let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1),
               let cycle = Self.cycle(format: format) else { return }
         let engine = AVAudioEngine()
+        // Through the speaker chosen for calls.
+        if let speaker = AudioDevices.shared.chosenOutputID { try? engine.outputNode.auAudioUnit.setDeviceID(speaker) }
         let player = AVAudioPlayerNode()
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: format)

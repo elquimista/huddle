@@ -200,7 +200,7 @@ final class IRCNameWidths {
 /// tall as what it holds, and the window takes the height of the tab showing.
 struct SettingsView: View {
     enum Tab: String {
-        case notifications, appearance, composing, privacy, ignored, accounts, updates
+        case notifications, appearance, composing, audio, privacy, ignored, accounts, updates
     }
 
     /// The tab showing, kept across launches; set it to open Settings at a tab.
@@ -226,6 +226,9 @@ struct SettingsView: View {
             ComposingSettingsTab()
                 .tabItem { Label("Composing", systemImage: "square.and.pencil") }
                 .tag(Tab.composing)
+            AudioSettingsTab()
+                .tabItem { Label("Audio", systemImage: "speaker.wave.2") }
+                .tag(Tab.audio)
             PrivacySettingsTab()
                 .tabItem { Label("Privacy", systemImage: "hand.raised") }
                 .tag(Tab.privacy)
@@ -292,6 +295,9 @@ final class WindowHeightAnimation {
 
 /// One tab's form: grouped, as wide as every other tab, and as tall as what it holds.
 private struct SettingsForm<Content: View>: View {
+    /// Every tab's width: as wide as the tabs' row of buttons needs, all eight in sight.
+    static var width: CGFloat { 560 }
+
     @ViewBuilder let content: Content
 
     @Environment(\.settingsFormHeight) private var reportHeight
@@ -299,7 +305,7 @@ private struct SettingsForm<Content: View>: View {
     var body: some View { WithPerceptionTracking {
         Form { content }
             .formStyle(.grouped)
-            .frame(width: 500)
+            .frame(width: Self.width)
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { reportHeight($0) }
     } }
@@ -685,7 +691,7 @@ private struct ConversationPreview: View {
     }
 }
 
-// MARK: - Privacy
+// MARK: - Composing
 
 /// Writing messages, as Mail's Composing settings are: Element's own settings for it, which it
 /// keeps with each account (ElementPreferences.swift). With several accounts, one at a time, chosen
@@ -736,6 +742,31 @@ private struct ComposingSettingsTab: View {
         }
     }
 }
+
+// MARK: - Audio
+
+/// The microphone and speaker Huddle uses (AudioDevices): macOS's, or one chosen. The same
+/// choice as a call's menu has.
+private struct AudioSettingsTab: View {
+    var body: some View { WithPerceptionTracking {
+        SettingsForm {
+            Section {
+                AudioDevicePicker(kind: .microphone) {
+                    Text("Microphone")
+                    Text("For calls and voice messages.")
+                }
+                AudioDevicePicker(kind: .speaker) {
+                    Text("Speaker")
+                    Text("For calls and their ringing.")
+                }
+            } footer: {
+                SectionNote(text: "“Same as System” follows Sound settings. A device that isn’t connected is used again when it is.")
+            }
+        }
+    } }
+}
+
+// MARK: - Privacy
 
 private struct PrivacySettingsTab: View {
     @Environment(AccountStore.self) private var store
@@ -832,7 +863,7 @@ private struct IgnoredSettingsTab: View {
         } else {
             Form { IgnoredPeopleSection(accounts: store.accounts) }
                 .formStyle(.grouped)
-                .frame(width: 500, height: Self.scrollingHeight)
+                .frame(width: SettingsForm<EmptyView>.width, height: Self.scrollingHeight)
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { reportHeight($0) }
         }
     } }
