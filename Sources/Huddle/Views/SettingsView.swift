@@ -379,6 +379,15 @@ private struct NotificationSettingsTab: View {
             } footer: {
                 SectionNote(text: "To choose which rooms notify you, Control-click a room and choose Notifications.")
             }
+            // Element's own, kept with each account (ElementPreferences.swift).
+            AccountSettingsSection { account in
+                ElementSettingRow(account: account, title: "Show chat effects",
+                                  detail: "Confetti, fireworks and the like across the conversation, as messages bring them (🎉).",
+                                  isOn: { $0.showsChatEffects }, save: { try await $0.setElementPreference(.chatEffects, $1) })
+            } footer: { several in
+                SectionNote(text: "Not while Reduce Motion is on (Accessibility ▸ Display)."
+                            + (several ? " Each account has its own, as Element keeps it." : ""))
+            }
         }
     } }
 }
@@ -679,7 +688,7 @@ private struct ConversationPreview: View {
 // MARK: - Privacy
 
 /// Writing messages, as Mail's Composing settings are: Element's own settings for it, which it
-/// keeps with each account (ComposerSettings.swift). With several accounts, one at a time, chosen
+/// keeps with each account (ElementPreferences.swift). With several accounts, one at a time, chosen
 /// above them (the one showing in the window, to begin with): a switch for each account under
 /// each of three would make the tab taller than the screen.
 private struct ComposingSettingsTab: View {
@@ -688,24 +697,24 @@ private struct ComposingSettingsTab: View {
             AccountSettingsSection { account in
                 ElementSettingRow(account: account, title: "Write in Markdown",
                                   detail: "**Bold**, _italics_, `code`, lists and links. Off, messages go as typed.",
-                                  isOn: { $0.usesMarkdown }, save: { try await $0.setComposerSetting(.markdown, $1) })
+                                  isOn: { $0.usesMarkdown }, save: { try await $0.setElementPreference(.markdown, $1) })
                 ElementSettingRow(account: account, title: "Send with ⌘-Return",
                                   detail: "Return starts a new line, as in Mail.",
                                   isOn: { $0.sendsWithCommandReturn },
-                                  save: { try await $0.setComposerSetting(.commandReturn, $1) })
+                                  save: { try await $0.setElementPreference(.commandReturn, $1) })
                 ElementSettingRow(account: account, title: "Add a dash after a starting mention",
                                   detail: "“Bob - see you at 3”, where Element puts a colon, which reads as if Bob said it.",
                                   isOn: { $0.addsDashAfterLeadingMention },
-                                  save: { try await $0.setComposerSetting(.leadingMention, $1) })
+                                  save: { try await $0.setElementPreference(.leadingMention, $1) })
                 ElementSettingRow(account: account, title: "Suggest emoji as you type",
                                   detail: ":thu offers 👍. Off, a name typed in full still becomes its emoji.",
-                                  isOn: { $0.suggestsEmoji }, save: { try await $0.setComposerSetting(.emojiSuggestions, $1) })
+                                  isOn: { $0.suggestsEmoji }, save: { try await $0.setElementPreference(.emojiSuggestions, $1) })
                 ElementSettingRow(account: account, title: "Replace emoticons with emoji",
                                   detail: ":) becomes 🙂 and <3 becomes ❤️ as you type.",
-                                  isOn: { $0.replacesEmoticons }, save: { try await $0.setComposerSetting(.emoticons, $1) })
+                                  isOn: { $0.replacesEmoticons }, save: { try await $0.setElementPreference(.emoticons, $1) })
                 ElementSettingRow(account: account, title: "Show stickers",
                                   detail: "Beside emoji, under the smiley in the message field.",
-                                  isOn: { $0.showsStickers }, save: { try await $0.setComposerSetting(.stickers, $1) })
+                                  isOn: { $0.showsStickers }, save: { try await $0.setElementPreference(.stickers, $1) })
             } footer: { several in
                 SectionNote(text: several ? "Each account has its own, as Element keeps them. /plain sends one message as typed."
                                           : "/plain sends one message as typed, Markdown on or off.")

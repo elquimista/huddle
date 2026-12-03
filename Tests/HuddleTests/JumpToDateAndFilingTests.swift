@@ -27,9 +27,12 @@ final class JumpToDateAndFilingTests: XCTestCase {
 
     func testADayAsItsUsuallyWritten() {
         XCTAssertEqual(DateJump.day(from: "November 20, 2025", calendar: calendar), day(2025, 11, 20))
-        XCTAssertEqual(DateJump.day(from: "today", calendar: calendar), calendar.startOfDay(for: .now))
-        let yesterday = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: .now))!
-        XCTAssertEqual(DateJump.day(from: "yesterday", calendar: calendar), yesterday)
+        // Today and yesterday as the Mac has them, in its own time zone, as macOS reads days in
+        // it (London's may be a day on).
+        let local = Calendar.current
+        XCTAssertEqual(DateJump.day(from: "today", calendar: local), local.startOfDay(for: .now))
+        let yesterday = local.date(byAdding: .day, value: -1, to: local.startOfDay(for: .now))!
+        XCTAssertEqual(DateJump.day(from: "yesterday", calendar: local), yesterday)
     }
 
     func testADayNamedAloneIsTheLastOne() {

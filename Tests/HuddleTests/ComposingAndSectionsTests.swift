@@ -1,24 +1,26 @@
 import XCTest
 @testable import Huddle
 
-/// Element's settings for writing messages, followed here (ComposerSettings.swift): Markdown on
+/// Element's settings for writing messages, followed here (ElementPreferences.swift): Markdown on
 /// or off, and emoticons made emoji (TextEmoticons.swift); and collapsible sections in messages
 /// (`<details>`, MessageFormatter.swift).
 final class ComposingAndSectionsTests: XCTestCase {
     // MARK: Settings
 
     func testElementsDefaults() {
-        XCTAssertTrue(ComposerSetting.markdown.defaultValue)
-        XCTAssertFalse(ComposerSetting.commandReturn.defaultValue)
-        XCTAssertFalse(ComposerSetting.emoticons.defaultValue)
-        XCTAssertTrue(ComposerSetting.leadingMention.defaultValue)
-        XCTAssertTrue(ComposerSetting.emojiSuggestions.defaultValue)
-        XCTAssertTrue(ComposerSetting.stickers.defaultValue)
+        XCTAssertTrue(ElementPreference.markdown.defaultValue)
+        XCTAssertFalse(ElementPreference.commandReturn.defaultValue)
+        XCTAssertFalse(ElementPreference.emoticons.defaultValue)
+        XCTAssertTrue(ElementPreference.leadingMention.defaultValue)
+        XCTAssertTrue(ElementPreference.emojiSuggestions.defaultValue)
+        XCTAssertTrue(ElementPreference.stickers.defaultValue)
         // Its own names for them, as it keeps them in the account's data.
-        XCTAssertEqual(ComposerSetting.allCases.map(\.rawValue),
+        XCTAssertEqual(ElementPreference.allCases.map(\.rawValue),
                        ["MessageComposerInput.useMarkdown", "MessageComposerInput.ctrlEnterToSend",
                         "MessageComposerInput.autoReplaceEmoji", "MessageComposerInput.insertTrailingColon",
-                        "MessageComposerInput.suggestEmoji", "MessageComposerInput.showStickersButton"])
+                        "MessageComposerInput.suggestEmoji", "MessageComposerInput.showStickersButton",
+                        "showChatEffects"])
+        XCTAssertTrue(ElementPreference.chatEffects.defaultValue)
     }
 
     // MARK: Commands typed in full

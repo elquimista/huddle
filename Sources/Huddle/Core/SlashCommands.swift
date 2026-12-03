@@ -7,7 +7,9 @@ import MatrixRustSDK
 /// ("//"), and is sent with one.
 enum SlashCommand: String, CaseIterable, Identifiable {
     // Sending a message, of a kind
-    case me, spoiler, shrug, tableflip, unflip, lenny, plain, html
+    case me, spoiler, shrug, tableflip, unflip, lenny, plain, html, rainbow, rainbowme
+    // Sending one with an effect (ChatEffects.swift)
+    case confetti, fireworks, rainfall, snowfall, spaceinvaders, hearts
     // Changing the room
     case topic, roomname, roomavatar, invite, join, leave, remove, ban, unban, op, deop
     // The room, as you have it
@@ -30,7 +32,8 @@ enum SlashCommand: String, CaseIterable, Identifiable {
     /// What it takes, as Element writes it: <needed>, [<if you like>].
     var usage: String {
         switch self {
-        case .me, .spoiler, .plain: "<message>"
+        case .me, .spoiler, .plain, .rainbow, .rainbowme: "<message>"
+        case .confetti, .fireworks, .rainfall, .snowfall, .spaceinvaders, .hearts: "[<message>]"
         case .html: "<html>"
         case .shrug, .tableflip, .unflip, .lenny: "[<message>]"
         case .topic: "[<topic>]"
@@ -57,6 +60,9 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         case .shrug, .tableflip, .unflip, .lenny: "Puts \(emoticon ?? "") before the message"
         case .plain: "Sends the message as typed, without Markdown"
         case .html: "Sends the message as HTML"
+        case .rainbow: "Sends the message coloured as a rainbow"
+        case .rainbowme: "Sends an action coloured as a rainbow"
+        case .confetti, .fireworks, .rainfall, .snowfall, .spaceinvaders, .hearts: chatEffect?.summary ?? ""
         case .topic: "Sets the room’s topic, or shows it"
         case .roomname: "Renames the room"
         case .roomavatar: "Changes the room’s picture, choosing one"
@@ -94,6 +100,19 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         case .tableflip: "(╯°□°）╯︵ ┻━┻"
         case .unflip: "┬──┬ ノ( ゜-゜ノ)"
         case .lenny: "( ͡° ͜ʖ ͡°)"
+        default: nil
+        }
+    }
+
+    /// The effect it sends a message with, if it's one of those.
+    var chatEffect: ChatEffect? {
+        switch self {
+        case .confetti: .confetti
+        case .fireworks: .fireworks
+        case .rainfall: .rainfall
+        case .snowfall: .snowfall
+        case .spaceinvaders: .spaceInvaders
+        case .hearts: .hearts
         default: nil
         }
     }
@@ -195,6 +214,10 @@ enum SlashCommand: String, CaseIterable, Identifiable {
         /// Sent as typed (with an emoticon before it, for those that put one).
         case plain(String)
         case html(String)
+        /// Coloured as a rainbow: a message, or an action.
+        case rainbow(String, isEmote: Bool)
+        /// With an effect: the message, or with none, Element's action saying so.
+        case effect(ChatEffect, String?)
         case showTopic
         case setTopic(String)
         case setRoomName(String)
@@ -275,6 +298,12 @@ enum SlashCommand: String, CaseIterable, Identifiable {
             case .html: return .success(.html(arguments))
             default: return .success(.plain(arguments))
             }
+        case .rainbow, .rainbowme:
+            guard !arguments.isEmpty else { return problem("Type a message after /\(rawValue).") }
+            return .success(.rainbow(arguments, isEmote: self == .rainbowme))
+        case .confetti, .fireworks, .rainfall, .snowfall, .spaceinvaders, .hearts:
+            guard let effect = chatEffect else { return problem("/\(rawValue) isn't an effect.") }
+            return .success(.effect(effect, arguments.isEmpty ? nil : arguments))
         case .shrug, .tableflip, .unflip, .lenny:
             let emoticon = emoticon ?? ""
             return .success(.plain(arguments.isEmpty ? emoticon : emoticon + " " + arguments))

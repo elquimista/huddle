@@ -1292,7 +1292,7 @@ struct TimelineView: View {
                             if emojiQuery?.count == 2 { timeline.refreshEmoticons() }
                             noteTyping()
                         }
-                    // Stickers, unless Element's "Show stickers button" is off (ComposerSettings.swift).
+                    // Stickers, unless Element's "Show stickers button" is off (ElementPreferences.swift).
                     ComposerEmojiButton(emoticons: timeline.emoticons(), media: media,
                                         allowsStickers: editTarget == nil && account?.showsStickers != false,
                                         insert: insertEmoji,
@@ -2114,7 +2114,7 @@ struct TimelineView: View {
         let mention = ComposedMention(candidate, contactName: candidate.isRoom || candidate.isRoomLink ? nil : timeline.contactName(candidate.id))
         // Followed by a space, unless one is already there: then the cursor goes past it. A person
         // starting the message, with a dash: who it's for, where Element's colon ("Bob:") reads as
-        // if they said what follows (its "Insert a trailing colon", ComposerSettings.swift).
+        // if they said what follows (its "Insert a trailing colon", ElementPreferences.swift).
         let spaced = typed.endIndex < draft.endIndex && draft[typed.endIndex] == " "
         let dashed = at == draft.startIndex && !candidate.isRoom && !candidate.isRoomLink
             && account?.addsDashAfterLeadingMention != false
@@ -2163,7 +2163,7 @@ struct TimelineView: View {
 
     /// Emoji for a name typed after a ":": Unicode's, and the custom ones to write with here.
     private var emojiSuggestions: [EmojiChoice] {
-        // Element's "Enable Emoji suggestions while typing" (ComposerSettings.swift).
+        // Element's "Enable Emoji suggestions while typing" (ElementPreferences.swift).
         guard account?.suggestsEmoji != false, mentionQuery == nil, roomQuery == nil, let query = emojiQuery,
               ":" + query != dismissedQuery else { return [] }
         return EmojiChoice.suggestions(for: query, custom: timeline.emoticons(), limit: 6)
@@ -2352,6 +2352,18 @@ struct TimelineView: View {
                                                      markdown: timeline.usesMarkdown())
         case .plain(let text): content = MentionComposer.plainContent(for: text, mentions: mentions)
         case .html(let html): content = MentionComposer.htmlContent(html)
+        case .rainbow(let text, let isEmote):
+            content = isEmote ? messageEventContentFromHtmlAsEmote(body: text, htmlBody: Rainbow.html(for: text))
+                              : messageEventContentFromHtml(body: text, htmlBody: Rainbow.html(for: text))
+        case .effect(let effect, let text):
+            if let text {
+                content = (try? messageEventContentNew(msgtype: .other(msgtype: effect.messageType, body: text)))
+                    ?? MentionComposer.plainContent(for: text, mentions: [])
+            } else {
+                content = MentionComposer.emoteContent(for: effect.fallback, mentions: [], markdown: false)
+            }
+            // Played here at once, as Element plays it for whoever sends it: in the room, not a thread.
+            if let live = room?.live, account?.showsChatEffects != false { live.effectToPlay = PlayedEffect(effect: effect) }
         case .showTopic:
             let topic = timeline.room.topic()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             clearDraftForCommand()

@@ -42,7 +42,7 @@ extension AccountSession {
         typingSettingTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.readTypingSetting()
-                await self?.readComposerSettings()
+                await self?.readElementPreferences()
                 await self?.readLabel()
                 await self?.readContactNames()
                 try? await Task.sleep(for: .seconds(15))
@@ -53,7 +53,7 @@ extension AccountSession {
                 forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
                     await self?.readTypingSetting()
-                    await self?.readComposerSettings()
+                    await self?.readElementPreferences()
                     await self?.readLabel()
                     await self?.readContactNames()
                 }

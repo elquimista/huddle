@@ -1,7 +1,7 @@
 import Foundation
 
 /// Emoticons typed as text (":)", "<3") and the emoji each becomes, for Element's "Automatically
-/// replace plain text emoji" (ComposerSettings.swift): the pairs Element replaces, which are
+/// replace plain text emoji" (ElementPreferences.swift): the pairs Element replaces, which are
 /// emojibase's. One is replaced as a space or a new line is typed after it, or at the end of a
 /// message as it's sent, as in Element: on its own, at the start or after a space; ":-)" as ":)";
 /// and in lowercase if not as typed (":P" or ":p", but "xD" isn't "XD"'s).
