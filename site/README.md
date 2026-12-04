@@ -20,7 +20,9 @@ Everything a claim on the pages rests on is in this repository: the features in 
 
 ## The version on the site
 
-Nobody edits the site for a release. `build.py` reads the appcast the app itself checks for updates (`appcast.xml` in `huddle-releases`, through GitHub's API, so a release published a moment ago is there), and writes into the pages main's newest release: its version, date, size, the macOS it needs and the link to its archive, plus its release notes under What's new, and every release's notes on Release Notes (with the titles their tags gave them on GitHub, when GitHub says). It also writes the macOS 13 line's newest release, offered on its own download page (`download/macos-13/`).
+A release's version, notes and downloads need no edit: `build.py` reads the appcast the app itself checks for updates (`appcast.xml` in `huddle-releases`, through GitHub's API, so a release published a moment ago is there), and writes into the pages main's newest release: its version, date, size, the macOS it needs and the link to its archive, plus its release notes under What's new, and every release's notes on Release Notes (with the titles their tags gave them on GitHub, when GitHub says). It also writes the macOS 13 line's newest release, offered on its own download page (`download/macos-13/`).
+
+What Huddle does is written by hand: a release that adds something worth showing adds it to the Features page (`src/features/index.html`), and to the home page if it's a big one, in a commit before its tag, so the site published after the release has it. The screenshots are retaken only when Huddle's look changes.
 
 It tells the two lines apart by the macOS versions each release lists, not by their numbers or their order. The macOS 13 line's releases carry a maximum (13.99) and are published after main's, so the appcast's first item is often a 0.13 release. Releases in the beta channel are skipped.
 
