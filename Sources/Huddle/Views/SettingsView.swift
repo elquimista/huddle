@@ -357,7 +357,8 @@ private struct SettingRow<Control: View>: View {
 
 private struct NotificationSettingsTab: View {
     @AppSetting(NotificationSettings.enabledKey) private var notificationsEnabled = NotificationSettings.enabledByDefault
-    @AppSetting(NotificationSettings.soundKey) private var notificationSound = true
+    /// The sound's id (AlertSound), "" until one's chosen: the default, or None if Play sound was off.
+    @AppSetting(AlertSound.key) private var soundChoice = ""
     @AppSetting(NotificationSettings.showsTextKey) private var showsText = true
 
     var body: some View { WithPerceptionTracking {
@@ -367,14 +368,36 @@ private struct NotificationSettingsTab: View {
                     Text("Show notifications")
                     Text("New messages, mentions and invitations.")
                 }
-                Toggle(isOn: $notificationSound) {
-                    // A disabled switch dims by itself; its label has to be told.
-                    Text("Play sound")
+                // Huddle's own sounds, then macOS's tones, as Messages offers them; each heard as
+                // it's chosen, through the device alerts play through.
+                Picker(selection: Binding(get: { AlertSound.chosen.id }, set: { soundChoice = $0 })) {
+                    Text(AlertSound.none.title).tag(AlertSound.none.id)
+                    Section("Huddle") {
+                        ForEach(AlertSound.huddle) { Text($0.title).tag($0.id) }
+                    }
+                    if !AlertSound.tones.isEmpty {
+                        Section("Alert Tones") {
+                            ForEach(AlertSound.tones) { Text($0.title).tag($0.id) }
+                        }
+                    }
+                    if !AlertSound.classicTones.isEmpty {
+                        Section("Classic") {
+                            ForEach(AlertSound.classicTones) { Text($0.title).tag($0.id) }
+                        }
+                    }
+                } label: {
+                    // A disabled control dims by itself; its label has to be told.
+                    Text("Sound")
                         .foregroundStyle(notificationsEnabled ? .primary : .tertiary)
                     Text("For direct messages, mentions and invitations.")
                         .foregroundStyle(notificationsEnabled ? .secondary : .tertiary)
                 }
                 .disabled(!notificationsEnabled)
+                .onChanged(of: soundChoice) {
+                    AlertSound.prepare()
+                    AlertSound.chosen.preview()
+                }
+                .onChanged(of: notificationsEnabled) { AlertSound.prepare() }
                 Toggle(isOn: $showsText) {
                     Text("Show message previews")
                         .foregroundStyle(notificationsEnabled ? .primary : .tertiary)

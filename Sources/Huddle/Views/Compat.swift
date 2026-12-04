@@ -276,6 +276,11 @@ extension AppSetting {
         current = storage.wrappedValue
     }
 
+    init(wrappedValue: Value, _ key: String) where Value == String {
+        storage = AppStorage(wrappedValue: wrappedValue, key)
+        current = storage.wrappedValue
+    }
+
     init(wrappedValue: Value, _ key: String) where Value: RawRepresentable, Value.RawValue == String {
         storage = AppStorage(wrappedValue: wrappedValue, key)
         current = storage.wrappedValue
