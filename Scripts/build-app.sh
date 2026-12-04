@@ -93,6 +93,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "Resources/$ICON.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp -R Resources/Licenses "$APP/Contents/Resources/"  # the open-source libraries' licenses (linked from About)
+cp Resources/Sounds/*.caf "$APP/Contents/Resources/"  # Huddle's own alert sound (Scripts/make-sounds.swift)
 # Element Call, the call screen: a web app run in a web view (Sources/Huddle/Core/Calls.swift).
 Scripts/fetch-element-call.sh
 ditto Vendor/ElementCall/dist "$APP/Contents/Resources/ElementCall"

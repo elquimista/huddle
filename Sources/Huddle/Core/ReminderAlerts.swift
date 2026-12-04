@@ -187,7 +187,7 @@ extension Notifier {
         content.threadIdentifier = "reminders|\(account.id)"
         content.userInfo = ["account": account.id, "room": reminder.roomID, "thread": reminder.threadRootID ?? "",
                             "event": reminder.eventID, "reminder": reminder.id.uuidString, "roomName": reminder.roomName]
-        if NotificationSettings.playsSound { content.sound = .default }
+        content.sound = AlertSound.forAlert
         let identifier = Self.reminderIdentifier(accountID: account.id, id: reminder.id)
         if Self.holdsReminders || AppEnvironment.isDev {
             print("DEV_REMINDER_SCHEDULED \(reminder.id) due=\(ISO8601DateFormatter().string(from: reminder.due)) "

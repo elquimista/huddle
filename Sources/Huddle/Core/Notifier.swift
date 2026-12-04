@@ -6,16 +6,13 @@ import UserNotifications
 /// otherwise flood Notification Center.
 enum NotificationSettings {
     static let enabledKey = "notificationsEnabled"
+    /// Play sound, as it was: a switch, which the choice of sound took over (AlertSound).
     static let soundKey = "notificationSound"
     static let showsTextKey = "notificationShowsText"
     static let enabledByDefault = !AppEnvironment.isDev
 
     static var isEnabled: Bool {
         UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? enabledByDefault
-    }
-
-    static var playsSound: Bool {
-        UserDefaults.standard.object(forKey: soundKey) as? Bool ?? true
     }
 
     /// Whether an alert says what a message says. macOS keeps alerts in a database of its own,
@@ -69,6 +66,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center.setNotificationCategories(Self.categories)
         // Alerts left over from before they were turned off.
         if !NotificationSettings.isEnabled { center.removeAllDeliveredNotifications() }
+        // The chosen sound where macOS will play it from.
+        AlertSound.prepare()
         // `.badge` matters even though the Dock badge is set directly: once an app uses
         // notifications, macOS hides its Dock badge unless badges are part of the permission.
         center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
@@ -173,7 +172,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.threadIdentifier = Self.group(accountID: account.id, roomID: roomID)
         content.userInfo = ["account": account.id, "room": roomID, "thread": threadRoot ?? "",
                             "event": eventID ?? "", "roomName": Self.roomName(item)]
-        if item.isNoisy == true, NotificationSettings.playsSound { content.sound = .default }
+        if item.isNoisy == true { content.sound = AlertSound.forAlert }
         // A message can be answered from its alert; an invitation is answered in the app.
         if case .timeline = item.event { content.categoryIdentifier = Self.messageCategory }
 
@@ -260,7 +259,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         if let arrival = arrival(on: account) { content.subtitle = arrival.capitalizedFirst }
         content.body = summary
         content.userInfo = ["account": account.id, "verify": true]
-        if NotificationSettings.playsSound { content.sound = .default }
+        content.sound = AlertSound.forAlert
         if AppEnvironment.isDev {
             print("DEV_NOTIFY \(content.title) | \(content.subtitle) | \(content.body) | shown=\(NotificationSettings.isEnabled)")
             fflush(stdout)
