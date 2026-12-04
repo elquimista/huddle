@@ -367,7 +367,7 @@ enum AttachmentSaver {
                 }
             }
         }
-        if let window = NSApp.keyWindow {
+        if let window {
             panel.beginSheetModal(for: window, completionHandler: finish)
         } else {
             panel.begin(completionHandler: finish)
@@ -387,6 +387,11 @@ enum AttachmentSaver {
         return "\(cleaned).\(type.preferredFilenameExtension ?? fallback)"
     }
 
+    /// The window to ask over: the one in front, or the picture viewer's, which covers its window.
+    private static var window: NSWindow? {
+        NSApp.keyWindow ?? ImageViewerPresenter.shared.window
+    }
+
     private static func save(named name: String, kind: String, load: @escaping () async throws -> Data) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = name
@@ -396,6 +401,7 @@ enum AttachmentSaver {
             Task {
                 do {
                     try await load().write(to: url, options: .atomic)
+                    if AppEnvironment.isDev { print("DEV_SAVED \(url.path)"); fflush(stdout) }
                     // Marked as downloaded, as a browser marks what it saves: macOS then checks
                     // the file before anything opens it, as it would one from the web.
                     var values = URLResourceValues()
@@ -412,7 +418,7 @@ enum AttachmentSaver {
                 }
             }
         }
-        if let window = NSApp.keyWindow {
+        if let window {
             panel.beginSheetModal(for: window, completionHandler: finish)
         } else {
             panel.begin(completionHandler: finish)
