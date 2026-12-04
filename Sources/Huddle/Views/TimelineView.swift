@@ -40,6 +40,8 @@ struct TimelineView: View {
         }
     }
     @State private var draft = ""
+    /// Asking when to send what's written (Schedule Message ▸ Custom…).
+    @State private var isScheduling = false
     /// The message being replied to, while writing a reply.
     @State private var replyTarget: ReplyPreview?
     /// The row just jumped to from a reply's quote, lit up for a moment.
@@ -1193,6 +1195,14 @@ struct TimelineView: View {
                     .padding(.bottom, 2)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
+            if editTarget == nil, let account, case let scheduled = account.scheduledMessages(forDraftKey: draftKey),
+               !scheduled.isEmpty {
+                ScheduledComposerBar(messages: scheduled) { account.sheet = .scheduled }
+                    .padding(.leading, 46)
+                    .padding(.trailing, 42)
+                    .padding(.bottom, 2)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
             if let replyTarget {
                 ReplyComposerBar(reply: replyTarget) { self.replyTarget = nil }
                     // Lined up with the text field below: its text on the left, its edge on the right.
@@ -1390,7 +1400,7 @@ struct TimelineView: View {
         // button that can't send looks.
         let symbol = editTarget != nil ? "checkmark.circle.fill" : records ? "mic.fill" : "arrow.up.circle.fill"
         let isReady = canSend || hasVoiceMessage
-        return Button {
+        let button = Button {
             if hasVoiceMessage {
                 sendVoice(proxy)
             } else if records {
@@ -1415,6 +1425,90 @@ struct TimelineView: View {
               : "Save (Return). Shift-Return for a new line, Esc to cancel.")
         .accessibilityLabel(records ? "Record voice message" : hasVoiceMessage ? "Send voice message"
                             : editTarget == nil ? "Send" : "Save")
+        return withScheduling(button)
+    }
+
+    /// Send's menu: later instead, at a time chosen, as Slack's Send has it; and what's
+    /// scheduled. With the sheet that asks when, and Room ▸ Schedule Message… heard.
+    private func withScheduling(_ button: some View) -> some View {
+        button
+        .contextMenu {
+            if canSchedule {
+                Section("Schedule Message") {
+                    ForEach(ScheduleTime.choices, id: \.self) { time in
+                        Button(time.title()) { schedule(at: ScheduleTime.date(of: time)) }
+                    }
+                    Button("Custom…") { isScheduling = true }
+                }
+            }
+            if account?.scheduledMessages.isEmpty == false {
+                Button("Scheduled Messages…") { account?.sheet = .scheduled }
+            }
+        }
+        .accessibilityAction(named: "Schedule Message") { if canSchedule { isScheduling = true } }
+        .sheet(isPresented: $isScheduling) {
+            ScheduleSheet(text: draft.trimmingCharacters(in: .whitespacesAndNewlines), roomName: timeline.room.displayName() ?? "") {
+                schedule(at: $0)
+            }
+        }
+        // Room ▸ Schedule Message… asks this composer.
+        .onChanged(of: account?.scheduleRequest) { _, key in
+            guard key == draftKey else { return }
+            account?.scheduleRequest = nil
+            if canSchedule {
+                isScheduling = true
+            } else {
+                commandNotice = CommandNotice(text: "Write a message to schedule it.", isProblem: false, draft: draft)
+            }
+        }
+        // A scheduled message back to edit, after what's being written here.
+        .onChanged(of: account?.composerInsert?.id) { takeInsert() }
+        .onAppear { takeInsert() }
+    }
+
+    /// Whether what's written can be scheduled: a message, not a picture or a file, a voice
+    /// message, or an edit.
+    private var canSchedule: Bool {
+        editTarget == nil && !hasVoiceMessage && stagedImages.isEmpty && stagedFiles.isEmpty
+            && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Schedules what's written, as Send would send it, and clears the composer. Not a command:
+    /// those happen as they're sent.
+    private func schedule(at due: Date) {
+        guard canSchedule, let account else { return }
+        var text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        commandNotice = nil
+        if case .message(let message) = SlashCommand.read(text) {
+            text = message
+        } else {
+            commandNotice = CommandNotice(text: "Commands can’t be scheduled, only messages. To send one starting with “/”, start it with “//”.",
+                                          draft: draft)
+            return
+        }
+        if account.replacesEmoticons {
+            text = TextEmoticons.replacingLast(in: text) { ComposerFormat.isInCode($0, in: text as NSString) }
+        }
+        let mentions = composedMentions
+        let replyTo = replyTarget?.eventID
+        draft = ""
+        composedMentions = []
+        replyTarget = nil
+        Task { await account.schedule(text, mentions: mentions, replyTo: replyTo, in: timeline,
+                                      roomName: timeline.room.displayName() ?? "", at: due) }
+    }
+
+    /// Takes in text meant for this composer (a scheduled message to edit): after what's here.
+    private func takeInsert() {
+        guard let insert = account?.composerInsert, insert.key == draftKey else { return }
+        account?.composerInsert = nil
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            draft = insert.text
+            composedMentions = insert.mentions
+        } else {
+            draft += "\n\n" + insert.text
+            composedMentions += insert.mentions
+        }
     }
 
     private func startRecording() {

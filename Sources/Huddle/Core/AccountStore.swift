@@ -111,7 +111,8 @@ final class AccountStore {
             case .success(let client):
                 let session = AccountSession(id: account.id, userID: account.userId, client: client,
                                              drafts: DraftsFile(storeID: account.id, passphrase: account.passphrase),
-                                             remindersFile: RemindersFile(storeID: account.id, passphrase: account.passphrase))
+                                             remindersFile: RemindersFile(storeID: account.id, passphrase: account.passphrase),
+                                             scheduledFile: ScheduledMessagesFile(storeID: account.id, passphrase: account.passphrase))
                 accounts.append(session)
                 Task { await session.start() }
             case .failure(let error):
@@ -141,7 +142,8 @@ final class AccountStore {
         SessionVault.shared.add(stored)
         let account = AccountSession(id: storeID, userID: session.userId, client: client,
                                      drafts: DraftsFile(storeID: storeID, passphrase: passphrase),
-                                     remindersFile: RemindersFile(storeID: storeID, passphrase: passphrase))
+                                     remindersFile: RemindersFile(storeID: storeID, passphrase: passphrase),
+                                     scheduledFile: ScheduledMessagesFile(storeID: storeID, passphrase: passphrase))
         accounts.append(account)
         selectedID = account.id
         Task { await account.start() }

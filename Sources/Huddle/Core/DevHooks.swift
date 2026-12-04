@@ -42,6 +42,8 @@ import Foundation
 ///   HUDDLE_DEV_AUDIO_DEVICE  UID of the output device to play through, instead of the Mac's default
 ///   HUDDLE_DEV_AUDIO_DELAY   seconds to stall before audio starts, standing in for a slow output device
 ///   HUDDLE_DEV_IMAGE_DELAY   seconds to wait before each image loads, to see the placeholders
+///   HUDDLE_DEV_SCHEDULE_SOON  seconds that Schedule Message's first time ("In 1 Hour") means instead
+///   HUDDLE_DEV_SCHEDULE_HERE  scheduled messages are held by Huddle, never the server
 ///   HUDDLE_DEV_STAGE         comma-separated paths of pictures or files to put in the composer at launch,
 ///                        as if dropped there (in the room HUDDLE_DEV_SELECT names)
 ///   HUDDLE_DEV_PASTEBOARD    the name of a pasteboard that pasting (⌘V) in a message field takes from,
@@ -188,6 +190,10 @@ enum DevHooks {
         ? ProcessInfo.processInfo.environment["HUDDLE_DEV_FAKE_MIC"].map { URL(fileURLWithPath: $0) } : nil
     static let callPerAccount = AppEnvironment.isDev
         && ProcessInfo.processInfo.environment["HUDDLE_DEV_CALL_PER_ACCOUNT"] != nil
+    static let scheduleSoon: TimeInterval? = AppEnvironment.isDev
+        ? ProcessInfo.processInfo.environment["HUDDLE_DEV_SCHEDULE_SOON"].flatMap(TimeInterval.init) : nil
+    static let schedulesHere = AppEnvironment.isDev
+        && ProcessInfo.processInfo.environment["HUDDLE_DEV_SCHEDULE_HERE"] != nil
     static let legacyCalls = AppEnvironment.isDev
         && ProcessInfo.processInfo.environment["HUDDLE_DEV_LEGACY_CALLS"] != nil
 

@@ -23,6 +23,7 @@ struct AccountSheetView: View {
         case .leaveSpace(let spaceID): LeaveSpaceSheet(account: account, spaceID: spaceID)
         case .reminder(let subject): ReminderSheet(account: account, subject: subject)
         case .reminders: RemindersSheet(account: account)
+        case .scheduled: ScheduledMessagesSheet(account: account)
         case .goToDate(let roomID): GoToDateSheet(account: account, roomID: roomID)
         case .emojiSet:
             EmojiSetEditor(account: account, place: .own, title: "Your Custom Emoji and Stickers",
