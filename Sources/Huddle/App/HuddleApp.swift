@@ -244,6 +244,16 @@ struct HuddleApp: App {
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(roomID == nil || account?.browsingSpaceID != nil
                           || roomID.map { voice.recordings[$0] != nil } ?? false)
+                // What's written in the room's composer (or its thread's, if that was the one in
+                // use), to send later; and what's waiting to.
+                Button("Schedule Message…") {
+                    guard let account, let roomID else { return }
+                    let last = account.lastComposer
+                    account.scheduleRequest = last.map { $0 == roomID || $0.hasPrefix(roomID + "|") } == true ? last : roomID
+                }
+                .disabled(roomID == nil || account?.browsingSpaceID != nil || account?.sheet != nil)
+                Button("Scheduled Messages…") { account?.sheet = .scheduled }
+                    .disabled(account == nil || account?.sheet != nil)
                 Divider()
                 let unread = roomID.map { account?.isUnread($0) ?? false } ?? false
                 Button(unread ? "Mark as Read" : "Mark as Unread") {

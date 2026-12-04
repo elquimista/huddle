@@ -257,6 +257,16 @@ final class AccountSession: Identifiable {
     /// Goes up as a reminder comes due while Huddle is open, for what shows reminders to say so.
     var remindersCameDue = 0
     @ObservationIgnored var reminderWatch: Task<Void, Never>?
+    /// Messages to send later (ScheduledMessages.swift), soonest first, and where they're kept.
+    var scheduledMessages: [ScheduledMessage] = []
+    @ObservationIgnored let scheduledFile: ScheduledMessagesFile
+    @ObservationIgnored var scheduledWatch: Task<Void, Never>?
+    /// A composer to schedule its message, by its draft key (Room ▸ Schedule Message…): the
+    /// composer asks when, and clears it.
+    var scheduleRequest: String?
+    /// Text for a composer to take in (a scheduled message to edit): the composer adds it to
+    /// what's there, and clears it.
+    var composerInsert: ComposerInsert?
     /// A reply in a thread to show, for the thread's panel to take as it opens, or while open.
     var threadJump: ThreadJump?
     /// Custom emoji to write with (EmojiPacks.swift): your own set; the rooms' you've chosen to
@@ -475,13 +485,16 @@ final class AccountSession: Identifiable {
     /// Rooms on screen kept subscribed at once: a full window's worth, with room to spare.
     private static let maxSubscribedRooms = 30
 
-    init(id: String, userID: String, client: Client, drafts: DraftsFile, remindersFile: RemindersFile) {
+    init(id: String, userID: String, client: Client, drafts: DraftsFile, remindersFile: RemindersFile,
+         scheduledFile: ScheduledMessagesFile) {
         self.id = id
         self.userID = userID
         self.client = client
         self.draftsFile = drafts
         self.remindersFile = remindersFile
         reminders = remindersFile.read().sorted { $0.due < $1.due }
+        self.scheduledFile = scheduledFile
+        scheduledMessages = scheduledFile.read().sorted { $0.due < $1.due }
         self.media = MediaLoader(client: client)
         self.presence = PresenceTracker(client: client)
         self.ownPresence = OwnPresence(client: client)
@@ -512,6 +525,8 @@ final class AccountSession: Identifiable {
         }
         // Their alerts handed to macOS again, in case it has lost any, and watched for here.
         Task { @MainActor [weak self] in self?.startReminders() }
+        // Those whose time came while Huddle was closed dealt with, and the next watched for.
+        Task { @MainActor [weak self] in self?.startScheduled() }
         // Set yourself as away last time: still (didSet doesn't run in init).
         isAway = UserDefaults.standard.bool(forKey: "away.\(id)")
         ownPresence.isAway = isAway
@@ -666,6 +681,8 @@ final class AccountSession: Identifiable {
         // Signing out: the reminders go with the account's folder, and their alerts with them.
         reminderWatch?.cancel()
         Notifier.shared.unscheduleReminders(accountID: id)
+        // And the messages Huddle holds to send later; the server's are its own.
+        scheduledWatch?.cancel()
         if let quitObserver { NotificationCenter.default.removeObserver(quitObserver) }
         quitObserver = nil
         sectionsTask?.cancel()
@@ -2331,6 +2348,8 @@ enum AccountSheet: Identifiable, Equatable {
     case roomEmojiSets(String)
     /// The reminders set, due and to come.
     case reminders
+    /// The messages scheduled to send later.
+    case scheduled
     /// A day to go to in a room's history (Go ▸ Go to Date…).
     case goToDate(roomID: String)
 
@@ -2349,6 +2368,7 @@ enum AccountSheet: Identifiable, Equatable {
         case .recoveryKey: "recoveryKey"
         case .reminder(let subject): "reminder-\(subject.eventID)"
         case .reminders: "reminders"
+        case .scheduled: "scheduled"
         case .goToDate(let roomID): "goToDate-\(roomID)"
         case .emojiSet: "emojiSet"
         case .roomEmojiSets(let roomID): "roomEmojiSets-\(roomID)"
