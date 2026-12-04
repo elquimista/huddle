@@ -396,6 +396,11 @@ enum AttachmentSaver {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = name
         panel.canCreateDirectories = true
+        // Of its kind, so its extension stays: typed over (macOS 13 selects the name and its
+        // extension both), it's put back, and the file opens as what it is.
+        if let type = UTType(filenameExtension: (name as NSString).pathExtension) {
+            panel.allowedContentTypes = [type]
+        }
         let finish: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, var url = panel.url else { return }
             Task {
