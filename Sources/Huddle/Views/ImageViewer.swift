@@ -34,12 +34,16 @@ final class ImageViewerState {
 final class ImageViewerPresenter {
     static let shared = ImageViewerPresenter()
     private var host: NSView?
+    /// The window the viewer covers, while it's open: Save Image As… asks over it, and the
+    /// viewer's keys are its alone.
+    private(set) weak var window: NSWindow?
 
     func show(_ item: ImageViewerState.Item?) {
         guard let item else { return dismiss() }
         let window = NSApp.mainWindow ?? NSApp.keyWindow ?? NSApp.windows.first { $0.canBecomeMain && $0.isVisible }
         guard let frame = window?.contentView?.superview else { return }
         host?.removeFromSuperview()
+        self.window = window
 
         let view = NSHostingView(rootView: ImageViewer(item: item) { ImageViewerState.shared.close() })
         // A plain view over the window: it draws under the title bar instead of keeping clear
@@ -66,6 +70,7 @@ final class ImageViewerPresenter {
     private func dismiss() {
         guard let view = host else { return }
         host = nil
+        window = nil
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.14
             view.animator().alphaValue = 0
@@ -551,7 +556,10 @@ final class ViewerInput {
     func start() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel, .magnify]) { [weak self] event in
-            guard let self else { return event }
+            // Only the viewer's window's, and not while a sheet is over it: Save Image As…'s
+            // panel takes its own typing (the name, Return, Escape) and scrolling.
+            guard let self, let window = ImageViewerPresenter.shared.window, event.window === window,
+                  window.attachedSheet == nil else { return event }
             switch event.type {
             case .keyDown: return self.keyDown(event)
             case .scrollWheel:
