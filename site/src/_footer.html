@@ -1,0 +1,46 @@
+<footer class="footer">
+  <div class="footer-inner">
+    <div class="footer-notes">
+      <p>Huddle is free, and keeps itself up to date.{{^notarized}} Releases aren’t notarized by Apple yet, so the first time you open Huddle, macOS asks you to allow it in System Settings ▸ Privacy &amp; Security.{{/notarized}}</p>
+      <p>Huddle is an independent app, not made by Element or The Matrix.org Foundation. It is built on the Matrix Rust SDK and calls with Element Call. Matrix is an open network for secure, decentralised communication.</p>
+    </div>
+    <nav class="footer-columns" aria-label="More about Huddle">
+      <div>
+        <h2>Huddle</h2>
+        <ul>
+          <li><a href="{{root}}">Overview</a></li>
+          <li><a href="{{root}}features/">Features</a></li>
+          <li><a href="{{root}}privacy/">Privacy</a></li>
+          <li><a href="{{root}}releases/">Release Notes</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2>Download</h2>
+        <ul>
+          <li><a href="{{root}}download/">Huddle {{version}}</a></li>
+          {{#older}}<li><a href="{{root}}{{older_path}}">For {{older_macos}}</a></li>{{/older}}
+          <li><a href="{{releases_url}}">Every release</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2>Source</h2>
+        <ul>
+          <li><a href="{{source_url}}">Source code</a></li>
+          <li><a href="{{source_url}}/issues">Report a problem</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2>Matrix</h2>
+        <ul>
+          <li><a href="https://matrix.org">About Matrix</a></li>
+          <li><a href="https://github.com/matrix-org/matrix-rust-sdk">Matrix Rust SDK</a></li>
+          <li><a href="https://github.com/element-hq/element-call">Element Call</a></li>
+        </ul>
+      </div>
+    </nav>
+    <div class="footer-bottom">
+      <p>Huddle {{version}} for {{macos}} or later.</p>
+      <p>Made for Mac.</p>
+    </div>
+  </div>
+</footer>

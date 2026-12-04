@@ -1,158 +1,253 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
-<meta name="referrer" content="strict-origin-when-cross-origin">
-<title>Huddle – a native Matrix client for Mac</title>
+{{> head}}
+<title>Huddle – Matrix, made for Mac</title>
 <meta name="description" content="{{description}}">
-<meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <link rel="canonical" href="{{base_url}}">
-<link rel="icon" href="images/favicon.png" sizes="64x64" type="image/png">
-<link rel="apple-touch-icon" href="images/apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v={{style_hash}}">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="Huddle">
-<meta property="og:title" content="Huddle – a native Matrix client for Mac">
+<meta property="og:title" content="Huddle – Matrix, made for Mac">
 <meta property="og:description" content="{{description}}">
 <meta property="og:url" content="{{base_url}}">
-<meta property="og:image" content="{{base_url}}images/og.jpg">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">
 {{structured_data_html}}
 </script>
 </head>
 <body>
-<svg class="sprite" aria-hidden="true">
-  <symbol id="i-native" viewBox="0 0 24 24"><rect x="2.75" y="4" width="18.5" height="16" rx="3.25"/><path d="M2.75 8.75h18.5"/><path d="M5.75 6.4h.01M8.25 6.4h.01M10.75 6.4h.01" stroke-width="2.2"/></symbol>
-  <symbol id="i-fast" viewBox="0 0 24 24"><path d="M13.25 2.75 4.75 13.5h6.75l-1 7.75 8.5-10.75h-6.75l1-7.75z"/></symbol>
-  <symbol id="i-accounts" viewBox="0 0 24 24"><circle cx="9" cy="8.25" r="3.5"/><path d="M2.75 19.75c0-3.5 2.8-5.75 6.25-5.75s6.25 2.25 6.25 5.75"/><circle cx="17" cy="9" r="2.75"/><path d="M17.25 14.1c2.35.35 4 2.15 4 4.9"/></symbol>
-  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4.75" y="10.25" width="14.5" height="10.5" rx="2.75"/><path d="M8.25 10.25V7.5a3.75 3.75 0 0 1 7.5 0v2.75"/><path d="M12 14.5v2.25"/></symbol>
-  <symbol id="i-threads" viewBox="0 0 24 24"><path d="M4.5 3.75h9.5a2.25 2.25 0 0 1 2.25 2.25v5.25A2.25 2.25 0 0 1 14 13.5H9.25L5.5 16.5v-3h-1a2.25 2.25 0 0 1-2.25-2.25V6A2.25 2.25 0 0 1 4.5 3.75z"/><path d="M18.75 8.25h.75A2.25 2.25 0 0 1 21.75 10.5v5.25A2.25 2.25 0 0 1 19.5 18h-.75v2.75L15.25 18H11.5a2.25 2.25 0 0 1-1.9-1.05"/></symbol>
-  <symbol id="i-spaces" viewBox="0 0 24 24"><rect x="3.25" y="3.25" width="7.5" height="7.5" rx="2.25"/><rect x="13.25" y="3.25" width="7.5" height="7.5" rx="2.25"/><rect x="3.25" y="13.25" width="7.5" height="7.5" rx="2.25"/><rect x="13.25" y="13.25" width="7.5" height="7.5" rx="2.25"/></symbol>
-  <symbol id="i-call" viewBox="0 0 24 24"><path d="M6.9 3.25h2.4l1.7 4.4-2.15 1.45a11.5 11.5 0 0 0 6.05 6.05l1.45-2.15 4.4 1.7v2.4a2.25 2.25 0 0 1-2.4 2.25A16.75 16.75 0 0 1 4.65 5.65 2.25 2.25 0 0 1 6.9 3.25z"/></symbol>
-  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.75"/><path d="m15.5 15.5 5.25 5.25"/></symbol>
-  <symbol id="i-voice" viewBox="0 0 24 24"><path d="M3.5 10.5v3M7.25 7.5v9M11 4v16M14.75 8v8M18.5 6v12M22 10.75v2.5"/></symbol>
-  <symbol id="i-reminder" viewBox="0 0 24 24"><circle cx="12" cy="13" r="7.75"/><path d="M12 8.75V13l2.75 2.25M3.5 5.5 6.25 3M20.5 5.5 17.75 3"/></symbol>
-  <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M9 9V6.75A2.25 2.25 0 1 0 6.75 9H9zm0 0h6M9 9v6m6-6V6.75A2.25 2.25 0 1 1 17.25 9H15zm0 0v6m0 0H9m6 0v2.25A2.25 2.25 0 1 0 17.25 15H15zm-6 0v2.25A2.25 2.25 0 1 1 6.75 15H9z"/></symbol>
-  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2.75 4.75 5.75v5.5c0 4.6 3.1 8.15 7.25 9.75 4.15-1.6 7.25-5.15 7.25-9.75v-5.5L12 2.75z"/><path d="m8.75 12 2.25 2.25 4.25-4.5"/></symbol>
-</svg>
-
-<header class="nav">
-  <div class="nav-inner">
-    <a class="brand" href="./"><img src="images/icon-64.png" srcset="images/icon-128.png 2x" width="28" height="28" alt=""> Huddle</a>
-    <nav aria-label="Sections">
-      <a href="#features">Features</a>
-      <a href="#whats-new">What’s new</a>
-      <a class="nav-download" href="download/">Download</a>
-    </nav>
-  </div>
-</header>
+{{> icons}}
+{{> nav}}
 
 <main>
   <section class="hero">
-    <img class="hero-icon" src="images/icon-256.png" srcset="images/icon-512.png 2x" width="128" height="128" alt="Huddle’s icon">
-    <h1>Matrix, at home on&nbsp;your&nbsp;Mac.</h1>
-    <p class="lede">Huddle is a fast, native Matrix client built with SwiftUI on the same engine as Element&nbsp;X. Every account, every space and every conversation, in one light, quick window.</p>
-    <div class="cta">
-      <a class="button" href="download/">
-        <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.75v11.5m0 0-4.5-4.5m4.5 4.5 4.5-4.5M5 19.75h14"/></svg>
-        Download for Mac
-      </a>
-      <p class="cta-meta">Version {{version}} · {{macos}} or later · Apple&nbsp;Silicon and&nbsp;Intel · Free</p>
-      {{#older}}<p class="cta-older">On {{older_macos}}? <a href="{{older_path}}">Get Huddle {{older_version}}</a></p>{{/older}}
+    <img class="hero-icon" src="images/icon-256.png" srcset="images/icon-512.png 2x" width="120" height="120" alt="Huddle’s icon">
+    <p class="eyebrow">Huddle {{version_short}}</p>
+    <h1 class="hero-title">Matrix. <span class="gradient-text">Made for Mac.</span></h1>
+    <p class="hero-copy">The fast, native Matrix client. Every account, every space and every conversation, in one light window, end‑to‑end encrypted.</p>
+    <div class="cta-row">
+      <a class="button" href="download/"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.75v11.5m0 0-4.5-4.5m4.5 4.5 4.5-4.5M5 19.75h14"/></svg>Download for Mac</a>
+      <a class="more" href="features/">See every feature</a>
     </div>
+    <p class="hero-meta">Free · Version {{version}} · {{macos}} or later · Apple silicon and Intel{{#older}} · On {{older_macos}}? <a href="{{older_path}}">Get {{older_version}}</a>{{/older}}</p>
+    <figure class="shot hero-shot">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="images/main-dark-1x.webp 1392w, images/main-dark-2x.webp 2784w" sizes="(min-width: 1240px) 1224px, 100vw">
+        <img src="images/main-light-1x.webp" srcset="images/main-light-1x.webp 1392w, images/main-light-2x.webp 2784w" sizes="(min-width: 1240px) 1224px, 100vw" width="1392" height="932" alt="Huddle’s window: spaces down the side, the room list in sections, and a conversation with a picture, reactions, a thread and replies." fetchpriority="high">
+      </picture>
+    </figure>
   </section>
 
-  <figure class="shot hero-shot">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="images/main-dark-1x.webp 1392w, images/main-dark-2x.webp 2784w" sizes="(min-width: 1180px) 1156px, calc(100vw - 24px)">
-      <img src="images/main-light-1x.webp" srcset="images/main-light-1x.webp 1392w, images/main-light-2x.webp 2784w" sizes="(min-width: 1180px) 1156px, calc(100vw - 24px)" width="1392" height="932" alt="Huddle’s window: spaces and rooms in the sidebar, and a conversation with a picture, reactions and replies." fetchpriority="high">
-    </picture>
-  </figure>
+  <section class="section" aria-label="Why Huddle">
+    <p class="statement reveal">Built with SwiftUI on the same Matrix engine as Element&nbsp;X, Huddle <strong>opens in an instant</strong>, <strong>stays light</strong> and <strong>works the way your Mac does</strong>, from the menu bar to the keyboard.</p>
+  </section>
 
-  <section class="features" id="features" aria-labelledby="features-title">
+  <section class="section section-alt" aria-labelledby="highlights-title">
     <div class="section-head">
-      <h2 id="features-title">Everything you use Matrix for. Built the Mac&nbsp;way.</h2>
-      <p>Huddle speaks Matrix the way Element X does, with native sliding sync and end-to-end encryption, and looks and feels like it came with your Mac.</p>
+      <h2 class="section-title" id="highlights-title">Get the highlights.</h2>
     </div>
-    <ul class="grid">
-      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-native"/></svg><h3>Truly native</h3><p>SwiftUI throughout, with no Electron or web view inside. About 50&nbsp;MB, and around 65&nbsp;MB of memory while it waits for messages.</p></li>
-      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-fast"/></svg><h3>Instant, at any size</h3><p>Native sliding sync shows the room list at once, however many rooms you’re in, and keeps the ones on screen up to date.</p></li>
-      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-accounts"/></svg><h3>All your accounts at once</h3><p>Sign in to several accounts, on different servers. They sync side by side, each with its own unread badge, and ⌃1–9 switches between them.</p></li>
-      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg><h3>Encrypted end to end</h3><p>Encrypted rooms just work. Verify your Mac with emoji or your recovery key, and see every device signed in to your account.</p></li>
-      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-threads"/></svg><h3>Threads, Slack-style</h3><p>Replies stay out of the room. A thread opens in a panel beside the conversation, with its own place to write.</p></li>
-      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-spaces"/></svg><h3>Spaces and sections</h3><p>Spaces sit in a rail beside your rooms. Favourites, People and your own sections are Element’s, so they match on every device.</p></li>
-      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-call"/></svg><h3>Voice calls</h3><p>Talk with people on Element&nbsp;X and Element&nbsp;Web through Element Call, one to one or with a whole room.</p></li>
-      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><h3>Search everything</h3><p>⌘F finds words in the room you’re in, ⇧⌘F in every room, with each match highlighted and a click away.</p></li>
-      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg><h3>Voice messages</h3><p>Record one with ⇧⌘R. Play any with a waveform to scrub through, at 1×, 1.5× or 2× speed.</p></li>
-      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-reminder"/></svg><h3>Reminders</h3><p>Remind Me About This brings a message back when you choose: in an hour, tomorrow morning, or next Monday.</p></li>
-      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg><h3>Made for the keyboard</h3><p>⌘K goes to any room in any account. ⌘[ and ⌘] go back and forward, and typing anywhere goes to the message.</p></li>
-      <li class="card"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><h3>Careful with links</h3><p>Only web and email links open, and one whose text shows a different address from where it goes asks first.</p></li>
-    </ul>
+    <div class="wrap-wide">
+      <div class="bento">
+        <article class="tile tile-wide reveal">
+          <p class="eyebrow">Conversations</p>
+          <h3>Every detail, in its place.</h3>
+          <p>Pictures at their own size, reactions from a searchable emoji picker, and threads that keep side talk out of the room.</p>
+          <div class="tile-media">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="images/crop-conversation-dark.webp">
+              <img src="images/crop-conversation-light.webp" width="640" height="318" alt="A shared picture of a colour palette with reactions, and a message with five replies in its thread." loading="lazy">
+            </picture>
+          </div>
+        </article>
+        <article class="tile tile-stat reveal">
+          <p class="eyebrow">Native sliding sync</p>
+          <p class="stat-number gradient-text">Instant.</p>
+          <p>Your room list appears at once, however many rooms you’re in, and the rooms on screen stay up to the moment.</p>
+        </article>
+        <article class="tile reveal">
+          <p class="eyebrow">Threads</p>
+          <h3>Side conversations, set aside.</h3>
+          <p>Replies open beside the room, with a place of their own to answer.</p>
+          <div class="tile-media">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="images/crop-thread-dark.webp">
+              <img src="images/crop-thread-light.webp" width="376" height="560" alt="A thread with five replies, open in its panel." loading="lazy">
+            </picture>
+          </div>
+        </article>
+        <article class="tile reveal">
+          <p class="eyebrow">Search</p>
+          <h3>Every room at once.</h3>
+          <p><kbd>⇧⌘F</kbd> looks through all your rooms, encrypted ones too.</p>
+          <div class="tile-media">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="images/crop-search-dark.webp">
+              <img src="images/crop-search-light.webp" width="376" height="482" alt="Search results from several rooms, with the word found highlighted." loading="lazy">
+            </picture>
+          </div>
+        </article>
+        <article class="tile reveal">
+          <p class="eyebrow">Accounts</p>
+          <h3>All of them, side by side.</h3>
+          <p>Work, home, a community: each syncs on its own, with its own unread badge. <kbd>⌃1</kbd>–<kbd>9</kbd> switches.</p>
+          <div class="tile-media inset">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="images/crop-sidebar-dark.webp">
+              <img src="images/crop-sidebar-light.webp" width="340" height="290" alt="The account switcher in the title bar, spaces in a rail, and the room list’s favourites." loading="lazy">
+            </picture>
+          </div>
+        </article>
+        <article class="tile tile-wide reveal">
+          <p class="eyebrow">Replies, mentions and receipts</p>
+          <h3>Know who’s seen what.</h3>
+          <p>Replies show what they answer, mentions always name the person they point to, and small avatars sit beside the last message each person has read.</p>
+          <div class="tile-media">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="images/crop-details-dark.webp">
+              <img src="images/crop-details-light.webp" width="924" height="160" alt="A reply quoting an earlier message, a mention, and read receipts." loading="lazy">
+            </picture>
+          </div>
+        </article>
+        <article class="tile tile-dark tile-stat reveal">
+          <svg class="tile-glyph" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-lock"/></svg>
+          <p class="eyebrow">Privacy</p>
+          <h3>End-to-end encrypted.</h3>
+          <p>Verify your Mac with seven emoji or your recovery key. No analytics. No trackers.</p>
+          <p><a class="more" href="privacy/">Privacy</a></p>
+        </article>
+      </div>
+    </div>
   </section>
 
-  <section class="showcase" aria-labelledby="threads-title">
-    <div class="showcase-text">
-      <h2 id="threads-title">Threads that stay out of the&nbsp;way.</h2>
-      <p>Long side conversations live in their own panel, beside the room when the window has space and over it when it doesn’t. A thread stays unread until you’ve read it, here or on any of your devices, so nothing slips by.</p>
+  <section class="section" aria-labelledby="light-title">
+    <div class="section-head">
+      <p class="eyebrow eyebrow-accent">Native</p>
+      <h2 class="section-title" id="light-title">Light by design.</h2>
+      <p class="section-copy">Huddle is <strong>written in SwiftUI</strong>, with no Electron inside. It starts fast, sits quietly in the background and leaves your Mac to everything else.</p>
     </div>
-    <figure class="shot">
+    <div class="wrap">
+      <div class="stats reveal">
+        <div><p class="stat-number gradient-text">50&nbsp;MB</p><p>About the size of the whole app, one build for Apple silicon and Intel.</p></div>
+        <div><p class="stat-number gradient-text">65&nbsp;MB</p><p>Around the memory it uses while it waits for messages.</p></div>
+        <div><p class="stat-number gradient-text">⌃1–9</p><p>To switch between accounts, all of them syncing at once.</p></div>
+        <div><p class="stat-number gradient-text">0</p><p>Analytics, trackers or ads. Huddle talks to your server, not to us.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section-alt" aria-labelledby="threads-title">
+    <div class="section-head">
+      <p class="eyebrow eyebrow-accent">Threads</p>
+      <h2 class="section-title" id="threads-title">Threads that stay out of&nbsp;the&nbsp;way.</h2>
+      <p class="section-copy">Long side conversations live in a panel of their own, as in Slack. The room stays readable, and nothing in a thread slips by.</p>
+    </div>
+    <figure class="shot hero-shot showcase-shot reveal">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="images/thread-dark-1x.webp 1392w, images/thread-dark-2x.webp 2784w" sizes="(min-width: 1180px) 1156px, calc(100vw - 24px)">
-        <img src="images/thread-light-1x.webp" srcset="images/thread-light-1x.webp 1392w, images/thread-light-2x.webp 2784w" sizes="(min-width: 1180px) 1156px, calc(100vw - 24px)" width="1392" height="932" alt="A thread open in a panel beside the conversation, with its replies and a field to answer in." loading="lazy" decoding="async">
+        <source media="(prefers-color-scheme: dark)" srcset="images/thread-dark-1x.webp 1392w, images/thread-dark-2x.webp 2784w" sizes="(min-width: 1240px) 1224px, 100vw">
+        <img src="images/thread-light-1x.webp" srcset="images/thread-light-1x.webp 1392w, images/thread-light-2x.webp 2784w" sizes="(min-width: 1240px) 1224px, 100vw" width="1392" height="932" alt="A thread open in a panel beside the conversation, with its five replies and a field to answer in." loading="lazy" decoding="async">
       </picture>
     </figure>
+    <div class="showcase-points">
+      <div><h3>Beside the room, or over it</h3><p>The panel sits beside the conversation when the window has room, and over it when it hasn’t. Drag its edge to resize it.</p></div>
+      <div><h3>Unread until you’ve read it</h3><p>A reply in a thread stays unread until you open that thread, here or on any of your devices. A room with only thread replies to read shows a threads badge.</p></div>
+      <div><h3>Every thread, listed</h3><p>A button in the toolbar lists all of a room’s threads, to pick up any of them again.</p></div>
+    </div>
   </section>
 
-  <section class="showcase" aria-labelledby="search-title">
-    <div class="showcase-text">
-      <h2 id="search-title">Find it again, in&nbsp;any&nbsp;room.</h2>
-      <p>Search opens beside the conversation and looks through one room or all of them, encrypted rooms included. A click on a result goes straight to the message.</p>
+  <section class="section" aria-labelledby="search-title">
+    <div class="section-head">
+      <p class="eyebrow eyebrow-accent">Search</p>
+      <h2 class="section-title" id="search-title">Find it again. In&nbsp;any&nbsp;room.</h2>
+      <p class="section-copy">Search opens beside the conversation and looks through one room or all of them. A click on a result takes you straight to the message.</p>
     </div>
-    <figure class="shot">
+    <figure class="shot hero-shot showcase-shot reveal">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="images/search-dark-1x.webp 1392w, images/search-dark-2x.webp 2784w" sizes="(min-width: 1180px) 1156px, calc(100vw - 24px)">
-        <img src="images/search-light-1x.webp" srcset="images/search-light-1x.webp 1392w, images/search-light-2x.webp 2784w" sizes="(min-width: 1180px) 1156px, calc(100vw - 24px)" width="1392" height="932" alt="Search results beside the conversation, with the words found highlighted." loading="lazy" decoding="async">
+        <source media="(prefers-color-scheme: dark)" srcset="images/search-dark-1x.webp 1392w, images/search-dark-2x.webp 2784w" sizes="(min-width: 1240px) 1224px, 100vw">
+        <img src="images/search-light-1x.webp" srcset="images/search-light-1x.webp 1392w, images/search-light-2x.webp 2784w" sizes="(min-width: 1240px) 1224px, 100vw" width="1392" height="932" alt="Search results from every room beside the conversation, with the words found highlighted." loading="lazy" decoding="async">
       </picture>
     </figure>
+    <div class="showcase-points">
+      <div><h3>Results as you type</h3><p>Words match from their start, so “hel” finds “hello”, and the words found are highlighted in every result.</p></div>
+      <div><h3>Encrypted rooms too</h3><p>Your server searches the rest, and an index on this Mac, itself encrypted, covers your encrypted rooms.</p></div>
+      <div><h3>Straight to the message</h3><p>Click a result to jump to it, in its own room or thread. <kbd>⌘G</kbd> and <kbd>⇧⌘G</kbd> step through them.</p></div>
+    </div>
   </section>
 
-  <section class="download" id="download" aria-labelledby="download-title">
-    <img src="images/icon-256.png" srcset="images/icon-512.png 2x" width="96" height="96" alt="" loading="lazy">
-    <h2 id="download-title">Get Huddle</h2>
-    <p class="download-version">Version {{version}} · <time datetime="{{date_iso}}">{{date}}</time> · {{size}}</p>
-    <a class="button" href="download/">
-      <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.75v11.5m0 0-4.5-4.5m4.5 4.5 4.5-4.5M5 19.75h14"/></svg>
-      Download for Mac
-    </a>
-    <ul class="requirements">
-      <li><strong>{{macos}}</strong> or later</li>
-      <li><strong>Apple Silicon or Intel</strong>, one app for both</li>
-      <li>A Matrix account on a server with <strong>native sliding sync</strong>, as Element&nbsp;X needs too</li>
-    </ul>
-    <p class="download-note">Huddle keeps itself up to date: it checks once a day and shows what’s new before it installs a signed update.</p>
-    {{#older}}<p class="download-note">Still on {{older_macos}}? <a href="{{older_path}}">Huddle {{older_version}}</a> is made for it, and is updated alongside this one.</p>{{/older}}
+  <section class="section band-dark" aria-labelledby="keys-title">
+    <div class="section-head">
+      <p class="eyebrow eyebrow-accent">Keyboard</p>
+      <h2 class="section-title" id="keys-title">Made for the keyboard.</h2>
+      <p class="section-copy">Start typing anywhere and it goes to the message. Everything else is a shortcut away, even while you’re writing.</p>
+    </div>
+    <div class="wrap">
+      <div class="keys reveal">
+        <div class="key-row"><span class="caps"><span class="cap">⌘</span><span class="cap">K</span></span><p><strong>Go to any room</strong>in any account or space</p></div>
+        <div class="key-row"><span class="caps"><span class="cap">⌃</span><span class="cap cap-wide">1–9</span></span><p><strong>Switch accounts</strong>as they sit in the title bar</p></div>
+        <div class="key-row"><span class="caps"><span class="cap">⌥</span><span class="cap">⌘</span><span class="cap">↓</span></span><p><strong>Next unread room</strong>folded sections included</p></div>
+        <div class="key-row"><span class="caps"><span class="cap">⌘</span><span class="cap">[</span></span><p><strong>Back</strong>through the rooms you visited</p></div>
+        <div class="key-row"><span class="caps"><span class="cap">⇧</span><span class="cap">⌘</span><span class="cap">F</span></span><p><strong>Search every room</strong>encrypted ones included</p></div>
+        <div class="key-row"><span class="caps"><span class="cap">⇧</span><span class="cap">⌘</span><span class="cap">R</span></span><p><strong>Record a voice message</strong>and listen before sending</p></div>
+      </div>
+      <p class="section-copy center"><a class="more" href="features/#keyboard">Every shortcut</a></p>
+    </div>
   </section>
 
-  <section class="whats-new" id="whats-new" aria-labelledby="whats-new-title">
-    <h2 id="whats-new-title">What’s new in {{version}}</h2>
-    <p class="whats-new-date"><time datetime="{{date_iso}}">{{date}}</time></p>
-    <div class="notes">{{notes_html}}</div>
-    <p class="whats-new-more"><a href="{{releases_url}}">Every release, on GitHub</a></p>
+  <section class="section" aria-labelledby="element-title">
+    <div class="section-head">
+      <p class="eyebrow eyebrow-accent">Matrix</p>
+      <h2 class="section-title" id="element-title">At home with Element.</h2>
+      <p class="section-copy">Huddle keeps what Element keeps where Element keeps it, on your account. Use both, on any device, and they agree.</p>
+    </div>
+    <div class="wrap">
+      <ul class="checklist reveal">
+        <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><div><h3>Element’s sections</h3><p>Favourites, People, your own sections and Low Priority, shared both ways with Element.</p></div></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><div><h3>Calls with Element Call</h3><p>Voice calls with people on Element&nbsp;X and Element Web, one to one or in a room.</p></div></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><div><h3>Verification with any Matrix app</h3><p>Compare seven emoji with Element or any other app, or use your recovery key.</p></div></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><div><h3>Your composing settings</h3><p>Element’s switches for writing, kept with each account, so Element follows Huddle and Huddle follows Element.</p></div></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><div><h3>Who you ignore</h3><p>Kept on your server, as Element keeps it, so your other devices hide the same people.</p></div></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><div><h3>Your notification rules</h3><p>Alerts follow your account’s rules, the same ones Element sets, and Huddle adds rules so stickers notify too.</p></div></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section section-alt" aria-labelledby="privacy-title">
+    <div class="section-head">
+      <svg class="page-glyph" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-shield"/></svg>
+      <h2 class="section-title" id="privacy-title">Private by design.</h2>
+      <p class="section-copy">Encrypted rooms just work. Huddle has <strong>no analytics, no crash reporter and no account with us</strong>. It talks to your server and, to check for updates, to GitHub.</p>
+      <p class="section-copy"><a class="more" href="privacy/">Learn more about privacy</a></p>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="whats-new-title">
+    <div class="wrap whats-new">
+      <div>
+        <p class="eyebrow eyebrow-accent">What’s new</p>
+        <h2 id="whats-new-title">Huddle {{version}}</h2>
+        <p class="meta"><time datetime="{{date_iso}}">{{date}}</time></p>
+        {{#release_title}}<p class="release-title">{{release_title}}</p>{{/release_title}}
+        <a class="more" href="releases/">All release notes</a>
+      </div>
+      <div class="notes">{{notes_html}}</div>
+    </div>
+  </section>
+
+  <section class="section section-alt get" id="download" aria-labelledby="get-title">
+    <div class="wrap">
+      <img class="get-icon" src="images/icon-256.png" srcset="images/icon-512.png 2x" width="128" height="128" alt="" loading="lazy">
+      <h2 class="section-title" id="get-title">Get Huddle.</h2>
+      <p class="section-copy">Free. Version {{version}}, <time datetime="{{date_iso}}">{{date}}</time>, a {{size}} download.</p>
+      <div class="cta-row">
+        <a class="button" href="download/"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.75v11.5m0 0-4.5-4.5m4.5 4.5 4.5-4.5M5 19.75h14"/></svg>Download for Mac</a>
+      </div>
+      <div class="specs">
+        <div class="spec"><h3>Requires</h3><p>{{macos}} or later</p></div>
+        <div class="spec"><h3>Runs on</h3><p>Apple silicon and Intel, one app for both</p></div>
+        <div class="spec"><h3>Works with</h3><p>Matrix servers with native sliding sync, as Element&nbsp;X needs</p></div>
+      </div>
+      <p class="get-note">Huddle checks for updates once a day and shows what’s new before it installs one, checked against its signing key.</p>
+      {{#older}}<p class="get-note">Still on {{older_macos}}? <a href="{{older_path}}">Huddle {{older_version}}</a> is made for it, and is updated alongside this one.</p>{{/older}}
+    </div>
   </section>
 </main>
 
-<footer class="footer">
-  <div class="footer-inner">
-    <p class="footer-links"><a href="{{source_url}}">Source code</a><a href="{{releases_url}}">Releases</a><a href="https://matrix.org">About Matrix</a></p>
-    <p class="footer-fine">Huddle is an independent app, not made by Element or The Matrix.org Foundation. It is built on the Matrix Rust SDK.</p>
-  </div>
-</footer>
+{{> footer}}
 </body>
 </html>

@@ -1,0 +1,12 @@
+<header class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="{{root}}"><img src="{{root}}images/icon-64.png" srcset="{{root}}images/icon-128.png 2x" width="26" height="26" alt=""> Huddle</a>
+    <nav class="nav-links" aria-label="Huddle">
+      <a href="{{root}}"{{#in_home}} aria-current="page"{{/in_home}}>Overview</a>
+      <a href="{{root}}features/"{{#in_features}} aria-current="page"{{/in_features}}>Features</a>
+      <a href="{{root}}privacy/"{{#in_privacy}} aria-current="page"{{/in_privacy}}>Privacy</a>
+      <a href="{{root}}releases/"{{#in_releases}} aria-current="page"{{/in_releases}}>Release Notes</a>
+      <a class="nav-download" href="{{root}}download/">Download</a>
+    </nav>
+  </div>
+</header>

@@ -2,7 +2,7 @@
 # Takes the website's screenshots from Huddle Dev, signed in as Maya (@mlindqvist, site/screenshots/seed.py), in
 # light and dark, and writes them to site/src/images as WebP: <shot>-<appearance>-2x.webp as
 # captured on a Retina screen, and -1x at half the size. Also images/og.jpg, the picture shown when
-# a link to the site is shared, from the light main shot.
+# a link to the site is shared, from the light main shot, and the close-ups crops.sh cuts from them.
 #
 #   site/screenshots/capture.sh                # main, thread and search
 #   site/screenshots/capture.sh thread         # one of them
@@ -113,3 +113,6 @@ for shot in ${shots[*]}; do
 done
 
 quit_dev
+
+# The close-ups the pages show of parts of the window, cut from the new screenshots.
+site/screenshots/crops.sh

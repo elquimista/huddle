@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url>
-    <loc>{{base_url}}</loc>
-    <lastmod>{{date_iso}}</lastmod>
-  </url>
+  <url><loc>{{base_url}}</loc><lastmod>{{date_iso}}</lastmod></url>
+  <url><loc>{{base_url}}features/</loc><lastmod>{{date_iso}}</lastmod></url>
+  <url><loc>{{base_url}}privacy/</loc><lastmod>{{date_iso}}</lastmod></url>
+  <url><loc>{{base_url}}releases/</loc><lastmod>{{date_iso}}</lastmod></url>
 </urlset>

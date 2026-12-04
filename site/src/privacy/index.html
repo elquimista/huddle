@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+{{> head}}
+<title>Privacy – Huddle</title>
+<meta name="description" content="How Huddle keeps your conversations private: end-to-end encryption, encrypted storage on your Mac, no analytics, and protection from misleading links, names and files.">
+<link rel="canonical" href="{{base_url}}privacy/">
+<meta property="og:title" content="Privacy, in Huddle">
+<meta property="og:description" content="End-to-end encryption, encrypted storage on your Mac, no analytics, and protection from misleading links and files.">
+<meta property="og:url" content="{{base_url}}privacy/">
+</head>
+<body>
+{{> icons}}
+{{> nav}}
+
+<main>
+  <section class="page-hero">
+    <svg class="page-glyph" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-lock"/></svg>
+    <p class="eyebrow eyebrow-accent">Privacy</p>
+    <h1>Your conversations. <span class="gradient-text">Yours alone.</span></h1>
+    <p class="section-copy">Matrix lets you choose who runs your server. Huddle makes sure that’s who it talks to, keeps what it stores on your Mac locked, and never sends anything about you anywhere else.</p>
+    <nav class="chips" aria-label="On this page">
+      <a href="#encryption">Encryption</a>
+      <a href="#connections">Who Huddle talks to</a>
+      <a href="#on-your-mac">On your Mac</a>
+      <a href="#sharing">What you share</a>
+      <a href="#tricks">Protection from tricks</a>
+      <a href="#app">A hardened app</a>
+    </nav>
+  </section>
+
+  <div class="wrap">
+    <section class="detail-section" id="encryption" aria-labelledby="encryption-title">
+      <div class="detail-head">
+        <h2 id="encryption-title">End-to-end encryption.</h2>
+        <p>In an encrypted room, only the people in it can read what’s said: not your server, and not anyone between. Huddle uses the Matrix Rust SDK, the same encryption as Element&nbsp;X.</p>
+      </div>
+      <ul class="detail-list">
+        <li><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg><h3>Always know</h3><p>A small lock at the start of the message field says whether what you type will be encrypted. Where encryption is expected and missing, the open lock turns amber.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-smile"/></svg><h3>Verify with seven emoji</h3><p>Verify a new Mac by comparing seven emoji with your other device, in Huddle, Element or any Matrix app, or with your recovery key.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><h3>A recovery key, kept safe</h3><p>Shown once, in large type, to copy (marked so clipboard managers skip it) or to save to a file only you can read.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><h3>People you trust</h3><p>Verify people too. Those you’ve verified carry a green seal, and if someone’s identity changes, Huddle says so above the message field.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-devices"/></svg><h3>Devices, checked here</h3><p>Whether a device is verified is checked on your Mac, against the key it holds, not taken on your server’s word.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-bubble-alert"/></svg><h3>Messages that say where they’re from</h3><p>A message sent from a device its owner hasn’t verified, or one nobody knows, says so underneath it.</p></li>
+      </ul>
+    </section>
+
+    <section class="detail-section" id="connections" aria-labelledby="connections-title">
+      <div class="detail-head">
+        <h2 id="connections-title">Who Huddle talks to.</h2>
+        <p>No analytics. No crash reporter. No account with us, and no ads. Huddle connects to exactly these, and nothing else:</p>
+      </div>
+      <div class="callout reveal">
+        <svg class="icon" aria-hidden="true"><use href="#i-server"/></svg>
+        <div>
+          <h3>Your homeservers</h3>
+          <p>The servers your accounts are on, with the sign-in and call services they name. Over HTTPS only.</p>
+        </div>
+      </div>
+      <div class="callout">
+        <svg class="icon" aria-hidden="true"><use href="#i-update"/></svg>
+        <div>
+          <h3>GitHub, for updates</h3>
+          <p>Once a day, to see whether there’s a newer Huddle, and to download it when you say so. Settings ▸ Updates can turn the daily check off.</p>
+        </div>
+      </div>
+      <div class="callout">
+        <svg class="icon" aria-hidden="true"><use href="#i-call"/></svg>
+        <div>
+          <h3>matrix.org, only to help a call connect</h3>
+          <p>Only when your server can’t relay a call itself, as Element does. matrix.org then sees your IP address, so Settings ▸ Privacy can turn it off.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="detail-section" id="on-your-mac" aria-labelledby="mac-title">
+      <div class="detail-head">
+        <h2 id="mac-title">Locked on your Mac.</h2>
+        <p>What Huddle keeps on your Mac, it keeps encrypted, account by account.</p>
+      </div>
+      <ul class="detail-list">
+        <li><svg class="icon" aria-hidden="true"><use href="#i-store"/></svg><h3>A store for each account</h3><p>Every account has its own encrypted store of rooms, messages and keys, kept apart from the others.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><h3>Sign-ins in your Keychain</h3><p>What keeps you signed in, and the key to each account’s store, live in your Mac’s Keychain, not in a file.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-pencil"/></svg><h3>Drafts, encrypted</h3><p>A message you haven’t sent yet is kept encrypted too, until you come back to it.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><h3>Search, encrypted</h3><p>The index that lets you search encrypted rooms stays on your Mac, encrypted with your account’s key.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><h3>Previews you choose</h3><p>Keep message text out of notifications, which macOS stores outside Huddle’s encryption.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg><h3>Files only you can read</h3><p>A recovery key saved to a file is saved so that only your user account can open it.</p></li>
+      </ul>
+    </section>
+
+    <section class="detail-section" id="sharing" aria-labelledby="sharing-title">
+      <div class="detail-head">
+        <h2 id="sharing-title">You choose what others see.</h2>
+        <p>Matrix shares a few things about you with the people you talk to. Each one is yours to turn off.</p>
+      </div>
+      <ul class="detail-list">
+        <li><svg class="icon" aria-hidden="true"><use href="#i-presence"/></svg><h3>Online or away</h3><p>Share whether you’re online, or don’t, which as in most messaging apps also hides everyone else’s. Or set yourself away with <kbd>/away</kbd>.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-typing"/></svg><h3>Typing</h3><p>Element’s “Send typing notifications”, for each account, kept with it so Element agrees.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-hand"/></svg><h3>Ignore anyone</h3><p>Hide everything someone sends, in every room and in search, without telling them. Your other devices hide them too.</p></li>
+      </ul>
+    </section>
+
+    <section class="detail-section" id="tricks" aria-labelledby="tricks-title">
+      <div class="detail-head">
+        <h2 id="tricks-title">Protected from tricks.</h2>
+        <p>Anyone can send you a message. Huddle makes sure it can’t pretend to be something it isn’t.</p>
+      </div>
+      <ul class="detail-list">
+        <li><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><h3>Links that are what they say</h3><p>Only web pages and email open. A link whose text shows one address and goes to another asks first, invisible characters or not.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-person"/></svg><h3>Names that can’t pretend</h3><p>Names are cleaned of characters that turn text round or hide in it, and two people who look alike show their Matrix IDs too.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-at"/></svg><h3>Mentions that tell the truth</h3><p>A mention always names the person it points to, whatever its sender wrote, and a room’s link the room.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-photo"/></svg><h3>Pictures that can’t overwhelm</h3><p>Before anything downloads unasked, your server is asked its real size. Pictures and voice messages that would unpack to gigabytes are cut short.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg><h3>Files macOS checks</h3><p>Saved files are marked as downloaded, so macOS checks them. Their names can’t hide another kind of file, and anything that could run asks first.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-call"/></svg><h3>Calls that stop ringing</h3><p>A call rings for two minutes at most, whatever the caller asks for.</p></li>
+      </ul>
+    </section>
+
+    <section class="detail-section" id="app" aria-labelledby="app-title">
+      <div class="detail-head">
+        <h2 id="app-title">A hardened app.</h2>
+        <p>Huddle is built so that what runs on your Mac is Huddle, and only Huddle.</p>
+      </div>
+      <ul class="detail-list">
+        <li><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><h3>Hardened runtime</h3><p>Huddle runs with macOS’s hardened runtime, so no other program can slip code into it to read your conversations.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-update"/></svg><h3>Updates, verified</h3><p>Every update is checked against Huddle’s own signing key before it’s even unpacked. One that isn’t signed by it is refused.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-call"/></svg><h3>Calls in a page of their own</h3><p>The call window runs only Element Call’s own page and code, and nothing from anywhere else.</p></li>
+      </ul>
+    </section>
+  </div>
+
+  <section class="section band-dark get" aria-labelledby="get-title">
+    <div class="wrap">
+      <h2 class="section-title" id="get-title">Privacy, built in.</h2>
+      <p class="section-copy">Free, for {{macos}} or later. Every line of Huddle’s code is on GitHub to read.</p>
+      <div class="cta-row">
+        <a class="button" href="../download/"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.75v11.5m0 0-4.5-4.5m4.5 4.5 4.5-4.5M5 19.75h14"/></svg>Download for Mac</a>
+        <a class="more" href="{{source_url}}">Read the source</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+{{> footer}}
+</body>
+</html>

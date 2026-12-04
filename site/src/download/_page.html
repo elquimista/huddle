@@ -1,31 +1,21 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
-<meta name="referrer" content="strict-origin-when-cross-origin">
+{{> head}}
 <meta http-equiv="refresh" content="1; url={{dl_url}}">
 <title>Downloading Huddle {{dl_version}}</title>
 <meta name="description" content="Download Huddle {{dl_version}} for {{dl_macos}}{{^dl_older}} or later{{/dl_older}}.">
-<meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex">
-<link rel="icon" href="{{#dl_older}}../{{/dl_older}}../images/favicon.png" sizes="64x64" type="image/png">
-<link rel="stylesheet" href="{{#dl_older}}../{{/dl_older}}../style.css?v={{style_hash}}">
 </head>
 <body>
-<header class="nav">
-  <div class="nav-inner">
-    <a class="brand" href="{{#dl_older}}../{{/dl_older}}../"><img src="{{#dl_older}}../{{/dl_older}}../images/icon-64.png" srcset="{{#dl_older}}../{{/dl_older}}../images/icon-128.png 2x" width="28" height="28" alt=""> Huddle</a>
-  </div>
-</header>
+{{> nav}}
 
 <main>
   <section class="thanks">
-    <img class="hero-icon" src="{{#dl_older}}../{{/dl_older}}../images/icon-256.png" srcset="{{#dl_older}}../{{/dl_older}}../images/icon-512.png 2x" width="112" height="112" alt="">
-    <h1>Thanks for downloading Huddle</h1>
-    <p class="lede">Huddle {{dl_version}}{{#dl_older}} for {{dl_macos}}{{/dl_older}} is on its way. If the download doesn’t start, <a href="{{dl_url}}">download it here</a>.</p>
-    <p class="thanks-meta">{{dl_size}} · {{dl_macos}}{{^dl_older}} or later{{/dl_older}} · Apple Silicon and Intel</p>
+    <img class="hero-icon" src="{{root}}images/icon-256.png" srcset="{{root}}images/icon-512.png 2x" width="112" height="112" alt="">
+    <h1>Thanks for downloading Huddle.</h1>
+    <p class="section-copy">Huddle {{dl_version}}{{#dl_older}} for {{dl_macos}}{{/dl_older}} is on its way. If the download doesn’t start, <a href="{{dl_url}}">download it here</a>.</p>
+    <p class="thanks-meta">{{dl_size}} · {{dl_macos}}{{^dl_older}} or later{{/dl_older}} · Apple silicon and Intel</p>
   </section>
 
   <ol class="steps">
@@ -37,14 +27,9 @@
   <div class="notice"><div><strong>The first time you open it,</strong> macOS may say it can’t check Huddle, because Huddle isn’t notarized by Apple yet. Open <strong>System Settings ▸ Privacy &amp; Security</strong>, click <strong>Open Anyway</strong> beside Huddle, and confirm. You only need to do this once: updates install without asking again.</div></div>
   {{/notarized}}
 
-  <p class="back"><a href="{{dl_release_page}}">Release notes for {{dl_version}}</a> · <a href="{{#dl_older}}../{{/dl_older}}../">Back to Huddle’s page</a></p>
+  <p class="back"><a href="{{root}}releases/">What’s new in {{dl_version}}</a><a href="{{root}}">Back to Huddle</a></p>
 </main>
 
-<footer class="footer">
-  <div class="footer-inner">
-    <p class="footer-links"><a href="{{source_url}}">Source code</a><a href="{{releases_url}}">Releases</a><a href="https://matrix.org">About Matrix</a></p>
-    <p class="footer-fine">Huddle is an independent app, not made by Element or The Matrix.org Foundation. It is built on the Matrix Rust SDK.</p>
-  </div>
-</footer>
+{{> footer}}
 </body>
 </html>

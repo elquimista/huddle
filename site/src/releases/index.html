@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+{{> head}}
+<title>Release Notes – Huddle</title>
+<meta name="description" content="What’s new in every version of Huddle, the native Matrix client for Mac. The newest is {{version}}.">
+<link rel="canonical" href="{{base_url}}releases/">
+<meta property="og:title" content="Huddle Release Notes">
+<meta property="og:description" content="What’s new in every version of Huddle. The newest is {{version}}.">
+<meta property="og:url" content="{{base_url}}releases/">
+</head>
+<body>
+{{> icons}}
+{{> nav}}
+
+<main>
+  <section class="page-hero">
+    <p class="eyebrow eyebrow-accent">Release Notes</p>
+    <h1>What’s <span class="gradient-text">new.</span></h1>
+    <p class="section-copy">Every version of Huddle, newest first. Huddle checks for these once a day and shows you what’s new before it installs one.</p>
+    <div class="current-release">
+      <img src="../images/icon-128.png" srcset="../images/icon-256.png 2x" width="64" height="64" alt="">
+      <div>
+        <h2>Huddle {{version}}</h2>
+        <p>{{macos}} or later · <time datetime="{{date_iso}}">{{date}}</time> · {{size}}</p>
+      </div>
+      <a class="button" href="../download/">Download</a>
+    </div>
+  </section>
+
+  <div class="wrap releases">
+    {{release_history_html}}
+
+    {{#older}}
+    <section class="older-line" id="macos-13" aria-labelledby="older-title">
+      <div class="detail-head">
+        <h2 id="older-title">Huddle for {{older_macos}}.</h2>
+        <p>A version of Huddle for Macs that can’t run {{macos}}, released alongside the versions above. <a href="../{{older_path}}">Download {{older_version}}</a></p>
+      </div>
+      {{older_history_html}}
+      <p class="release-links"><a href="{{releases_url}}">Earlier versions, on GitHub</a></p>
+    </section>
+    {{/older}}
+  </div>
+</main>
+
+{{> footer}}
+</body>
+</html>

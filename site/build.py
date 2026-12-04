@@ -14,8 +14,10 @@ from a local copy with --appcast. Of its releases, the site offers:
 
 Every file in site/src is copied to the output folder (build/site by default). Text files have their
 {{name}} placeholders filled in, HTML-escaped (a name ending in _html is put in as it is), and
-{{#flag}}…{{/flag}} blocks kept only when the flag is set. Files whose name starts with "_" are
-templates for pages written below (the download pages).
+{{#flag}}…{{/flag}} blocks kept only when the flag is set ({{^flag}} when it isn't), {{> part}}
+replaced by src/_part.html (the navigation and footer every page shares), and {{root}} by the way
+from the page to the top of the site. Files whose name starts with "_" aren't pages themselves:
+parts, and the download page's template, written once for each release offered.
 
 The release workflow's site job (.github/workflows/site.yml) runs this after every release.
 """
@@ -100,6 +102,7 @@ class Release:
 
 
 def pick_releases(appcast, repo):
+    """The stable releases for current Macs and for older ones, each newest first."""
     items = ET.fromstring(appcast).find("channel").findall("item")
     releases = [Release(item, repo) for item in items]
     stable = [r for r in releases if r.valid and not r.channel]
@@ -107,8 +110,40 @@ def pick_releases(appcast, repo):
     older = [r for r in stable if r.maximum is not None and r.maximum[0] < 14]
     if not current:
         fail("the appcast has no stable release for current macOS")
-    newest = lambda found: max(found, key=lambda r: r.build) if found else None
-    return newest(current), newest(older)
+    newest_first = lambda found: sorted(found, key=lambda r: r.build, reverse=True)
+    return newest_first(current), newest_first(older)
+
+
+def read_titles(repo):
+    """Each release's title on GitHub (its tag's first line: "Huddle 1.5.0: threads that stay
+    unread, …"), by tag, for the release notes page. Only a nicety: none if GitHub won't say."""
+    titles = {}
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "huddle-site-build"}
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        for page in (1, 2, 3):
+            request = urllib.request.Request(
+                f"https://api.github.com/repos/{repo}/releases?per_page=100&page={page}", headers=headers)
+            with urllib.request.urlopen(request, timeout=30) as response:
+                found = json.load(response)
+            for release in found:
+                if isinstance(release, dict) and release.get("tag_name"):
+                    titles[release["tag_name"]] = release.get("name") or ""
+            if len(found) < 100:
+                break
+    except (OSError, ValueError) as error:
+        print(f"build.py: no release titles from GitHub ({error}); the notes go without them", file=sys.stderr)
+    return titles
+
+
+def subtitle(title):
+    """"Huddle 1.5.0: threads that stay unread" → "Threads that stay unread"; "Huddle 1.4.2" → ""."""
+    if ":" not in title:
+        return ""
+    rest = title.split(":", 1)[1].strip()
+    return rest[:1].upper() + rest[1:]
 
 
 class NotesFilter(html.parser.HTMLParser):
@@ -151,13 +186,36 @@ def release_values(prefix, release):
         f"{prefix}version": release.version,
         f"{prefix}url": release.url,
         f"{prefix}release_page": release.release_page,
-        f"{prefix}size": f"{round(release.length / 1_000_000)} MB",
+        f"{prefix}size": f"{round(release.length / 1_000_000)}\u00a0MB",
         f"{prefix}date": f"{release.date:%B} {release.date.day}, {release.date.year}" if release.date else "",
         f"{prefix}date_iso": f"{release.date:%Y-%m-%d}" if release.date else "",
         f"{prefix}macos": macos(release.minimum),
         f"{prefix}macos_major": str(major),
         f"{prefix}notes_html": notes_html(release.notes),
     }
+
+
+def release_history_html(releases, titles, limit=None):
+    """The release notes page's list: each release with its date, title, notes and links."""
+    parts = []
+    for release in releases[:limit]:
+        anchor = "v" + release.version.replace(".", "-")
+        date = f"{release.date:%B} {release.date.day}, {release.date.year}" if release.date else ""
+        iso = f"{release.date:%Y-%m-%d}" if release.date else ""
+        heading = subtitle(titles.get(release.tag, ""))
+        notes = notes_html(release.notes) or "<p>Fixes and improvements.</p>"
+        parts.append(
+            f'<article class="release" id="{anchor}">'
+            f'<div class="release-meta"><h3><a href="#{anchor}">{html.escape(release.version)}</a></h3>'
+            f'<p><time datetime="{iso}">{html.escape(date)}</time></p></div>'
+            f'<div class="release-body">'
+            + (f'<p class="release-title">{html.escape(heading)}</p>' if heading else "")
+            + f'<div class="notes">{notes}</div>'
+            f'<p class="release-links"><a href="{html.escape(release.release_page)}">On GitHub</a>'
+            f'<a href="{html.escape(release.url)}">Download {html.escape(release.version)}'
+            f' ({round(release.length / 1_000_000)}\u00a0MB)</a></p>'
+            f'</div></article>')
+    return "\n".join(parts)
 
 
 def structured_data(config, current):
@@ -177,6 +235,22 @@ def structured_data(config, current):
     }
     # In a <script> element: "</" can't end it early.
     return json.dumps(data, indent=2, ensure_ascii=False).replace("</", "<\\/")
+
+
+def include(text, src, name, depth=0):
+    """{{> part}}: the file src/_part.html, put in as it is (its own placeholders filled in with the
+    page's), for what every page shares: the navigation and the footer."""
+    if depth > 4:
+        fail(f"{name}: parts within parts, too deep")
+
+    def part(match):
+        path = os.path.join(src, f"_{match.group(1)}.html")
+        if not os.path.exists(path):
+            fail(f"{name}: no part called {match.group(1)}")
+        with open(path, encoding="utf-8") as f:
+            return include(f.read(), src, name, depth + 1)
+
+    return re.sub(r"\{\{>\s*([\w-]+)\s*\}\}", part, text)
 
 
 def render(text, values, flags, name):
@@ -200,6 +274,10 @@ def render(text, values, flags, name):
     return re.sub(r"\{\{\s*(\w+)\s*\}\}", value, text)
 
 
+# The site's sections, as the navigation marks the one a page is in: by the page's first folder.
+SECTIONS = ("home", "features", "privacy", "releases", "download")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--appcast", help="a local appcast.xml, instead of the releases repository's")
@@ -210,7 +288,9 @@ def main():
         config = json.load(f)
     # As the release workflow has it: the UPDATES_REPO variable, else the configured one.
     repo = os.environ.get("UPDATES_REPO") or config["releases_repo"]
-    current, older = pick_releases(read_appcast(args.appcast, repo), repo)
+    currents, olders = pick_releases(read_appcast(args.appcast, repo), repo)
+    current, older = currents[0], (olders[0] if olders else None)
+    titles = read_titles(repo)
 
     src = os.path.join(HERE, "src")
     with open(os.path.join(src, "style.css"), "rb") as f:
@@ -221,12 +301,18 @@ def main():
         "source_url": f"https://github.com/{config['source_repo']}",
         "releases_url": f"https://github.com/{repo}/releases",
         "style_hash": style_hash,
+        "year": f"{current.date.year}" if current.date else "",
         "structured_data_html": structured_data(config, current),
         "older_path": f"download/macos-{older.minimum[0]}/" if older else "",
+        "version_short": ".".join(current.version.split(".")[:2]),
+        "release_title": subtitle(titles.get(current.tag, "")),
+        "release_history_html": release_history_html(currents, titles),
+        "older_history_html": release_history_html(olders, titles, limit=6) if older else "",
         **release_values("", current),
         **(release_values("older_", older) if older else {}),
     }
-    flags = {"older": older is not None, "notarized": config["notarized"]}
+    flags = {"older": older is not None, "notarized": config["notarized"],
+             "release_title": bool(values["release_title"])}
 
     out = os.path.abspath(args.out)
     if os.path.exists(out):
@@ -234,13 +320,10 @@ def main():
     pages = []
     for folder, _, files in os.walk(src):
         for file in files:
-            if file == ".DS_Store":
+            if file == ".DS_Store" or file.startswith("_"):
                 continue
             source = os.path.join(folder, file)
-            relative = os.path.relpath(source, src)
-            if file.startswith("_"):
-                continue
-            pages.append((source, relative, values))
+            pages.append((source, os.path.relpath(source, src), values))
     # The download page, once for each release offered.
     template = os.path.join(src, "download", "_page.html")
     pages.append((template, "download/index.html", {**values, **release_values("dl_", current), "dl_older": ""}))
@@ -251,14 +334,20 @@ def main():
     for source, relative, page_values in pages:
         target = os.path.join(out, relative)
         os.makedirs(os.path.dirname(target), exist_ok=True)
-        if source.endswith(TEXT_FILES):
-            with open(source, encoding="utf-8") as f:
-                text = f.read()
-            page_flags = {**flags, "dl_older": bool(page_values.get("dl_older"))}
-            with open(target, "w", encoding="utf-8") as f:
-                f.write(render(text, page_values, page_flags, relative))
-        else:
+        if not source.endswith(TEXT_FILES):
             shutil.copyfile(source, target)
+            continue
+        with open(source, encoding="utf-8") as f:
+            text = include(f.read(), src, relative)
+        # Links from the page to the rest of the site: "./", "../" or "../../" to its top. The 404
+        # page is served at any address, so its links start from the top instead.
+        depth = relative.count("/")
+        root = "/" if relative == "404.html" else ("../" * depth or "./")
+        section = relative.split("/")[0] if depth else "home"
+        page_flags = {**flags, "dl_older": bool(page_values.get("dl_older")),
+                      **{f"in_{name}": section == name for name in SECTIONS}}
+        with open(target, "w", encoding="utf-8") as f:
+            f.write(render(text, {**page_values, "root": root}, page_flags, relative))
 
     summary = f"Huddle {current.version} ({macos(current.minimum)} or later)"
     if older:

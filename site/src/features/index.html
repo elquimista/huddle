@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+{{> head}}
+<title>Features – Huddle</title>
+<meta name="description" content="Everything Huddle does, in detail: conversations, threads, accounts and spaces, search, calls, notifications, keyboard shortcuts and settings.">
+<link rel="canonical" href="{{base_url}}features/">
+<meta property="og:title" content="Huddle’s features, in detail">
+<meta property="og:description" content="Conversations, threads, accounts and spaces, search, calls, notifications and every keyboard shortcut.">
+<meta property="og:url" content="{{base_url}}features/">
+</head>
+<body>
+{{> icons}}
+{{> nav}}
+
+<main>
+  <section class="page-hero">
+    <p class="eyebrow eyebrow-accent">Features</p>
+    <h1>Every detail, <span class="gradient-text">considered.</span></h1>
+    <p class="section-copy">Huddle does what you expect of a Matrix client, then sweats the small things: where a reply takes you, what a notification says, which key does what.</p>
+    <nav class="chips" aria-label="On this page">
+      <a href="#conversations">Conversations</a>
+      <a href="#threads">Threads</a>
+      <a href="#accounts">Accounts and spaces</a>
+      <a href="#search">Search</a>
+      <a href="#media">Pictures and files</a>
+      <a href="#calls">Calls and audio</a>
+      <a href="#notifications">Notifications</a>
+      <a href="#keyboard">Keyboard</a>
+      <a href="#settings">Settings</a>
+    </nav>
+  </section>
+
+  <div class="wrap">
+    <section class="detail-section" id="conversations" aria-labelledby="conversations-title">
+      <div class="detail-head">
+        <h2 id="conversations-title">Conversations.</h2>
+        <p>Everything a conversation needs, laid out the way a Mac app should: as Modern, as Bubbles, or one line per message, as IRC.</p>
+      </div>
+      <figure class="detail-media reveal">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="../images/crop-conversation-dark.webp">
+          <img src="../images/crop-conversation-light.webp" width="640" height="318" alt="A shared picture with reactions, and a message whose thread has five replies." loading="lazy">
+        </picture>
+      </figure>
+      <ul class="detail-list">
+        <li><svg class="icon" aria-hidden="true"><use href="#i-reply"/></svg><h3>Replies</h3><p>Reply to any message from its hover bar or its menu. A reply shows what it answers, and a click on that takes you to the original, loading older history if it has to.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-smile"/></svg><h3>Reactions</h3><p>Your quick reactions sit in the hover bar; any other emoji is in a searchable picker. Choose the quick ones in Settings ▸ Appearance.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-at"/></svg><h3>Mentions, rooms and emoji</h3><p>Type <kbd>@</kbd> for people, <kbd>#</kbd> for rooms you’re in, and <kbd>:</kbd> for emoji (“:thu” offers 👍). A mention always names the person it points to, whatever the sender wrote.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-markdown"/></svg><h3>Markdown</h3><p>Bold, italic, strikethrough, links, lists, quotes, tables, and code blocks, their lines numbered if you like, as Element shows them. Or turn Markdown off in Settings ▸ Composing.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-pencil"/></svg><h3>Edit and delete</h3><p>Edit a message or a picture’s caption, mentions intact. <kbd>↑</kbd> in an empty message field edits your last one. Deleting asks first.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg><h3>Forwarding</h3><p>Send a message, picture or file on to other rooms: find each room and press Send beside it.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg><h3>Pinned messages</h3><p>Pin messages for everyone in the room. A banner at the top shows them one at a time, and <kbd>⇧⌘P</kbd> lists them all, in full.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-reminder"/></svg><h3>Reminders</h3><p>Remind Me About This, as in Slack: in 20 minutes, an hour or three, tomorrow morning, next Monday, or when you choose. The alert comes whether Huddle is open or not.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-sparkles"/></svg><h3>Commands and effects</h3><p>Element’s commands, suggested as you type: /me, /spoiler, /shrug, /plain, /rainbow, and chat effects like /confetti and /fireworks.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-ticks"/></svg><h3>Receipts and typing</h3><p>Ticks on your messages in direct chats, small avatars by the last message each person read in rooms, and “Alice is typing” where you’d look for it.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-person"/></svg><h3>People’s cards</h3><p>Click a name or a mention for the person’s card: their picture, Matrix ID, whether they’re online, and where they stand in the room.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><h3>Your names for people</h3><p>Call anyone what you like, as your phone’s contacts do (“Sam from work”). Huddle uses that name everywhere it shows them.</p></li>
+      </ul>
+    </section>
+
+    <section class="detail-section" id="threads" aria-labelledby="threads-title">
+      <div class="detail-head">
+        <h2 id="threads-title">Threads.</h2>
+        <p>Slack-style: replies stay out of the room. The message they answer shows how many there are, and a click opens them in a panel with its own place to write.</p>
+      </div>
+      <div class="detail-split reveal">
+      <figure class="detail-media">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="../images/crop-thread-dark.webp">
+          <img src="../images/crop-thread-light.webp" width="376" height="560" alt="A thread open in its panel, with five replies." loading="lazy">
+        </picture>
+      </figure>
+      <ul class="detail-list">
+        <li><h3>Beside the room, or over it</h3><p>The panel sits beside the conversation when the window has room, and over it when it hasn’t. It slides in from the edge, or fades with Reduce Motion on.</p></li>
+        <li><h3>The width you want</h3><p>Drag the panel’s edge to resize it; double-click it for the standard width.</p></li>
+        <li><h3>Every thread, listed</h3><p>A button in the toolbar lists all of a room’s threads.</p></li>
+        <li><h3>Unread until you’ve read it</h3><p>Reading the room doesn’t read its threads. A thread is read when you read it, here or on any of your devices, as your server and Element count it.</p></li>
+        <li><h3>Alerts that wait</h3><p>A thread reply’s notification stays until you’ve read that thread, and a room with only thread replies to read shows a threads badge.</p></li>
+        <li><h3>Drafts that stay put</h3><p>What you’re writing stays with its thread, as it does with a room, until you come back to it.</p></li>
+      </ul>
+      </div>
+    </section>
+
+    <section class="detail-section" id="accounts" aria-labelledby="accounts-title">
+      <div class="detail-head">
+        <h2 id="accounts-title">Accounts and spaces.</h2>
+        <p>Every account you have, on any server, signed in at once and syncing side by side, each with its own encrypted store on your Mac.</p>
+      </div>
+      <div class="detail-split reveal">
+      <figure class="detail-media">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="../images/crop-sidebar-dark.webp">
+          <img src="../images/crop-sidebar-light.webp" width="340" height="290" alt="The account switcher, spaces in a rail and the room list’s favourites." loading="lazy">
+        </picture>
+      </figure>
+      <ul class="detail-list">
+        <li><svg class="icon" aria-hidden="true"><use href="#i-accounts"/></svg><h3>Switch in a keystroke</h3><p>Your accounts sit in the title bar, each with its own unread badge. <kbd>⌃1</kbd>–<kbd>⌃9</kbd> switches; the Account menu has them too.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-tag"/></svg><h3>Labels of your own</h3><p>Label an account “Work” or “Home”, and every alert says where it arrived: “Bob · on Work”. The label is kept with your account, so your other Macs have it.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-spaces"/></svg><h3>Spaces in a rail</h3><p>Each space shows a badge for its rooms that need you, spaces within it included. Home holds your direct chats and rooms in no space. <kbd>⌘1</kbd>–<kbd>⌘9</kbd> goes to them.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg><h3>Element’s sections</h3><p>Invitations, Favourites, People, your own sections and Low Priority, folding away with a click. Drag a room onto a section; Element sees it there too.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-unread"/></svg><h3>Read and unread</h3><p>Mark a room unread to come back to it (<kbd>⇧⌘U</kbd>): it keeps a blue dot until you do. Mark All as Read clears an account in one go.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-devices"/></svg><h3>Devices</h3><p>See every device signed in to your account, whether it’s verified, and when it was last active. Rename them, or sign them out.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><h3>Where you left off</h3><p>The window comes back as you left it, each account in the room it had open, and a room you’d scrolled back through opens at the same message while Huddle stays open.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-compose"/></svg><h3>New messages</h3><p><kbd>⌘N</kbd> opens a To field. Add people by name or Matrix ID, and Huddle takes you to the chat you already have with them, or starts one.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><h3>Sign in your way</h3><p>With your password, or in your browser for single sign-on, passkeys and two-step verification. Only ever over HTTPS.</p></li>
+      </ul>
+      </div>
+    </section>
+
+    <section class="detail-section" id="search" aria-labelledby="search-title">
+      <div class="detail-head">
+        <h2 id="search-title">Search.</h2>
+        <p>Search opens beside the conversation, in the room you’re in (<kbd>⌘F</kbd>) or in all of them (<kbd>⇧⌘F</kbd>), and shows who said what, and when.</p>
+      </div>
+      <div class="detail-split reveal">
+      <figure class="detail-media">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="../images/crop-search-dark.webp">
+          <img src="../images/crop-search-light.webp" width="376" height="482" alt="Search results with the word found highlighted." loading="lazy">
+        </picture>
+      </figure>
+      <ul class="detail-list">
+        <li><h3>As you type</h3><p>Words match from their start, so “hel” finds “hello”, and a message has to have all of them.</p></li>
+        <li><h3>Every form of a word</h3><p>The words found are highlighted in each result, other forms of them too.</p></li>
+        <li><h3>Encrypted rooms included</h3><p>Your server searches the rest, while an index on this Mac, itself encrypted, covers your encrypted rooms.</p></li>
+        <li><h3>Straight to the message</h3><p>A result takes you to its message, in its own room: an edit to the message it changed, a thread reply to its thread.</p></li>
+        <li><h3>Step through results</h3><p>The arrow keys, <kbd>⌘G</kbd> and <kbd>⇧⌘G</kbd> go through them in turn.</p></li>
+        <li><h3>Punctuation-proof</h3><p>“Re:” or quotes in what you type never break a search: it’s read as plain words.</p></li>
+      </ul>
+      </div>
+    </section>
+
+    <section class="detail-section" id="media" aria-labelledby="media-title">
+      <div class="detail-head">
+        <h2 id="media-title">Pictures and files.</h2>
+        <p>Pictures and videos show at their own shape, with the sender’s preview while they load. Anything else arrives as a file to open, save or play.</p>
+      </div>
+      <ul class="detail-list">
+        <li><svg class="icon" aria-hidden="true"><use href="#i-photo"/></svg><h3>Pictures, as they are</h3><p>At their own size, up to a sensible limit, with a blurred preview while they load. GIFs play in place, unless you’ve asked macOS not to.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><h3>Careful with size</h3><p>A picture downloads unasked only up to 20 MB, and draws only up to 64 megapixels. Anything bigger waits for a click.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg><h3>Send anything</h3><p>Use the + button, drop files on the conversation, or paste them from the Finder. Each waits in the message field with its name and size, then uploads with its progress showing.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-video"/></svg><h3>Videos</h3><p>Videos play in the conversation, each at its own shape, and go out with a still and a blur that other apps show until they’re played.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-spaces"/></svg><h3>Media and Files</h3><p>Everything ever sent in a room, by kind (images, videos, audio, PDFs and files), newest first under the month it was sent, encrypted rooms included.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><h3>Saved safely</h3><p>Saved files are marked as downloaded, so macOS checks them before they open, and a file that could run something asks first.</p></li>
+      </ul>
+    </section>
+
+    <section class="detail-section" id="calls" aria-labelledby="calls-title">
+      <div class="detail-head">
+        <h2 id="calls-title">Calls and audio.</h2>
+        <p>Voice calls with Element Call, the way Element&nbsp;X and Element Web make them, so you can call people who use those, and they can call you.</p>
+      </div>
+      <ul class="detail-list">
+        <li><svg class="icon" aria-hidden="true"><use href="#i-call"/></svg><h3>Ring, or join</h3><p>The phone button rings the other person in a direct chat, or starts or joins a room’s call.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-oncall"/></svg><h3>Always at hand</h3><p>A call stays at the foot of the room list wherever you go in Huddle, with who it’s with, how long it’s run, Mute and End Call.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg><h3>Your microphone, your speaker</h3><p>Choose them in Settings ▸ Audio, or from the call itself, for calls, ringing and voice messages alike.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg><h3>Voice messages</h3><p>Record one with <kbd>⇧⌘R</kbd>, or the microphone button when nothing’s typed, and listen before you send it.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><h3>Play at your pace</h3><p>A waveform to scrub through, 1×, 1.5× or 2× speed, and Save As.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-speaker"/></svg><h3>Opus, played natively</h3><p>Ogg Opus, which macOS can’t play by itself, is decoded in the app, up to 45 minutes long.</p></li>
+      </ul>
+    </section>
+
+    <section class="detail-section" id="notifications" aria-labelledby="notifications-title">
+      <div class="detail-head">
+        <h2 id="notifications-title">Notifications.</h2>
+        <p>Alerts for messages, mentions and invitations, following your account’s notification rules: muted rooms stay quiet, and direct messages and mentions play a sound.</p>
+      </div>
+      <ul class="detail-list">
+        <li><svg class="icon" aria-hidden="true"><use href="#i-reply"/></svg><h3>Reply from the alert</h3><p>Type an answer right in the notification, as in Messages. Its Options menu has 👍, 👌 and ❤️, and Mark as Read.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-note"/></svg><h3>A sound of its own</h3><p>Two warm notes, rising, made for Huddle. Or Bubble, Glint, one of macOS’s tones, or none.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-accounts"/></svg><h3>Which account</h3><p>With several accounts, every alert says where it arrived, by your label for the account or its server.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg><h3>Straight to it</h3><p>Clicking an alert opens its account, room and thread, and reading a room clears its alerts.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><h3>Previews, or not</h3><p>Keep message text out of notifications, which macOS stores outside Huddle’s encryption.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-smile"/></svg><h3>Stickers too</h3><p>Matrix’s default rules forget stickers. Huddle adds rules for them, kept in step with your message rules.</p></li>
+      </ul>
+    </section>
+
+    <section class="detail-section" id="keyboard" aria-labelledby="keyboard-title">
+      <div class="detail-head">
+        <h2 id="keyboard-title">Keyboard.</h2>
+        <p>Start typing anywhere in the window and it goes to the message. The Go menu works even while you’re writing.</p>
+      </div>
+      <table class="shortcut-table">
+        <thead><tr><th scope="col">Keys</th><th scope="col">What they do</th></tr></thead>
+        <tbody>
+          <tr><td><span class="caps"><span class="cap">⌘</span><span class="cap">K</span></span></td><td>Go to any room, in any account or space</td></tr>
+          <tr><td><span class="caps"><span class="cap">⌘</span><span class="cap">[</span></span> <span class="caps"><span class="cap">⌘</span><span class="cap">]</span></span></td><td>Back and forward through the rooms you visited</td></tr>
+          <tr><td><span class="caps"><span class="cap">⌥</span><span class="cap">↓</span></span> <span class="caps"><span class="cap">⌥</span><span class="cap">↑</span></span></td><td>Next and previous room, as the list shows them</td></tr>
+          <tr><td><span class="caps"><span class="cap">⌥</span><span class="cap">⌘</span><span class="cap">↓</span></span> <span class="caps"><span class="cap">⌥</span><span class="cap">⌘</span><span class="cap">↑</span></span></td><td>Next and previous room with something new</td></tr>
+          <tr><td><span class="caps"><span class="cap">⌘</span><span class="cap cap-wide">1–9</span></span></td><td>Home and the account’s spaces</td></tr>
+          <tr><td><span class="caps"><span class="cap">⌃</span><span class="cap cap-wide">1–9</span></span></td><td>Switch accounts</td></tr>
+          <tr><td><span class="caps"><span class="cap">⌘</span><span class="cap">N</span></span></td><td>New message</td></tr>
+          <tr><td><span class="caps"><span class="cap">⌘</span><span class="cap">F</span></span> <span class="caps"><span class="cap">⇧</span><span class="cap">⌘</span><span class="cap">F</span></span></td><td>Search this room, or every room</td></tr>
+          <tr><td><span class="caps"><span class="cap">⌘</span><span class="cap">G</span></span> <span class="caps"><span class="cap">⇧</span><span class="cap">⌘</span><span class="cap">G</span></span></td><td>Next and previous result</td></tr>
+          <tr><td><span class="caps"><span class="cap">⌘</span><span class="cap">I</span></span></td><td>Room Info (Italic while you’re writing)</td></tr>
+          <tr><td><span class="caps"><span class="cap">⇧</span><span class="cap">⌘</span><span class="cap">P</span></span></td><td>Pinned messages</td></tr>
+          <tr><td><span class="caps"><span class="cap">⇧</span><span class="cap">⌘</span><span class="cap">U</span></span></td><td>Mark the room as read or unread</td></tr>
+          <tr><td><span class="caps"><span class="cap">⇧</span><span class="cap">⌘</span><span class="cap">R</span></span></td><td>Record a voice message</td></tr>
+          <tr><td><span class="caps"><span class="cap">↑</span></span></td><td>Edit your last message, from an empty message field</td></tr>
+          <tr><td><span class="caps"><span class="cap cap-wide">⇧ ↩</span></span></td><td>A new line in a message (Return sends)</td></tr>
+          <tr><td><span class="caps"><span class="cap">⌘</span><span class="cap">,</span></span></td><td>Settings</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="detail-section" id="settings" aria-labelledby="settings-title">
+      <div class="detail-head">
+        <h2 id="settings-title">Settings and updates.</h2>
+        <p>Settings in tabs, as a Mac app has them: Notifications, Appearance, Composing, Audio, Privacy, Ignored, Accounts and Updates.</p>
+      </div>
+      <ul class="detail-list">
+        <li><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg><h3>Appearance, previewed</h3><p>The room list’s layout and order, Modern, Bubbles or IRC messages, emoji size and quick reactions, with a live preview of a short conversation.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-sync"/></svg><h3>Kept with your account</h3><p>Where Element keeps a setting with your account, so does Huddle, account by account: composing and typing switches among them.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-update"/></svg><h3>Signed updates</h3><p>Huddle checks once a day and shows what’s new. An update is checked against Huddle’s signing key before it’s even unpacked.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-toggle"/></svg><h3>On your terms</h3><p>Install updates when you choose, or have them install when Huddle quits. Turn on beta versions to try what’s next.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-person"/></svg><h3>Your profile</h3><p>Change your name and picture, cropped square, or your password, signing out your other devices if you like.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-hand"/></svg><h3>Ignoring people</h3><p>Ignore someone, and everything of theirs disappears for you, in every room, without telling them. The list is kept with your account, where Element keeps it.</p></li>
+      </ul>
+    </section>
+  </div>
+
+  <section class="section section-alt get" aria-labelledby="get-title">
+    <div class="wrap">
+      <img class="get-icon" src="../images/icon-256.png" srcset="../images/icon-512.png 2x" width="128" height="128" alt="" loading="lazy">
+      <h2 class="section-title" id="get-title">Try it for yourself.</h2>
+      <p class="section-copy">Free. Version {{version}}, for {{macos}} or later.</p>
+      <div class="cta-row">
+        <a class="button" href="../download/"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.75v11.5m0 0-4.5-4.5m4.5 4.5 4.5-4.5M5 19.75h14"/></svg>Download for Mac</a>
+        <a class="more" href="../privacy/">Privacy</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+{{> footer}}
+</body>
+</html>
