@@ -1494,6 +1494,11 @@ struct TimelineView: View {
         draft = ""
         composedMentions = []
         replyTarget = nil
+        // The emptied composer kept, and no longer typing, said here, as `send` does: on macOS 13
+        // the change can go by without `onChanged(of: draft)` hearing of it, and the scheduled
+        // text would stay on as the room's draft, back in the composer next time.
+        keepDraft()
+        noteTyping()
         Task { await account.schedule(text, mentions: mentions, replyTo: replyTo, in: timeline,
                                       roomName: timeline.room.displayName() ?? "", at: due) }
     }
@@ -1509,6 +1514,9 @@ struct TimelineView: View {
             draft += "\n\n" + insert.text
             composedMentions += insert.mentions
         }
+        // Kept as the room's draft here, for the same reason: on macOS 13 the change can go by
+        // unheard, and the text taken back could be lost on quitting before anything is typed.
+        keepDraft()
     }
 
     private func startRecording() {
