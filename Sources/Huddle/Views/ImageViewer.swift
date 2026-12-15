@@ -12,12 +12,14 @@ final class ImageViewerState {
         let media: MediaLoader
         /// What the timeline was already showing, so there is something on screen at once.
         let placeholder: NSImage?
+        /// Hides it on this Mac (HiddenMedia.swift), for one sent in a message.
+        var hide: (() -> Void)?
     }
 
     private(set) var item: Item?
 
-    func open(_ image: ImageAttachment, media: MediaLoader, placeholder: NSImage?) {
-        item = Item(image: image, media: media, placeholder: placeholder)
+    func open(_ image: ImageAttachment, media: MediaLoader, placeholder: NSImage?, hide: (() -> Void)? = nil) {
+        item = Item(image: image, media: media, placeholder: placeholder, hide: hide)
     }
 
     func close() {
@@ -230,6 +232,10 @@ struct ImageViewer: View {
                         .disabled(tooLarge != nil)
                     Button("Rotate Right") { turn(1) }
                         .disabled(tooLarge != nil)
+                    if item.hide != nil {
+                        Divider()
+                        Button("Hide \(hiddenNoun)", action: hide)
+                    }
                 }
                 // A click zooms in on where it was, at once; zoomed in, it goes back to fit.
                 // (So it isn't a click outside the picture, either.)
@@ -492,12 +498,27 @@ struct ImageViewer: View {
             ViewerButton(symbol: "square.and.arrow.down", help: "Save Image As… (⌘S)") {
                 AttachmentSaver.save(item.image, media: item.media)
             }
+            if item.hide != nil {
+                separator
+                ViewerButton(symbol: "eye.slash", help: "Hide \(hiddenNoun)", action: hide)
+            }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
         .background(.regularMaterial, in: Capsule())
         .overlay { Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.5) }
         .onTapGesture {}      // the gaps between buttons are not "outside"
+    }
+
+    /// "Image", or "Sticker".
+    private var hiddenNoun: String {
+        (item.image.isSticker ? HiddenMediaKind.sticker : .image).noun
+    }
+
+    /// Hidden in the conversation, and so no longer shown here either.
+    private func hide() {
+        item.hide?()
+        close()
     }
 
     private var separator: some View {

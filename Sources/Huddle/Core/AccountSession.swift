@@ -260,6 +260,9 @@ final class AccountSession: Identifiable {
     /// Messages to send later (ScheduledMessages.swift), soonest first, and where they're kept.
     var scheduledMessages: [ScheduledMessage] = []
     @ObservationIgnored let scheduledFile: ScheduledMessagesFile
+    /// Pictures hidden in conversations on this Mac (HiddenMedia.swift), and where they're kept.
+    @ObservationIgnored var hiddenMedia: HiddenMedia
+    @ObservationIgnored let hiddenMediaFile: HiddenMediaFile
     @ObservationIgnored var scheduledWatch: Task<Void, Never>?
     /// A composer to schedule its message, by its draft key (Room ▸ Schedule Message…): the
     /// composer asks when, and clears it.
@@ -486,7 +489,7 @@ final class AccountSession: Identifiable {
     private static let maxSubscribedRooms = 30
 
     init(id: String, userID: String, client: Client, drafts: DraftsFile, remindersFile: RemindersFile,
-         scheduledFile: ScheduledMessagesFile) {
+         scheduledFile: ScheduledMessagesFile, hiddenMediaFile: HiddenMediaFile) {
         self.id = id
         self.userID = userID
         self.client = client
@@ -495,6 +498,8 @@ final class AccountSession: Identifiable {
         reminders = remindersFile.read().sorted { $0.due < $1.due }
         self.scheduledFile = scheduledFile
         scheduledMessages = scheduledFile.read().sorted { $0.due < $1.due }
+        self.hiddenMediaFile = hiddenMediaFile
+        hiddenMedia = hiddenMediaFile.read()
         self.media = MediaLoader(client: client)
         self.presence = PresenceTracker(client: client)
         self.ownPresence = OwnPresence(client: client)
@@ -1845,6 +1850,7 @@ final class AccountSession: Identifiable {
         timeline.openRoomLink = { [weak self] in self?.openRoomLink($0) }
         timeline.isFiledAlone = { [client] in DirectChats.isFiled(roomID, withOnly: $0, client: client) }
         markReminders(on: timeline)
+        markHiddenMedia(on: timeline)
         madeTimelines.add(timeline)
         return timeline
     }

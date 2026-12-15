@@ -261,7 +261,9 @@ private struct MediaKindList: View {
                             if kind.isGrid {
                                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 2)], spacing: 2) {
                                     ForEach(month.items) { item in
-                                        MediaTile(item: item, media: account.media) { shown in open(item, shown) }
+                                        MediaTile(item: item, media: account.media, isHidden: isHidden(item),
+                                                  open: { shown in open(item, shown) },
+                                                  show: { setHidden(false, item) })
                                             .contextMenu { menu(for: item) }
                                     }
                                 }
@@ -319,9 +321,22 @@ private struct MediaKindList: View {
         HistoryLoader(timeline: timeline, round: search.round) { looksFurther(count: count) }
     }
 
+    /// Whether its picture is hidden on this Mac (HiddenMedia.swift), as in the conversation.
+    private func isHidden(_ item: MediaItem) -> Bool {
+        guard let eventID = item.message.eventID, HiddenMediaKind(item.message.body) != nil else { return false }
+        return timeline.hiddenMedia.contains(eventID)
+    }
+
+    private func setHidden(_ isHidden: Bool, _ item: MediaItem) {
+        guard let eventID = item.message.eventID else { return }
+        timeline.setMediaHidden(isHidden, eventID)
+    }
+
     private func open(_ item: MediaItem, _ shown: NSImage?) {
         switch item.content {
-        case .image(let image): ImageViewerState.shared.open(image, media: account.media, placeholder: shown)
+        case .image(let image):
+            ImageViewerState.shared.open(image, media: account.media, placeholder: shown,
+                                         hide: { setHidden(true, item) })
         // It plays in place in the conversation.
         default: show(item)
         }
@@ -341,7 +356,9 @@ private struct MediaKindList: View {
         let media = account.media
         switch item.content {
         case .image(let image):
-            Button("Open") { ImageViewerState.shared.open(image, media: media, placeholder: nil) }
+            Button("Open") {
+                ImageViewerState.shared.open(image, media: media, placeholder: nil, hide: { setHidden(true, item) })
+            }
             Button("Save Image As…") { AttachmentSaver.save(image, media: media) }
         case .video(let file, _):
             Button("Save Video As…") { AttachmentSaver.save(file, media: media) }
@@ -349,6 +366,11 @@ private struct MediaKindList: View {
             Button("Save Audio As…") { AttachmentSaver.save(audio, media: media) }
         case .file(let file):
             Button("Save File As…") { AttachmentSaver.save(file, media: media) }
+        }
+        if let kind = HiddenMediaKind(item.message.body) {
+            let hidden = isHidden(item)
+            Divider()
+            Button(kind.menuTitle(isHidden: hidden)) { setHidden(!hidden, item) }
         }
     }
 }
@@ -381,8 +403,11 @@ private struct HistoryLoader: View {
 private struct MediaTile: View {
     let item: MediaItem
     let media: MediaLoader
+    /// Hidden on this Mac (HiddenMedia.swift): not loaded, and a click shows it (`show`).
+    let isHidden: Bool
     /// Opens it, given what's shown of it so far.
     let open: (NSImage?) -> Void
+    let show: () -> Void
     @State private var loaded: NSImage?
     /// Too large to load unasked: opening it loads it.
     @State private var isWithheld = false
@@ -398,14 +423,27 @@ private struct MediaTile: View {
         }
     }
 
+    private struct LoadKey: Equatable {
+        let id: String
+        let isHidden: Bool
+    }
+
     var body: some View {
-        let shown = loaded ?? cached
-        Button { open(shown) } label: {
+        let shown = isHidden ? nil : loaded ?? cached
+        Button { if isHidden { show() } else { open(shown) } } label: {
             Rectangle()
                 .fill(.quaternary)
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
-                    if let shown {
+                    if isHidden {
+                        VStack(spacing: 4) {
+                            Image(systemName: "eye.slash")
+                                .font(.title3)
+                            Text("Hidden")
+                                .font(.caption)
+                        }
+                        .foregroundStyle(.secondary)
+                    } else if let shown {
                         Image(nsImage: shown)
                             .resizable()
                             .scaledToFill()
@@ -421,15 +459,16 @@ private struct MediaTile: View {
                 }
                 .clipped()
                 .overlay(alignment: .bottomLeading) {
-                    if case .video(_, let video) = item.content { VideoBadge(duration: video.duration) }
+                    if case .video(_, let video) = item.content, !isHidden { VideoBadge(duration: video.duration) }
                 }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(item.byline)
+        .help(isHidden ? "\(item.byline): hidden. Click to show it." : item.byline)
         .accessibilityLabel(accessibilityLabel)
-        .task(id: item.id) {
-            guard loaded == nil else { return }
+        .accessibilityHint(isHidden ? "Shows it" : "")
+        .task(id: LoadKey(id: item.id, isHidden: isHidden)) {
+            guard loaded == nil, !isHidden else { return }
             switch item.content {
             case .image(let image):
                 let result = await media.displayImage(for: image, side: Self.side, isLocal: false)
@@ -442,7 +481,9 @@ private struct MediaTile: View {
     }
 
     private var accessibilityLabel: String {
-        if case .video = item.content { "Video from \(item.byline)" }
+        if isHidden, case .video = item.content { "Hidden video from \(item.byline)" }
+        else if isHidden { "Hidden image from \(item.byline)" }
+        else if case .video = item.content { "Video from \(item.byline)" }
         else if isWithheld { "Image from \(item.byline), too large to load without opening it" }
         else { "Image from \(item.byline)" }
     }
