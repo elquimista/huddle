@@ -114,4 +114,38 @@ final class HiddenMediaTests: XCTestCase {
         XCTAssertEqual(HiddenMediaKind.sticker.menuTitle(isHidden: false), "Hide Sticker")
         XCTAssertEqual(HiddenMediaKind.video.menuTitle(isHidden: true), "Show Video")
     }
+
+    // MARK: Link previews
+
+    /// A message's link preview, hidden apart from its pictures: either can be, by room and message.
+    func testHidingAndShowingLinkPreviews() {
+        var hidden = HiddenMedia()
+        XCTAssertTrue(hidden.setPreview(true, "$link", inRoom: "!general"))
+        XCTAssertFalse(hidden.isEmpty)
+        XCTAssertEqual(hidden.previewEvents(inRoom: "!general"), ["$link"])
+        XCTAssertEqual(hidden.previewEvents(inRoom: "!random"), [])
+        // Not a picture hidden.
+        XCTAssertFalse(hidden.contains("$link", inRoom: "!general"))
+        XCTAssertEqual(hidden.events(inRoom: "!general"), [])
+        XCTAssertFalse(hidden.setPreview(true, "$link", inRoom: "!general"))
+        XCTAssertTrue(hidden.setPreview(false, "$link", inRoom: "!general"))
+        XCTAssertTrue(hidden.isEmpty)
+        XCTAssertEqual(hidden, HiddenMedia())
+    }
+
+    /// Kept in the same file, and read back; a file from before previews were hidden reads too.
+    func testHiddenPreviewsAreKeptAndOldFilesRead() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = HiddenMediaFile(url: folder.appendingPathComponent("hidden-media"), passphrase: "secret")
+        var hidden = HiddenMedia()
+        hidden.set(true, "$picture", inRoom: "!room")
+        hidden.setPreview(true, "$link", inRoom: "!room")
+        try file.write(hidden)
+        XCTAssertEqual(file.read(), hidden)
+
+        let old = try JSONDecoder().decode(HiddenMedia.self, from: Data(#"{"rooms":{"!room":["$picture"]}}"#.utf8))
+        XCTAssertTrue(old.contains("$picture", inRoom: "!room"))
+        XCTAssertEqual(old.previewEvents(inRoom: "!room"), [])
+    }
 }

@@ -20,6 +20,8 @@ struct LinkPreviewCard: View {
     let media: MediaLoader
     /// The most the card may take across.
     let maxWidth: CGFloat
+    /// Hides it on this Mac (HiddenMedia.swift), for a message that's been sent.
+    var hide: (() -> Void)?
     @State private var picture: NSImage?
     /// This card's own, in the playing video's key: a copy of the message drawn elsewhere (a row
     /// view the conversation's table keeps for reuse, still drawing the message it showed)
@@ -109,8 +111,10 @@ struct LinkPreviewCard: View {
         .accessibilityLabel("Link preview: " + (preview.title ?? preview.siteName ?? preview.link.absoluteString))
     } }
 
-    /// The site's name, and for a video, a button to open it in the browser instead, and one to
+    /// The site's name; for a video, a button to open it in the browser instead, and one to
     /// stop it while it plays: here, not over the player, whose own controls are in its corners.
+    /// Last, the card's ×, which hides it here, as Element's does (Show Link Preview, in the
+    /// message's menu, brings it back).
     private var header: some View {
         HStack(spacing: 6) {
             if let site = preview.siteName {
@@ -119,8 +123,8 @@ struct LinkPreviewCard: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
+            Spacer(minLength: 4)
             if preview.video != nil {
-                Spacer(minLength: 4)
                 if isPlaying {
                     Button { playing.key = nil } label: {
                         Label("Stop", systemImage: "stop.circle")
@@ -140,6 +144,17 @@ struct LinkPreviewCard: View {
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
                 .help("Open in Browser")
+            }
+            if let hide {
+                Button(action: hide) {
+                    Label("Hide Preview", systemImage: "xmark")
+                        .labelStyle(.iconOnly)
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.tertiary)
+                .help("Hide Preview")
+                .accessibilityLabel("Hide the link preview")
             }
         }
     }

@@ -273,6 +273,8 @@ final class RoomTimeline {
     var dueReminders: Set<String> = []
     /// Messages whose pictures are hidden on this Mac, by event ID (HiddenMedia.swift).
     var hiddenMedia: Set<String> = []
+    /// Its messages whose link preview is hidden on this Mac, by event ID (HiddenMedia.swift).
+    var hiddenPreviews: Set<String> = []
     /// The room's pinned messages, by event ID, in the order they were pinned (oldest first).
     private(set) var pinnedEventIDs: [String] = []
     /// What this account may do to messages here.
@@ -926,6 +928,8 @@ final class RoomTimeline {
     /// Hides a message's picture on this Mac, or shows it again, by its event ID: in every view
     /// of the room (HiddenMedia.swift).
     @PerceptionIgnored var setMediaHidden: (_ isHidden: Bool, _ eventID: String) -> Void = { _, _ in }
+    /// Hides a message's link preview on this Mac, or shows it again.
+    @PerceptionIgnored var setPreviewHidden: (_ isHidden: Bool, _ eventID: String) -> Void = { _, _ in }
 
     /// A hidden picture's message deleted: nothing is left to hide, or to show again from its menu
     /// (which a deleted message hasn't), so it's no longer kept as hidden (HiddenMedia.swift).
