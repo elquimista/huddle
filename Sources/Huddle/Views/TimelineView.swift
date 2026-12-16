@@ -917,7 +917,6 @@ struct TimelineView: View {
             .environment(\.ircNameWidth, nameWidth)
             .environment(\.messageHover, hoverState)
             .environment(\.messageOpenings, timeline.openings)
-            .environment(\.receiptPlacement, tableBox.controller.receiptPlacement)
             // The table keeps the place itself as pictures take their size.
             .environment(\.readingPlace, nil))
     }
@@ -3166,6 +3165,8 @@ private struct MessageView: View {
     @Environment(\.messageOpenings) private var openings
     /// In the conversation's table, which draws the read receipts over its rows (`ReceiptPlacement`).
     @Environment(\.receiptPlacement) private var receiptPlacement
+    /// The layout the row was last drawn in, for its receipts to check before they say where they are.
+    @State private var drawnLayout = DrawnLayout()
     private var opened: MessageOpenings.Row { openings.row(rowID) }
     /// Its spoilers clicked to show, by number.
     private var shownSpoilers: Set<Int> { opened.spoilers }
@@ -3228,15 +3229,22 @@ private struct MessageView: View {
         if let receiptPlacement {
             ReceiptView(message: message, media: media, space: receipts)
                 .hidden()
-                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(ConversationCell.space)) }) { [rowID] frame in
-                    receiptPlacement.place(rowID, frame)
-                }
+                // Where they went, as each layout works it out, for the table to draw them there;
+                // only while the row is drawn in the layout these were laid out in. Switched from
+                // Bubbles to Modern, say, the Bubbles ones can be worked out once more after the
+                // Modern ones, and would put them back beside the bubble.
+                .onGeometryChange(for: CGRect.self, of: { [rowID, layout, drawnLayout] proxy in
+                    let frame = proxy.frame(in: .named(ConversationCell.space))
+                    if drawnLayout.layout == layout { receiptPlacement.note(rowID, frame) }
+                    return frame
+                }) { _ in }
         } else {
             ReceiptView(message: message, media: media, space: receipts)
         }
     }
 
     var body: some View {
+        let _ = drawnLayout.layout = layout
         Group {
             switch layout {
             case .modern: modernRow
@@ -4510,6 +4518,13 @@ private struct ReceiptsLayer: View {
 @MainActor
 private final class ReadCheck {
     var isPending = false
+}
+
+/// The layout a message's row was last drawn in (`MessageView.drawnLayout`): noted as it's drawn,
+/// not watched, so noting it draws nothing again. Written as the row is drawn and read in its
+/// layout, both on the main thread.
+private final class DrawnLayout: @unchecked Sendable {
+    var layout: MessageLayout?
 }
 
 /// Notes when the user last scrolled (wheel or trackpad, the scroller, paging keys), to
