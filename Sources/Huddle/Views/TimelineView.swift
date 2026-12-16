@@ -3638,18 +3638,20 @@ private struct MessageView: View {
                         bubbleBody
                             .alignmentGuide(.bubbleFoot) { $0[.bottom] }
                             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(Self.bubbleRowSpace)) }) { bubbleFrame = $0 }
-                            // Read receipts and ticks beside the bubble's foot, on its open side:
+                            // Read receipts and ticks beside the last bubble, on its open side, level
+                            // with its last line (a picture's caption's, not the picture's edge):
                             // taking no room, they move from message to message without
                             // shifting anything.
-                            .overlay(alignment: message.isOwn ? .bottomLeading : .bottomTrailing) {
+                            .overlay(alignment: Alignment(horizontal: message.isOwn ? .lastBubbleLeading : .lastBubbleTrailing,
+                                                          vertical: .receiptLine)) {
                                 receiptMarks()
                                     .fixedSize()
                                     .onGeometryChange(for: CGFloat.self, of: \.size.width) { receiptsWidth = $0 }
                                     // Just outside the bubble's edge, either side. (From the
                                     // width: a guide set first would move the other.)
-                                    .alignmentGuide(.leading) { $0.width + 6 }
-                                    .alignmentGuide(.trailing) { _ in -6 }
-                                    .padding(.bottom, 1)
+                                    .alignmentGuide(.lastBubbleLeading) { $0.width + 6 }
+                                    .alignmentGuide(.lastBubbleTrailing) { _ in -6 }
+                                    .alignmentGuide(.receiptLine) { $0[VerticalAlignment.center] }
                             }
                             .overlay(alignment: message.isOwn ? .leading : .trailing) {
                                 if showsActions { bubbleActions }
@@ -3799,6 +3801,7 @@ private struct MessageView: View {
                 BubbleShape(isOwn: message.isOwn, joinsAbove: !message.showsHeader, joinsBelow: !message.endsRun)
                     .fill(message.isOwn ? Bubble.own : onContentBackground ? Bubble.othersOnContent : Bubble.others)
             }
+            .receiptsBeside()
             .help(message.date.formatted(date: .abbreviated, time: .shortened))
     }
 
