@@ -30,90 +30,10 @@ struct HuddleApp: App {
                 Button("Check for Updates…") { updater.checkForUpdates() }
                     .disabled(!updater.canCheck)
             }
-            CommandGroup(replacing: .newItem) {
-                let account = store.selected
-                Button("New Message…") { account?.sheet = .newMessage }
-                    .keyboardShortcut("n", modifiers: .command)
-                    .disabled(account == nil || account?.sheet != nil)
-                Button("New Room…") {
-                    // In the space whose rooms are showing, where that's allowed.
-                    let space = account?.browsingSpaceID ?? account?.selectedSpaceID
-                    account?.sheet = .newRoom(inSpace: space)
-                }
-                .keyboardShortcut("n", modifiers: [.command, .option])
-                .disabled(account == nil || account?.sheet != nil)
-                Button("New Space…") { account?.sheet = .newSpace }
-                    .disabled(account == nil || account?.sheet != nil)
-                Button("New Section…") { account?.asksForNewSection = true }
-                    .disabled(account == nil || account?.sheet != nil)
-            }
-            CommandGroup(after: .pasteboard) {
-                let account = store.selected
-                let canSearch = account?.selectedRoomID != nil && account?.browsingSpaceID == nil
-                Divider()
-                Menu("Find") {
-                    Button("Find…") { account?.showSearch(scope: .room) }
-                        .keyboardShortcut("f", modifiers: .command)
-                        .disabled(!canSearch)
-                    Button("Find in All Rooms…") { account?.showSearch(scope: .all) }
-                        .keyboardShortcut("f", modifiers: [.command, .shift])
-                        .disabled(!canSearch)
-                    Divider()
-                    Button("Find Next") { account?.showSearchResult(after: 1) }
-                        .keyboardShortcut("g", modifiers: .command)
-                        .disabled(!canSearch)
-                    Button("Find Previous") { account?.showSearchResult(after: -1) }
-                        .keyboardShortcut("g", modifiers: [.command, .shift])
-                        .disabled(!canSearch)
-                }
-            }
+            CommandGroup(replacing: .newItem) { NewItemCommands(store: store) }
+            CommandGroup(after: .pasteboard) { FindCommands(store: store) }
             // Format: Markdown in the message field, from its menu or its keys.
-            CommandGroup(replacing: .textFormatting) {
-                let format = ComposerFormat.shared
-                // Markdown turned off (Settings ▸ Composing), there's nothing for them to put in.
-                let off = !format.isComposing || store.selected?.usesMarkdown == false
-                Button("Bold") { format.apply(.bold) }
-                    .keyboardShortcut("b", modifiers: .command)
-                    .disabled(off)
-                // ⌘I is Room Info's, except while writing. (An item of its own each way: one
-                // made without a shortcut isn't given one later.)
-                if off {
-                    Button("Italic") {}.disabled(true)
-                } else {
-                    Button("Italic") { format.apply(.italic) }
-                        .keyboardShortcut("i", modifiers: .command)
-                }
-                Button("Strikethrough") { format.apply(.strikethrough) }
-                    .keyboardShortcut("x", modifiers: [.command, .shift])
-                    .disabled(off)
-                Button("Spoiler") { format.apply(.spoiler) }
-                    .disabled(off)
-                Button("Code") { format.apply(.code) }
-                    .keyboardShortcut("e", modifiers: .command)
-                    .disabled(off)
-                // Slack's key.
-                Button("Code Block") { format.apply(.codeBlock) }
-                    .keyboardShortcut("c", modifiers: [.command, .option, .shift])
-                    .disabled(off)
-                Divider()
-                Button("Add Link") { format.apply(.link) }
-                    .keyboardShortcut("k", modifiers: [.command, .shift])
-                    .disabled(off)
-                Divider()
-                // Notes' keys for these.
-                Button("Heading") { format.apply(.heading) }
-                    .keyboardShortcut("h", modifiers: [.command, .shift])
-                    .disabled(off)
-                Button("Quote") { format.apply(.quote) }
-                    .keyboardShortcut("'", modifiers: .command)
-                    .disabled(off)
-                Button("Bulleted List") { format.apply(.bulletedList) }
-                    .keyboardShortcut("7", modifiers: [.command, .shift])
-                    .disabled(off)
-                Button("Numbered List") { format.apply(.numberedList) }
-                    .keyboardShortcut("9", modifiers: [.command, .shift])
-                    .disabled(off)
-            }
+            CommandGroup(replacing: .textFormatting) { FormatCommands(store: store) }
             // View ▸ Show/Hide Sidebar (⌃⌘S).
             SidebarCommands()
             // Window ▸ Huddle (⌘0): the window back after closing it.
@@ -132,148 +52,17 @@ struct HuddleApp: App {
                         .keyboardShortcut("u", modifiers: [.command, .option])
                     RoomFilterToggle(filter: .mentions, title: "Show Only Mentions")
                     // Element's, for the account showing, kept with it.
-                    SectionSwitches(account: store.selected)
+                    SelectedSectionSwitches(store: store)
                     RoomSortPicker()
                 }
                 // Moving around: rooms, spaces, and the way back. Paused while something is over the
                 // conversation, which has keys of its own.
-                CommandMenu("Go") {
-                    let account = store.selected
-                    let paused = store.navigationPaused
-                    let history = RoomHistory.shared
-                    Button("Go to Room…") { store.isGoingToRoom.toggle() }
-                        .keyboardShortcut("k", modifiers: .command)
-                        .disabled(store.accounts.isEmpty || (paused && !store.isGoingToRoom))
-                    // The messages you asked to be reminded of (Remind Me About This).
-                    Button("Reminders…") { account?.sheet = .reminders }
-                        .keyboardShortcut("l", modifiers: [.command, .shift])
-                        .disabled(account == nil || account?.sheet != nil || paused)
-                    // The open room's history, from a day: as Calendar goes to one (and with its keys).
-                    Button("Go to Date…") {
-                        if let roomID = account?.selectedRoomID { account?.sheet = .goToDate(roomID: roomID) }
-                    }
-                    .keyboardShortcut("t", modifiers: [.command, .shift])
-                    // Not for an invitation: its history is the room's, once joined.
-                    .disabled(account?.selectedRoomID == nil || account?.sheet != nil || paused
-                              || account?.allRooms.first { $0.id == account?.selectedRoomID }?.isInvite == true)
-                    Divider()
-                    Button("Back") { history.go(-1) }
-                        .keyboardShortcut("[", modifiers: .command)
-                        .disabled(!history.canGoBack || paused)
-                    Button("Forward") { history.go(1) }
-                        .keyboardShortcut("]", modifiers: .command)
-                        .disabled(!history.canGoForward || paused)
-                    Divider()
-                    // As Element goes from room to room.
-                    Button("Next Room") { account?.showRoom(step: 1) }
-                        .keyboardShortcut(.downArrow, modifiers: .option)
-                        .disabled(account == nil || paused)
-                    Button("Previous Room") { account?.showRoom(step: -1) }
-                        .keyboardShortcut(.upArrow, modifiers: .option)
-                        .disabled(account == nil || paused)
-                    Button("Next Unread Room") { account?.showRoom(step: 1, unreadOnly: true) }
-                        .keyboardShortcut(.downArrow, modifiers: [.command, .option])
-                        .disabled(!(account?.hasUnreadRooms ?? false) || paused)
-                    Button("Previous Unread Room") { account?.showRoom(step: -1, unreadOnly: true) }
-                        .keyboardShortcut(.upArrow, modifiers: [.command, .option])
-                        .disabled(!(account?.hasUnreadRooms ?? false) || paused)
-                    if let account {
-                        Divider()
-                        // Home and the account's spaces, as the rail has them: ⌘1 to ⌘9 (RailShortcut).
-                        Toggle("Home", isOn: Binding(get: { account.selectedSpaceID == nil },
-                                                     set: { _ in account.choose(inRail: .home) }))
-                            .keyboardShortcut(RailShortcut.home)
-                            .disabled(paused)
-                        ForEach(Array(account.spaces.enumerated()), id: \.element.roomId) { index, space in
-                            Toggle(space.shownName, isOn: Binding(
-                                get: { account.selectedSpaceID == space.roomId },
-                                set: { _ in account.choose(inRail: .space(space.roomId)) }))
-                                .keyboardShortcut(RailShortcut.space(at: index))
-                                .disabled(paused)
-                        }
-                    }
-                }
+                CommandMenu("Go") { GoCommands(store: store) }
                 CommandMenu("Account") {
                     AccountCommands(store: store)
                 }
             }
-            CommandMenu("Room") {
-                let account = store.selected
-                let roomID = account?.selectedRoomID
-                let toggleInfo = {
-                    if let account, let roomID {
-                        account.sidePanels[roomID] = account.sidePanels[roomID] == .info ? nil : .info
-                    }
-                }
-                // While writing, ⌘I is Italic (Format).
-                if ComposerFormat.shared.isComposing {
-                    Button("Room Info", action: toggleInfo)
-                        .disabled(roomID == nil || account?.browsingSpaceID != nil)
-                } else {
-                    Button("Room Info", action: toggleInfo)
-                        .keyboardShortcut("i", modifiers: .command)
-                        .disabled(roomID == nil || account?.browsingSpaceID != nil)
-                }
-                Button("Media and Files") {
-                    if let account, let roomID {
-                        account.sidePanels[roomID] = account.sidePanels[roomID] == .media ? nil : .media
-                    }
-                }
-                .disabled(roomID == nil || account?.browsingSpaceID != nil)
-                Button("Pinned Messages") {
-                    if let account, let roomID {
-                        account.sidePanels[roomID] = account.sidePanels[roomID] == .pinned ? nil : .pinned
-                    }
-                }
-                .keyboardShortcut("p", modifiers: [.command, .shift])
-                .disabled(roomID == nil || account?.browsingSpaceID != nil)
-                let hasPins = roomID.flatMap { account?.timeline(for: $0)?.pinnedEventIDs.isEmpty == false } ?? false
-                let bannerHidden = roomID.map { account?.hiddenPinBanners.contains($0) ?? false } ?? false
-                Button(bannerHidden ? "Show Pinned Banner" : "Hide Pinned Banner") {
-                    guard let account, let roomID else { return }
-                    if bannerHidden { account.hiddenPinBanners.remove(roomID) } else { account.hiddenPinBanners.insert(roomID) }
-                }
-                .disabled(roomID == nil || account?.browsingSpaceID != nil || !hasPins)
-                // Into the room's own composer, as its microphone button does.
-                let voice = VoiceRecorder.shared
-                let isRecording = roomID.map { voice.key == $0 } ?? false
-                Button(isRecording ? "Stop Recording" : "Record Voice Message") {
-                    guard let roomID else { return }
-                    Task { isRecording ? await voice.stop(roomID) : await voice.start(key: roomID) }
-                }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(roomID == nil || account?.browsingSpaceID != nil
-                          || roomID.map { voice.recordings[$0] != nil } ?? false)
-                // What's written in the room's composer (or its thread's, if that was the one in
-                // use), to send later; and what's waiting to.
-                Button("Schedule Message…") {
-                    guard let account, let roomID else { return }
-                    let last = account.lastComposer
-                    account.scheduleRequest = last.map { $0 == roomID || $0.hasPrefix(roomID + "|") } == true ? last : roomID
-                }
-                .disabled(roomID == nil || account?.browsingSpaceID != nil || account?.sheet != nil)
-                Button("Scheduled Messages…") { account?.sheet = .scheduled }
-                    .disabled(account == nil || account?.sheet != nil)
-                Divider()
-                let unread = roomID.map { account?.isUnread($0) ?? false } ?? false
-                Button(unread ? "Mark as Read" : "Mark as Unread") {
-                    if let account, let roomID { account.setRoom(roomID, unread: !unread) }
-                }
-                .keyboardShortcut("u", modifiers: [.command, .shift])
-                .disabled(roomID == nil)
-                Button("Mark All as Read") { account?.markAllRead() }
-                    .disabled(!(account?.hasUnreadRooms ?? false))
-                Divider()
-                // The open room's, as its menu in the list has them.
-                let place = roomID.flatMap { id in account?.allRooms.first { $0.id == id } }.map { account?.place(of: $0) }
-                ForEach([("Favourite", SectionPlace.favourites), ("Low Priority", .lowPriority)], id: \.0) { title, target in
-                    Toggle(title, isOn: Binding(get: { place == target }, set: { isOn in
-                        guard let account, let roomID else { return }
-                        FailureAlert.run("Couldn’t Move the Room") { try await account.move(roomID, to: isOn ? target : .usual) }
-                    }))
-                    .disabled(roomID == nil || account?.browsingSpaceID != nil)
-                }
-            }
+            CommandMenu("Room") { RoomCommands(store: store) }
         }
 
         Settings {
@@ -417,6 +206,260 @@ struct MainView: View {
             Text("You’ll stop getting its messages, and may need an invitation to come back.")
         }
         .detailTitlebarSeparatorHidden()
+    }
+}
+
+// The menus' items, each a view of its own: what they read of the account showing (its room,
+// its sheet, its rooms) is followed by the menu alone. Read in the scene's body, every change to
+// it (another account, another room, a room's news) made SwiftUI update the whole window.
+
+private struct NewItemCommands: View {
+    let store: AccountStore
+
+    var body: some View {
+        let account = store.selected
+        Button("New Message…") { account?.sheet = .newMessage }
+            .keyboardShortcut("n", modifiers: .command)
+            .disabled(account == nil || account?.sheet != nil)
+        Button("New Room…") {
+            // In the space whose rooms are showing, where that's allowed.
+            let space = account?.browsingSpaceID ?? account?.selectedSpaceID
+            account?.sheet = .newRoom(inSpace: space)
+        }
+        .keyboardShortcut("n", modifiers: [.command, .option])
+        .disabled(account == nil || account?.sheet != nil)
+        Button("New Space…") { account?.sheet = .newSpace }
+            .disabled(account == nil || account?.sheet != nil)
+        Button("New Section…") { account?.asksForNewSection = true }
+            .disabled(account == nil || account?.sheet != nil)
+    }
+}
+
+private struct FindCommands: View {
+    let store: AccountStore
+
+    var body: some View {
+        let account = store.selected
+        let canSearch = account?.selectedRoomID != nil && account?.browsingSpaceID == nil
+        Divider()
+        Menu("Find") {
+            Button("Find…") { account?.showSearch(scope: .room) }
+                .keyboardShortcut("f", modifiers: .command)
+                .disabled(!canSearch)
+            Button("Find in All Rooms…") { account?.showSearch(scope: .all) }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+                .disabled(!canSearch)
+            Divider()
+            Button("Find Next") { account?.showSearchResult(after: 1) }
+                .keyboardShortcut("g", modifiers: .command)
+                .disabled(!canSearch)
+            Button("Find Previous") { account?.showSearchResult(after: -1) }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(!canSearch)
+        }
+    }
+}
+
+private struct FormatCommands: View {
+    let store: AccountStore
+
+    var body: some View {
+        let format = ComposerFormat.shared
+        // Markdown turned off (Settings ▸ Composing), there's nothing for them to put in.
+        let off = !format.isComposing || store.selected?.usesMarkdown == false
+        Button("Bold") { format.apply(.bold) }
+            .keyboardShortcut("b", modifiers: .command)
+            .disabled(off)
+        // ⌘I is Room Info's, except while writing. (An item of its own each way: one
+        // made without a shortcut isn't given one later.)
+        if off {
+            Button("Italic") {}.disabled(true)
+        } else {
+            Button("Italic") { format.apply(.italic) }
+                .keyboardShortcut("i", modifiers: .command)
+        }
+        Button("Strikethrough") { format.apply(.strikethrough) }
+            .keyboardShortcut("x", modifiers: [.command, .shift])
+            .disabled(off)
+        Button("Spoiler") { format.apply(.spoiler) }
+            .disabled(off)
+        Button("Code") { format.apply(.code) }
+            .keyboardShortcut("e", modifiers: .command)
+            .disabled(off)
+        // Slack's key.
+        Button("Code Block") { format.apply(.codeBlock) }
+            .keyboardShortcut("c", modifiers: [.command, .option, .shift])
+            .disabled(off)
+        Divider()
+        Button("Add Link") { format.apply(.link) }
+            .keyboardShortcut("k", modifiers: [.command, .shift])
+            .disabled(off)
+        Divider()
+        // Notes' keys for these.
+        Button("Heading") { format.apply(.heading) }
+            .keyboardShortcut("h", modifiers: [.command, .shift])
+            .disabled(off)
+        Button("Quote") { format.apply(.quote) }
+            .keyboardShortcut("'", modifiers: .command)
+            .disabled(off)
+        Button("Bulleted List") { format.apply(.bulletedList) }
+            .keyboardShortcut("7", modifiers: [.command, .shift])
+            .disabled(off)
+        Button("Numbered List") { format.apply(.numberedList) }
+            .keyboardShortcut("9", modifiers: [.command, .shift])
+            .disabled(off)
+    }
+}
+
+/// Element's section switches, for the account showing.
+private struct SelectedSectionSwitches: View {
+    let store: AccountStore
+
+    var body: some View {
+        SectionSwitches(account: store.selected)
+    }
+}
+
+private struct GoCommands: View {
+    let store: AccountStore
+
+    var body: some View {
+        let account = store.selected
+        let paused = store.navigationPaused
+        let history = RoomHistory.shared
+        Button("Go to Room…") { store.isGoingToRoom.toggle() }
+            .keyboardShortcut("k", modifiers: .command)
+            .disabled(store.accounts.isEmpty || (paused && !store.isGoingToRoom))
+        // The messages you asked to be reminded of (Remind Me About This).
+        Button("Reminders…") { account?.sheet = .reminders }
+            .keyboardShortcut("l", modifiers: [.command, .shift])
+            .disabled(account == nil || account?.sheet != nil || paused)
+        // The open room's history, from a day: as Calendar goes to one (and with its keys).
+        Button("Go to Date…") {
+            if let roomID = account?.selectedRoomID { account?.sheet = .goToDate(roomID: roomID) }
+        }
+        .keyboardShortcut("t", modifiers: [.command, .shift])
+        // Not for an invitation: its history is the room's, once joined.
+        .disabled(account?.selectedRoomID == nil || account?.sheet != nil || paused
+                  || account?.allRooms.first { $0.id == account?.selectedRoomID }?.isInvite == true)
+        Divider()
+        Button("Back") { history.go(-1) }
+            .keyboardShortcut("[", modifiers: .command)
+            .disabled(!history.canGoBack || paused)
+        Button("Forward") { history.go(1) }
+            .keyboardShortcut("]", modifiers: .command)
+            .disabled(!history.canGoForward || paused)
+        Divider()
+        // As Element goes from room to room.
+        Button("Next Room") { account?.showRoom(step: 1) }
+            .keyboardShortcut(.downArrow, modifiers: .option)
+            .disabled(account == nil || paused)
+        Button("Previous Room") { account?.showRoom(step: -1) }
+            .keyboardShortcut(.upArrow, modifiers: .option)
+            .disabled(account == nil || paused)
+        Button("Next Unread Room") { account?.showRoom(step: 1, unreadOnly: true) }
+            .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+            .disabled(!(account?.hasUnreadRooms ?? false) || paused)
+        Button("Previous Unread Room") { account?.showRoom(step: -1, unreadOnly: true) }
+            .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+            .disabled(!(account?.hasUnreadRooms ?? false) || paused)
+        if let account {
+            Divider()
+            // Home and the account's spaces, as the rail has them: ⌘1 to ⌘9 (RailShortcut).
+            Toggle("Home", isOn: Binding(get: { account.selectedSpaceID == nil },
+                                         set: { _ in account.choose(inRail: .home) }))
+                .keyboardShortcut(RailShortcut.home)
+                .disabled(paused)
+            ForEach(Array(account.spaces.enumerated()), id: \.element.roomId) { index, space in
+                Toggle(space.shownName, isOn: Binding(
+                    get: { account.selectedSpaceID == space.roomId },
+                    set: { _ in account.choose(inRail: .space(space.roomId)) }))
+                    .keyboardShortcut(RailShortcut.space(at: index))
+                    .disabled(paused)
+            }
+        }
+    }
+}
+
+private struct RoomCommands: View {
+    let store: AccountStore
+
+    var body: some View {
+        let account = store.selected
+        let roomID = account?.selectedRoomID
+        let toggleInfo = {
+            if let account, let roomID {
+                account.sidePanels[roomID] = account.sidePanels[roomID] == .info ? nil : .info
+            }
+        }
+        // While writing, ⌘I is Italic (Format).
+        if ComposerFormat.shared.isComposing {
+            Button("Room Info", action: toggleInfo)
+                .disabled(roomID == nil || account?.browsingSpaceID != nil)
+        } else {
+            Button("Room Info", action: toggleInfo)
+                .keyboardShortcut("i", modifiers: .command)
+                .disabled(roomID == nil || account?.browsingSpaceID != nil)
+        }
+        Button("Media and Files") {
+            if let account, let roomID {
+                account.sidePanels[roomID] = account.sidePanels[roomID] == .media ? nil : .media
+            }
+        }
+        .disabled(roomID == nil || account?.browsingSpaceID != nil)
+        Button("Pinned Messages") {
+            if let account, let roomID {
+                account.sidePanels[roomID] = account.sidePanels[roomID] == .pinned ? nil : .pinned
+            }
+        }
+        .keyboardShortcut("p", modifiers: [.command, .shift])
+        .disabled(roomID == nil || account?.browsingSpaceID != nil)
+        let hasPins = roomID.flatMap { account?.timeline(for: $0)?.pinnedEventIDs.isEmpty == false } ?? false
+        let bannerHidden = roomID.map { account?.hiddenPinBanners.contains($0) ?? false } ?? false
+        Button(bannerHidden ? "Show Pinned Banner" : "Hide Pinned Banner") {
+            guard let account, let roomID else { return }
+            if bannerHidden { account.hiddenPinBanners.remove(roomID) } else { account.hiddenPinBanners.insert(roomID) }
+        }
+        .disabled(roomID == nil || account?.browsingSpaceID != nil || !hasPins)
+        // Into the room's own composer, as its microphone button does.
+        let voice = VoiceRecorder.shared
+        let isRecording = roomID.map { voice.key == $0 } ?? false
+        Button(isRecording ? "Stop Recording" : "Record Voice Message") {
+            guard let roomID else { return }
+            Task { isRecording ? await voice.stop(roomID) : await voice.start(key: roomID) }
+        }
+        .keyboardShortcut("r", modifiers: [.command, .shift])
+        .disabled(roomID == nil || account?.browsingSpaceID != nil
+                  || roomID.map { voice.recordings[$0] != nil } ?? false)
+        // What's written in the room's composer (or its thread's, if that was the one in
+        // use), to send later; and what's waiting to.
+        Button("Schedule Message…") {
+            guard let account, let roomID else { return }
+            let last = account.lastComposer
+            account.scheduleRequest = last.map { $0 == roomID || $0.hasPrefix(roomID + "|") } == true ? last : roomID
+        }
+        .disabled(roomID == nil || account?.browsingSpaceID != nil || account?.sheet != nil)
+        Button("Scheduled Messages…") { account?.sheet = .scheduled }
+            .disabled(account == nil || account?.sheet != nil)
+        Divider()
+        let unread = roomID.map { account?.isUnread($0) ?? false } ?? false
+        Button(unread ? "Mark as Read" : "Mark as Unread") {
+            if let account, let roomID { account.setRoom(roomID, unread: !unread) }
+        }
+        .keyboardShortcut("u", modifiers: [.command, .shift])
+        .disabled(roomID == nil)
+        Button("Mark All as Read") { account?.markAllRead() }
+            .disabled(!(account?.hasUnreadRooms ?? false))
+        Divider()
+        // The open room's, as its menu in the list has them.
+        let place = roomID.flatMap { id in account?.allRooms.first { $0.id == id } }.map { account?.place(of: $0) }
+        ForEach([("Favourite", SectionPlace.favourites), ("Low Priority", .lowPriority)], id: \.0) { title, target in
+            Toggle(title, isOn: Binding(get: { place == target }, set: { isOn in
+                guard let account, let roomID else { return }
+                FailureAlert.run("Couldn’t Move the Room") { try await account.move(roomID, to: isOn ? target : .usual) }
+            }))
+            .disabled(roomID == nil || account?.browsingSpaceID != nil)
+        }
     }
 }
 
