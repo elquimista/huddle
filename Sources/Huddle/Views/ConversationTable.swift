@@ -274,9 +274,10 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     /// A row has laid itself out at this height.
     private func rowReported(_ id: String, height: CGFloat) {
         guard height >= 0, heights[id] != height, let index = indexes[id] else { return }
-        // What the table has for it now: told again at a new width, a row often has the same.
-        let shown = self.height(of: items[index])
-        guard max(1, height) != max(1, shown) else {
+        // Told again at a new width, a row often has the height the table already gives it. The
+        // table's own, not what `height(of:)` would guess now: it may have taken an earlier guess
+        // (the first rows come before the conversation's estimate does).
+        guard max(1, height) != table.rect(ofRow: index).height else {
             heights[id] = height
             earlierHeights[id] = nil
             return
