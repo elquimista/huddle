@@ -204,7 +204,8 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         if Self.traces, abs(newWidth - width) > 0.5 { trace("width \(Int(width)) -> \(Int(newWidth)), keeping \(place)") }
         if newWidth > 0, abs(newWidth - width) > 0.5 {
             // The rows re-wrap: what they said at the old width is a guess at the new one, until
-            // each says again.
+            // each says again. Those already made (in view, and a view's height either side) say
+            // it now, so that none is drawn at a guess.
             if width > 0 {
                 earlierHeights.merge(heights) { new, _ in new }
                 earlierWidth = width
@@ -214,6 +215,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
             column.width = newWidth
             table.frame.size.width = newWidth
             reconfigureAll()
+            measureRowsMade()
             noteAllHeights()
         }
 
@@ -272,9 +274,42 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         return estimate(item, width)
     }
 
+    /// Lays the rows already made out at the table's width, now, and keeps the height each
+    /// comes to, rather than waiting for the window's next layout and the rows' reports: the
+    /// table would be drawn before then at guesses (a line that doesn't re-wrap, guessed as if
+    /// it did), leaving gaps, and the conversation jumping up and back as a panel opened beside
+    /// it. The table is told the heights all at once afterwards (`noteAllHeights`); a row's
+    /// report, coming after, finds it has the height already. One that comes at once, outside
+    /// a SwiftUI update, is only kept too (`isMeasuring`).
+    private func measureRowsMade() {
+        isMeasuring = true
+        defer { isMeasuring = false }
+        table.enumerateAvailableRowViews { view, _ in
+            guard let view = view as? ConversationRowView, let id = view.itemID else { return }
+            view.placeHost()
+            view.laidOut.measured = nil
+            view.host.needsLayout = true
+            view.host.layoutSubtreeIfNeeded()
+            // Inside SwiftUI's update of the conversation (as the table's always is), the row's
+            // report waits until that's over: read what it laid itself out at instead.
+            if let measured = view.laidOut.measured, measured.id == id, heights[id] == nil {
+                heights[id] = measured.height
+                earlierHeights[id] = nil
+            }
+        }
+        if Self.traces { trace("measured \(heights.count) rows made") }
+    }
+
+    private var isMeasuring = false
+
     /// A row has laid itself out at this height.
     private func rowReported(_ id: String, height: CGFloat) {
         guard height >= 0, heights[id] != height, let index = indexes[id] else { return }
+        if isMeasuring {
+            heights[id] = height
+            earlierHeights[id] = nil
+            return
+        }
         // Told again at a new width, a row often has the height the table already gives it. The
         // table's own, not what `height(of:)` would guess now: it may have taken an earlier guess
         // (the first rows come before the conversation's estimate does).
@@ -342,7 +377,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         if view.cell == nil {
             let cell = CellContent()
             view.cell = cell
-            view.host.rootView = AnyView(ConversationCell(cell: cell) { [weak self] id, height in
+            view.host.rootView = AnyView(ConversationCell(cell: cell, laidOut: view.laidOut) { [weak self] id, height in
                 self?.rowReported(id, height: height)
             })
         }
@@ -526,6 +561,8 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     private func receiptPlaced(_ id: String, _ frame: CGRect) {
         guard receiptFrames[id] != frame else { return }
         receiptFrames[id] = frame
+        // Laid out ahead of the table's update (`measureRowsMade`), which refreshes them once done.
+        if isMeasuring { return }
         refreshReceipts(force: true)
     }
 
@@ -534,9 +571,13 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     private func refreshReceipts(force: Bool) {
         guard let receiptsContent, !items.isEmpty else { return }
         let visible = clip.bounds
-        if !force, receiptsPage.contains(visible) { return }
-        let page = NSRect(x: 0, y: visible.minY - visible.height, width: table.bounds.width,
-                          height: visible.height * 3).intersection(table.bounds)
+        if !force, receiptsPage.minY <= visible.minY, receiptsPage.maxY >= visible.maxY { return }
+        // As wide as the rows are laid out for, as their views are (`ConversationRowView.placeHost`),
+        // not the table, which follows a panel's slide: the receipts go by the rows.
+        let bounds = table.bounds
+        let top = max(bounds.minY, visible.minY - visible.height)
+        let bottom = min(bounds.maxY, visible.maxY + visible.height)
+        let page = NSRect(x: 0, y: top, width: width > 0 ? width : bounds.width, height: max(0, bottom - top))
         receiptsPage = page
         receiptsHost.frame = page
         var placed: [PlacedReceipt] = []
@@ -607,6 +648,7 @@ struct ConversationCell: View {
     static let space = "conversation-cell"
 
     let cell: CellContent
+    let laidOut: LaidOutSize
     let reportHeight: (String, CGFloat) -> Void
 
     var body: some View { WithPerceptionTracking {
@@ -625,8 +667,10 @@ struct ConversationCell: View {
                 // the same. And with its width: a row the same height at a new width (a line that
                 // doesn't re-wrap) tells it again, as the table forgets every height when the width
                 // changes and would otherwise keep its guess.
-                .onGeometryChange(for: Measured.self, of: {
-                    Measured(id: id, width: $0.size.width, height: ceil($0.size.height))
+                .onGeometryChange(for: Measured.self, of: { [laidOut] proxy in
+                    let measured = Measured(id: id, width: proxy.size.width, height: ceil(proxy.size.height))
+                    laidOut.measured = measured
+                    return measured
                 }) {
                     reportHeight($0.id, $0.height)
                 }
@@ -703,7 +747,16 @@ final class ReceiptsHostView: NSHostingView<AnyView> {
     }
 }
 
-private struct Measured: Equatable {
+/// The size a cell's row was last laid out at, kept as SwiftUI works it out, for the table to
+/// read straight after laying the row out (`measureRowsMade`): the row's own report of it
+/// (`onGeometryChange`'s action) waits until SwiftUI's update is over, and the table is updated
+/// inside SwiftUI's update of the conversation. Written in layout and read after it, both on
+/// the main thread.
+final class LaidOutSize: @unchecked Sendable {
+    fileprivate var measured: Measured?
+}
+
+fileprivate struct Measured: Equatable {
     let id: String
     let width: CGFloat
     let height: CGFloat
@@ -723,6 +776,8 @@ final class ConversationRowView: NSTableRowView {
     var itemID: String?
     /// What the hosted view shows (`CellContent`), once it has been given its view.
     var cell: CellContent?
+    /// The size its hosted view last laid its row out at.
+    let laidOut = LaidOutSize()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -763,10 +818,16 @@ final class ConversationRowView: NSTableRowView {
         didSet { host.isHidden = isHidden }
     }
 
-    /// Over the row, and the strip above it where its hover bar rides.
-    private func placeHost() {
+    /// Over the row, and the strip above it where its hover bar rides; as wide as the rows are
+    /// laid out for (`ConversationTableController.width`), whatever the row's own width. The
+    /// table stretches its rows to the scroll view, which a panel sliding in or out narrows or
+    /// widens a little at a time, after the conversation has taken its new width all at once:
+    /// following it, every row in view would be laid out again at each step of the slide, and
+    /// lines centred in it (dates, someone changing their name) would drift along with the panel.
+    fileprivate func placeHost() {
         let overhang = ConversationTableController.overhang
-        let place = NSRect(x: frame.minX, y: frame.minY - overhang, width: frame.width, height: frame.height + overhang)
+        let width = controller.map { $0.width > 0 ? $0.width : frame.width } ?? frame.width
+        let place = NSRect(x: frame.minX, y: frame.minY - overhang, width: width, height: frame.height + overhang)
         if host.frame != place { host.frame = place }
     }
 
