@@ -75,9 +75,9 @@ struct TimelineView: View {
     @State private var typeToCompose = TypeToCompose()
     /// Where the rows on screen are; kept out of SwiftUI's state so scrolling doesn't redraw.
     @State private var place = ReadingPlace()
-    /// The AppKit table the conversation is in, with HUDDLE_DEV_TABLE.
+    /// The AppKit table the conversation is in (`ConversationTableSwitch`).
     @State private var tableBox = ConversationTableBox()
-    /// What covers the table's top and foot (the banners, the composer), with HUDDLE_DEV_TABLE.
+    /// What covers the table's top and foot (the banners, the composer).
     @State private var tableInsets = EdgeInsets()
     /// The conversation in an AppKit table rather than SwiftUI's scroll view (`ConversationTableSwitch`).
     private var usesTable: Bool { ConversationTableSwitch.isOn }
@@ -677,7 +677,8 @@ struct TimelineView: View {
     }
 
 
-    /// The conversation: SwiftUI's scroll view, or the AppKit table (HUDDLE_DEV_TABLE).
+    /// The conversation: the AppKit table, or in Huddle Dev with HUDDLE_DEV_SCROLL_VIEW, SwiftUI's
+    /// scroll view as it was.
     @ViewBuilder private func conversation(_ proxy: ScrollViewProxy) -> some View {
         if usesTable {
             tableConversation(proxy)
@@ -4696,7 +4697,7 @@ private final class JumpCounter {
     }
 }
 
-/// The AppKit table the conversation is in (HUDDLE_DEV_TABLE), handed what to show as the
+/// The AppKit table the conversation is in, handed what to show as the
 /// timeline changes.
 private struct ConversationTableHost: NSViewRepresentable {
     let controller: ConversationTableController

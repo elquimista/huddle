@@ -51,8 +51,9 @@ import Foundation
 ///                        tests then needn't touch
 ///   HUDDLE_DEV_DOWNLOAD_TO   a folder each file shown in a conversation is downloaded into, as Save File As would
 ///   HUDDLE_DEV_FREE_SCROLL   treat scrolling done through accessibility as the user's, so tests can scroll up
-///   HUDDLE_DEV_TABLE     the conversation in an AppKit table (ConversationTableController) instead of
-///                        SwiftUI's scroll view, to compare the two
+///   HUDDLE_DEV_SCROLL_VIEW   the conversation in SwiftUI's scroll view, as it was, instead of the
+///                        AppKit table (ConversationTableController), to compare the two
+///   HUDDLE_DEV_TABLE     "trace": what the conversation's table does to keep the place, to the log
 ///   HUDDLE_DEV_WHEEL     scroll the conversation when asked from outside, as a trackpad would: the
 ///                        "app.huddle.dev.wheel" distributed notification, its object "points,events,ms"
 ///                        (points per event, up toward older messages when positive). Scroll events posted
@@ -485,8 +486,9 @@ enum DevHooks {
 
     static let freeScroll = AppEnvironment.isDev && ProcessInfo.processInfo.environment["HUDDLE_DEV_FREE_SCROLL"] != nil
 
-    /// The conversation in an AppKit table rather than SwiftUI's scroll view (HUDDLE_DEV_TABLE).
-    static let tableTimeline = AppEnvironment.isDev && ProcessInfo.processInfo.environment["HUDDLE_DEV_TABLE"] != nil
+    /// The conversation in SwiftUI's scroll view, as it was, rather than the AppKit table
+    /// (HUDDLE_DEV_SCROLL_VIEW).
+    static let scrollViewTimeline = AppEnvironment.isDev && ProcessInfo.processInfo.environment["HUDDLE_DEV_SCROLL_VIEW"] != nil
 
     /// How many rows of history a room's timeline loads as it opens, for measuring how it copes
     /// with a long one (HUDDLE_DEV_PERF times each rebuild of its rows).

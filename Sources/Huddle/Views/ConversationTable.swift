@@ -24,17 +24,12 @@ enum ConversationItem: Equatable, Identifiable {
     }
 }
 
-/// Whether conversations are shown in the AppKit table (`ConversationTableController`) rather
-/// than SwiftUI's scroll view, for trying it before it's the default. Read once, at launch:
-///
-///     defaults write app.huddle.Huddle conversationTable -bool true
-///     defaults delete app.huddle.Huddle conversationTable
-///
-/// In Huddle Dev, HUDDLE_DEV_TABLE turns it on as well.
+/// Whether conversations are shown in the AppKit table (`ConversationTableController`): always,
+/// but in Huddle Dev with HUDDLE_DEV_SCROLL_VIEW, which shows SwiftUI's scroll view as before,
+/// to compare the two.
 @MainActor
 enum ConversationTableSwitch {
-    static let key = "conversationTable"
-    static let isOn = DevHooks.tableTimeline || UserDefaults.standard.bool(forKey: key)
+    static let isOn = !DevHooks.scrollViewTimeline
 }
 
 /// Where the end of the conversation is: in view, within a few points of it (the reader's nudge,
@@ -53,8 +48,8 @@ enum ConversationEnd: Equatable { case atEnd, nearEnd, away }
 /// prepares a view's height above and below it): putting the row being read back in place hides
 /// the difference.
 ///
-/// For now only where it's asked for (`ConversationTableSwitch`), to compare with the SwiftUI
-/// scroll view.
+/// Every conversation's, room or thread; Huddle Dev can still show SwiftUI's scroll view
+/// (`ConversationTableSwitch`).
 @MainActor
 final class ConversationTableController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     let scrollView = NSScrollView()
