@@ -275,6 +275,13 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     /// A row has laid itself out at this height.
     private func rowReported(_ id: String, height: CGFloat) {
         guard height >= 0, heights[id] != height, let index = indexes[id] else { return }
+        // What the table has for it now: told again at a new width, a row often has the same.
+        let shown = self.height(of: items[index])
+        guard max(1, height) != max(1, shown) else {
+            heights[id] = height
+            earlierHeights[id] = nil
+            return
+        }
         let place = currentPlace()
         heights[id] = height
         earlierHeights[id] = nil
@@ -613,11 +620,21 @@ struct ConversationCell: View {
                 .id(id)
                 .fixedSize(horizontal: false, vertical: true)
                 .coordinateSpace(name: Self.space)
-                // With the item's ID: a cell reused for another item of the same height tells it all the same.
-                .onGeometryChange(for: Measured.self, of: { Measured(id: id, height: ceil($0.size.height)) }) {
+                // With the item's ID: a cell reused for another item of the same height tells it all
+                // the same. And with its width: a row the same height at a new width (a line that
+                // doesn't re-wrap) tells it again, as the table forgets every height when the width
+                // changes and would otherwise keep its guess.
+                .onGeometryChange(for: Measured.self, of: {
+                    Measured(id: id, width: $0.size.width, height: ceil($0.size.height))
+                }) {
                     reportHeight($0.id, $0.height)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                // The cell's size, whatever the row's, and the row at its top leading corner, as in
+                // a scroll view's stack: a row wider than the table (a picture as wide as the IRC
+                // layout's room for it, which is 8 points too generous) runs off the right edge,
+                // into the receipts' gutter. Without the minimums the frame grows to the row, and
+                // the hosting view centers it, a few points left of the rest.
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
                 .padding(.top, ConversationTableController.overhang)
         }
     } }
@@ -687,6 +704,7 @@ final class ReceiptsHostView: NSHostingView<AnyView> {
 
 private struct Measured: Equatable {
     let id: String
+    let width: CGFloat
     let height: CGFloat
 }
 
