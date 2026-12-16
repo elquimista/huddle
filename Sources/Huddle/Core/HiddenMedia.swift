@@ -7,11 +7,27 @@ import Foundation
 /// not the account), they're kept on this Mac only, by room and message, so a hidden picture
 /// stays hidden across launches, in the room's conversation, its threads, its pinned messages
 /// and its media list alike, and through edits of its message (the original's event ID stays).
+///
+/// Messages' link previews hidden on this Mac are kept here too (`previews`), as Element keeps its
+/// own (closed with a preview's ×, on that device).
 struct HiddenMedia: Codable, Equatable, Sendable {
     /// Each room's hidden messages, by event ID.
     private(set) var rooms: [String: Set<String>] = [:]
+    /// Each room's messages whose link preview is hidden, by event ID.
+    private(set) var previews: [String: Set<String>] = [:]
 
-    var isEmpty: Bool { rooms.isEmpty }
+    var isEmpty: Bool { rooms.isEmpty && previews.isEmpty }
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey { case rooms, previews }
+
+    /// Either kept or not: a file from before previews were hidden has only pictures.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        rooms = try container.decodeIfPresent([String: Set<String>].self, forKey: .rooms) ?? [:]
+        previews = try container.decodeIfPresent([String: Set<String>].self, forKey: .previews) ?? [:]
+    }
 
     func contains(_ eventID: String, inRoom roomID: String) -> Bool {
         rooms[roomID]?.contains(eventID) == true
@@ -25,10 +41,26 @@ struct HiddenMedia: Codable, Equatable, Sendable {
     /// Hides a message's picture, or shows it again; true if that changed anything.
     @discardableResult
     mutating func set(_ isHidden: Bool, _ eventID: String, inRoom roomID: String) -> Bool {
-        var events = rooms[roomID] ?? []
+        Self.set(isHidden, eventID, inRoom: roomID, in: &rooms)
+    }
+
+    /// A room's messages whose link preview is hidden.
+    func previewEvents(inRoom roomID: String) -> Set<String> {
+        previews[roomID] ?? []
+    }
+
+    /// Hides a message's link preview, or shows it again; true if that changed anything.
+    @discardableResult
+    mutating func setPreview(_ isHidden: Bool, _ eventID: String, inRoom roomID: String) -> Bool {
+        Self.set(isHidden, eventID, inRoom: roomID, in: &previews)
+    }
+
+    private static func set(_ isHidden: Bool, _ eventID: String, inRoom roomID: String,
+                            in kept: inout [String: Set<String>]) -> Bool {
+        var events = kept[roomID] ?? []
         let changed = isHidden ? events.insert(eventID).inserted : events.remove(eventID) != nil
         guard changed else { return false }
-        rooms[roomID] = events.isEmpty ? nil : events
+        kept[roomID] = events.isEmpty ? nil : events
         return true
     }
 }
@@ -118,13 +150,28 @@ extension AccountSession {
         if AppEnvironment.isDev { print("DEV_HIDDEN_MEDIA \(isHidden ? "hid" : "showed") \(eventID)"); fflush(stdout) }
     }
 
-    /// A timeline told which of its messages' pictures are hidden, and how to hide or show one.
+    /// Hides a message's link preview on this Mac, or shows it again: kept, and every view of
+    /// the room told.
+    func setPreviewHidden(_ isHidden: Bool, eventID: String, inRoom roomID: String) {
+        guard hiddenMedia.setPreview(isHidden, eventID, inRoom: roomID) else { return }
+        try? hiddenMediaFile.write(hiddenMedia)
+        for timeline in allTimelines where timeline.roomID == roomID { markHiddenMedia(on: timeline) }
+        if AppEnvironment.isDev { print("DEV_HIDDEN_PREVIEW \(isHidden ? "hid" : "showed") \(eventID)"); fflush(stdout) }
+    }
+
+    /// A timeline told which of its messages' pictures and link previews are hidden, and how to
+    /// hide or show one.
     func markHiddenMedia(on timeline: RoomTimeline) {
         let roomID = timeline.roomID
         let events = hiddenMedia.events(inRoom: roomID)
         if timeline.hiddenMedia != events { timeline.hiddenMedia = events }
+        let previews = hiddenMedia.previewEvents(inRoom: roomID)
+        if timeline.hiddenPreviews != previews { timeline.hiddenPreviews = previews }
         timeline.setMediaHidden = { [weak self] isHidden, eventID in
             self?.setMediaHidden(isHidden, eventID: eventID, inRoom: roomID)
+        }
+        timeline.setPreviewHidden = { [weak self] isHidden, eventID in
+            self?.setPreviewHidden(isHidden, eventID: eventID, inRoom: roomID)
         }
     }
 }

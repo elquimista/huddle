@@ -3262,7 +3262,8 @@ private struct MessageView: View {
 
     var body: some View {
         let _ = drawnLayout.layout = layout
-        let link = previewedLink
+        // Not asked for while it's hidden.
+        let link = shownPreviewLink
         Group {
             switch layout {
             case .modern: modernRow
@@ -3412,11 +3413,15 @@ private struct MessageView: View {
             break
         }
 
-        // How it shows on this Mac: its picture hidden, or shown again.
+        // How it shows on this Mac: its picture, or its link's preview, hidden or shown again.
         var view: [MessageMenuItem] = []
         if let kind = HiddenMediaKind(message.body), message.eventID != nil, message.sendState == nil {
             let isHidden = isMediaHidden
             view.append(.init(kind.menuTitle(isHidden: isHidden)) { setMediaHidden(!isHidden) })
+        }
+        if previewedLink != nil, message.eventID != nil, message.sendState == nil {
+            let isHidden = isPreviewHidden
+            view.append(.init(isHidden ? "Show Link Preview" : "Hide Link Preview") { setPreviewHidden(!isHidden) })
         }
 
         var remove: [MessageMenuItem] = []
@@ -3575,12 +3580,32 @@ private struct MessageView: View {
         }
     }
 
-    /// What the message's link leads to, once the server has said.
+    /// What the message's link leads to, once the server has said; unless it's hidden here.
     @ViewBuilder private func linkPreview(maxWidth: CGFloat) -> some View {
-        if let link = previewedLink, let preview = account?.linkPreviews.preview(of: link) {
+        if let link = shownPreviewLink, let preview = account?.linkPreviews.preview(of: link) {
             LinkPreviewCard(preview: preview, rowID: rowID, media: media,
-                            maxWidth: maxWidth.isFinite ? maxWidth : LinkPreviewCard.widest)
+                            maxWidth: maxWidth.isFinite ? maxWidth : LinkPreviewCard.widest,
+                            hide: message.eventID != nil && message.sendState == nil ? { setPreviewHidden(true) } : nil)
         }
+    }
+
+    /// The link whose preview shows: none where it's hidden on this Mac.
+    private var shownPreviewLink: URL? {
+        guard let link = previewedLink else { return nil }
+        guard let eventID = message.eventID, message.sendState == nil else { return link }
+        return timeline.hiddenPreviews.contains(eventID) ? nil : link
+    }
+
+    /// Whether this message has a link preview, hidden on this Mac.
+    private var isPreviewHidden: Bool {
+        guard let eventID = message.eventID, message.sendState == nil, previewedLink != nil else { return false }
+        return timeline.hiddenPreviews.contains(eventID)
+    }
+
+    /// Hides this message's link preview on this Mac, or shows it again.
+    private func setPreviewHidden(_ isHidden: Bool) {
+        guard let eventID = message.eventID else { return }
+        timeline.setPreviewHidden(isHidden, eventID)
     }
 
     @ViewBuilder private var replyQuote: some View {
