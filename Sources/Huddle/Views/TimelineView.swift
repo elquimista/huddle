@@ -830,6 +830,10 @@ struct TimelineView: View {
                 .offset(x: 16 + IRCNameColumn.leading + nameWidth + 4 - NameColumnHandle.width / 2)
             }
         }
+        // A popover of the window's own (an emoji picker) leaves it active, not inactive.
+        .onChange(of: windowState, initial: true) { _, state in
+            hoverState.isWindowActive = state != .inactive || DevHooks.assumesActive
+        }
         .onAppear {
             controller.onEndChange = { end in endChanged(end.place, proxy) }
             controller.onHistoryEdgeChange = { onScreen, inView in
