@@ -104,8 +104,8 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
 
     /// Read receipts, drawn in one layer over the rows (`receiptsLayer`) rather than in each row:
     /// in one SwiftUI view, someone's avatar glides from the message they'd read to the next, as
-    /// it does in a scroll view. Each row lays its own out, hidden, and says where it went.
-    let receiptPlacement = ReceiptPlacement()
+    /// it does in a scroll view. Each row lays its own out, hidden, and says where it went
+    /// (`ConversationRowView.receiptPlacement`).
     private var receiptFrames: [String: CGRect] = [:]
     private let receiptsHost = ReceiptsHostView(rootView: AnyView(EmptyView()))
     /// The receipts layer's view, given what's placed where; made once (`receiptsLayout`), as a
@@ -172,7 +172,6 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         receiptsHost.sizingOptions = []
         receiptsHost.wantsLayer = true
         table.addSubview(receiptsHost)
-        receiptPlacement.place = { [weak self] id, frame in self?.receiptPlaced(id, frame) }
         clip.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: clip)
         NotificationCenter.default.addObserver(self, selector: #selector(liveScrollStarted), name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
@@ -302,9 +301,18 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
 
     private var isMeasuring = false
 
+    /// Whether a row view speaks for this item: the one the table shows it in. A row view the
+    /// table keeps aside for reuse still draws what it showed last, as it was then (in the layout
+    /// before a switch, say), and what it says would undo what the item's own row says.
+    private func speaks(for id: String, at index: Int, _ view: ConversationRowView) -> Bool {
+        if table.rowView(atRow: index, makeIfNecessary: false) === view { return true }
+        if Self.traces { trace("ignored \(id), told by a row view showing \(view.itemID ?? "nothing") at row \(table.row(for: view)), not \(index)") }
+        return false
+    }
+
     /// A row has laid itself out at this height.
-    private func rowReported(_ id: String, height: CGFloat) {
-        guard height >= 0, heights[id] != height, let index = indexes[id] else { return }
+    private func rowReported(_ id: String, height: CGFloat, by view: ConversationRowView) {
+        guard height >= 0, heights[id] != height, let index = indexes[id], speaks(for: id, at: index, view) else { return }
         if isMeasuring {
             heights[id] = height
             earlierHeights[id] = nil
@@ -377,8 +385,15 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         if view.cell == nil {
             let cell = CellContent()
             view.cell = cell
-            view.host.rootView = AnyView(ConversationCell(cell: cell, laidOut: view.laidOut) { [weak self] id, height in
-                self?.rowReported(id, height: height)
+            // What the row says goes by its view: only the one showing an item now speaks for it.
+            view.receiptPlacement.changed = { [weak self, weak view] in
+                guard let self, let view, takeReceipts(of: view) else { return }
+                refreshReceipts(force: true)
+            }
+            view.host.rootView = AnyView(ConversationCell(cell: cell, laidOut: view.laidOut,
+                                                          receiptPlacement: view.receiptPlacement) { [weak self, weak view] id, height in
+                guard let self, let view else { return }
+                rowReported(id, height: height, by: view)
             })
         }
         guard let cell = view.cell else { return }
@@ -557,13 +572,14 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
 
     // MARK: Receipts
 
-    /// A row has laid its receipts out (hidden) here, in its own coordinates.
-    private func receiptPlaced(_ id: String, _ frame: CGRect) {
-        guard receiptFrames[id] != frame else { return }
+    /// Keeps where a row view last laid its item's receipts out (hidden), in its own coordinates,
+    /// if it's the view showing that item; whether that moved them.
+    @discardableResult private func takeReceipts(of view: ConversationRowView) -> Bool {
+        // Not until it has laid out the item it now shows, if it showed another before.
+        guard let (id, frame) = view.receiptPlacement.laidOut, id == view.itemID, receiptFrames[id] != frame,
+              let index = indexes[id], speaks(for: id, at: index, view) else { return false }
         receiptFrames[id] = frame
-        // Laid out ahead of the table's update (`measureRowsMade`), which refreshes them once done.
-        if isMeasuring { return }
-        refreshReceipts(force: true)
+        return true
     }
 
     /// Draws the receipts of the rows in the layer's stretch: always (`force`) when they or the
@@ -578,6 +594,10 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         let top = max(bounds.minY, visible.minY - visible.height)
         let bottom = min(bounds.maxY, visible.maxY + visible.height)
         let page = NSRect(x: 0, y: top, width: width > 0 ? width : bounds.width, height: max(0, bottom - top))
+        // Where the rows made last laid theirs out, this layout's (`ReceiptPlacement`).
+        table.enumerateAvailableRowViews { view, _ in
+            if let view = view as? ConversationRowView { takeReceipts(of: view) }
+        }
         receiptsPage = page
         receiptsHost.frame = page
         var placed: [PlacedReceipt] = []
@@ -592,7 +612,9 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
             }
         }
         if Self.traces {
-            let read = placed.filter { !$0.message.readers.isEmpty }.map { "\($0.id)=\($0.message.readers.map(\.name))@\(Int($0.frame.minY))" }
+            let read = placed.filter { !$0.message.readers.isEmpty }.map {
+                "\($0.id)=\($0.message.readers.map(\.name))@\(Int($0.frame.minX)),\(Int($0.frame.minY)) \(Int($0.frame.width))x\(Int($0.frame.height))"
+            }
             trace("receipts \(placed.count) placed, read: \(read.suffix(3))")
         }
         receiptsHost.hitFrames = placed.map(\.frame)
@@ -649,6 +671,8 @@ struct ConversationCell: View {
 
     let cell: CellContent
     let laidOut: LaidOutSize
+    /// Its row's (`ConversationRowView.receiptPlacement`).
+    let receiptPlacement: ReceiptPlacement
     let reportHeight: (String, CGFloat) -> Void
 
     var body: some View { WithPerceptionTracking {
@@ -660,6 +684,7 @@ struct ConversationCell: View {
             // its height, which is none: the table makes it a single point. Made anew for each
             // item, so nothing of one item's view (a picker it had open) carries over to the next.
             VStack(spacing: 0) { view }
+                .environment(\.receiptPlacement, receiptPlacement)
                 .id(id)
                 .fixedSize(horizontal: false, vertical: true)
                 .coordinateSpace(name: Self.space)
@@ -724,11 +749,31 @@ final class ReceiptsLayout {
     var placed: [ConversationTableController.PlacedReceipt] = []
 }
 
-/// Where a row in the conversation's table laid its read receipts out (hidden), for the table's
-/// receipts layer to draw them there (`ConversationTableController.receiptPlacement`).
-@MainActor
-final class ReceiptPlacement {
-    var place: (String, CGRect) -> Void = { _, _ in }
+/// Where a row's view in the conversation's table last laid its read receipts out (hidden), for
+/// the table's receipts layer to draw them there: one for each row view
+/// (`ConversationRowView.receiptPlacement`). Noted as SwiftUI works it out in each layout, the
+/// last of which holds, rather than told by the receipts' geometry callback: switching layouts,
+/// that came after the last layout's with an earlier one's (from a pass at the row's old height),
+/// and nothing came after. Written in layout and read after it, both on the main thread.
+final class ReceiptPlacement: @unchecked Sendable {
+    /// The item and where, in the row's own coordinates (`ConversationCell.space`).
+    fileprivate(set) var laidOut: (id: String, frame: CGRect)?
+    /// Told soon after they move, once the layout is done.
+    fileprivate var changed: @MainActor () -> Void = {}
+    private var isPending = false
+
+    func note(_ id: String, _ frame: CGRect) {
+        guard laidOut?.id != id || laidOut?.frame != frame else { return }
+        laidOut = (id, frame)
+        guard !isPending else { return }
+        isPending = true
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                self.isPending = false
+                self.changed()
+            }
+        }
+    }
 }
 
 extension EnvironmentValues {
@@ -778,6 +823,8 @@ final class ConversationRowView: NSTableRowView {
     var cell: CellContent?
     /// The size its hosted view last laid its row out at.
     let laidOut = LaidOutSize()
+    /// Where its hosted view's row laid its read receipts out, for the table to take as this view's.
+    let receiptPlacement = ReceiptPlacement()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
