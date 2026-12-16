@@ -667,6 +667,14 @@ private struct RoomRow: View {
                 .lineLimit(1)
                 .accessibilityValue(typing ?? preview)
             Spacer(minLength: 4)
+            if typing != nil {
+                // Someone writing there: the conversation's dots, small, in the colour the
+                // standard row says who in. Who it is shows on hover, as the rest of that line does.
+                TypingDots(isInline: true)
+                    .foregroundStyle(isSelected ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.accentColor))
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
+            }
             if draft != nil {
                 // A message being written there: where Slack marks it, beside the name.
                 Image(systemName: "pencil")

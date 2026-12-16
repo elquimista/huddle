@@ -51,27 +51,29 @@ struct TypingRow: View {
 }
 
 /// Three dots in a little bubble, brightening one after another.
-private struct TypingDots: View {
+struct TypingDots: View {
     /// In a chat bubble of the bubble layout's, rather than a capsule of its own.
     var isBubbled = false
+    /// Small and bare, in the colour around them, for a line of text: a compact room list row's.
+    var isInline = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let size: CGFloat = isInline ? 4 : 5
         SwiftUI.TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
             let time = context.date.timeIntervalSinceReferenceDate / Motion.slowdown
-            // As wide as an avatar: 3 × 5 + 2 × 2.5 + 2 × 6 = 32.
-            HStack(spacing: 2.5) {
+            // As wide as an avatar: 3 × 5 + 2 × 2.5 + 2 × 6 = 32. Inline, 3 × 4 + 2 × 2 = 16.
+            HStack(spacing: isInline ? 2 : 2.5) {
                 ForEach(0..<3, id: \.self) { index in
                     let lift = reduceMotion ? 0.5 : Self.lift(at: time, dot: index)
                     Circle()
-                        .frame(width: 5, height: 5)
+                        .frame(width: size, height: size)
                         .opacity(0.35 + 0.65 * lift)
                         .scaleEffect(0.85 + 0.15 * lift)
                 }
             }
         }
-        .foregroundStyle(.secondary)
-        .modifier(DotsFrame(isBubbled: isBubbled))
+        .modifier(DotsFrame(isBubbled: isBubbled, isInline: isInline))
     }
 
     /// 0 to 1: a pulse that runs across the dots every 1.2 seconds, each a fifth behind the last.
@@ -84,16 +86,21 @@ private struct TypingDots: View {
 
 private struct DotsFrame: ViewModifier {
     let isBubbled: Bool
+    let isInline: Bool
 
     func body(content: Content) -> some View {
-        if isBubbled {
+        if isInline {
+            content
+        } else if isBubbled {
             content
                 .padding(.horizontal, 12)
                 .padding(.vertical, 12)
                 .padding(.leading, Bubble.tailWidth)
                 .background { BubbleShape(isOwn: false, joinsAbove: false, joinsBelow: false).fill(Bubble.others) }
+                .foregroundStyle(.secondary)
         } else {
             content
+                .foregroundStyle(.secondary)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 6)
                 .background(.quaternary, in: Capsule())
