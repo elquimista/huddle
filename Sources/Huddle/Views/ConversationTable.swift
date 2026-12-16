@@ -1,0 +1,780 @@
+import AppKit
+import SwiftUI
+
+/// What the conversation shows, top to bottom: the edge of the history loaded so far, the rows,
+/// and what follows the newest message.
+enum ConversationItem: Equatable, Identifiable {
+    /// The spinner above the first row drawn, while there's more history to draw or load.
+    case historyEdge
+    case row(TimelineRow)
+    /// In a thread, between the root message and its replies.
+    case repliesDivider(count: Int)
+    /// Reminders come due in the room.
+    case reminders
+    case typing([Typist])
+
+    var id: String {
+        switch self {
+        case .historyEdge: "conversation-history-edge"
+        case .row(let row): row.id
+        case .repliesDivider: "conversation-replies-divider"
+        case .reminders: "conversation-due-reminders"
+        case .typing: "conversation-typing"
+        }
+    }
+}
+
+/// Whether conversations are shown in the AppKit table (`ConversationTableController`) rather
+/// than SwiftUI's scroll view, for trying it before it's the default. Read once, at launch:
+///
+///     defaults write app.huddle.Huddle conversationTable -bool true
+///     defaults delete app.huddle.Huddle conversationTable
+///
+/// In Huddle Dev, HUDDLE_DEV_TABLE turns it on as well.
+@MainActor
+enum ConversationTableSwitch {
+    static let key = "conversationTable"
+    static let isOn = DevHooks.tableTimeline || UserDefaults.standard.bool(forKey: key)
+}
+
+/// Where the end of the conversation is: in view, within a few points of it (the reader's nudge,
+/// or a jump that landed short), or out of sight.
+enum ConversationEnd: Equatable { case atEnd, nearEnd, away }
+
+/// The conversation in an AppKit table: each row's SwiftUI view in a cell of its own, only those
+/// near the view made, and the table told every row's height. Whatever changes (rows arriving
+/// above or below, a picture or a reaction changing a row's height, the window narrowing), the
+/// message being read stays exactly where it is on screen, or the newest message at the foot,
+/// moved in the same layout pass, before anything is drawn. SwiftUI's scroll view can only be
+/// asked to scroll afterwards, and knows the place of rows it hasn't drawn only as a guess.
+///
+/// Rows report their own height as SwiftUI lays them out, at the width the table gives them.
+/// A row not yet drawn has a guess, until it comes near the view (`ConversationTableView`
+/// prepares a view's height above and below it): putting the row being read back in place hides
+/// the difference.
+///
+/// For now only where it's asked for (`ConversationTableSwitch`), to compare with the SwiftUI
+/// scroll view.
+@MainActor
+final class ConversationTableController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    let scrollView = NSScrollView()
+    private let clip = ConversationClipView()
+    private let table = ConversationTableView()
+    private let column = NSTableColumn(identifier: .init("conversation"))
+
+    private(set) var items: [ConversationItem] = []
+    private var indexes: [String: Int] = [:]
+    /// Each item's view, as the conversation draws it.
+    private var content: (ConversationItem) -> AnyView = { _ in AnyView(EmptyView()) }
+    /// What changes how every row is drawn (the layout, a message lit up or being edited), as last given.
+    private var configuration: AnyHashable?
+    /// The transaction of the update going on, if any; otherwise none, and no animation.
+    private var transaction = Transaction()
+    /// The conversation's environment, which views hosted in the table's cells don't inherit.
+    private var environment = EnvironmentValues()
+    /// A guess at an item's height, for rows not drawn yet.
+    var estimate: (ConversationItem, CGFloat) -> CGFloat = { _, _ in 44 }
+
+    /// Each row's height as it last told it, at `width`.
+    private var heights: [String: CGFloat] = [:]
+    /// Heights told at another width, kept for guessing until the rows tell them again.
+    private var earlierHeights: [String: CGFloat] = [:]
+    private var earlierWidth: CGFloat = 0
+    private(set) var width: CGFloat = 0
+
+    /// Following the newest message: it stays at the foot whatever changes.
+    var followsNewest = true
+    /// A short conversation sits at the foot of the view, above the composer; a thread's, under its header.
+    var alignsToBottom = true {
+        didSet { clip.alignsToBottom = alignsToBottom }
+    }
+    /// A row kept at a place in the view for a while (one just gone to, settling), until the reader scrolls.
+    private var held: Held?
+    private struct Held {
+        let id: String
+        let place: Place
+        let since: Date
+        let until: Date
+    }
+    enum Place: Equatable {
+        /// Its top this far below the top of the view (under the banners).
+        case top(CGFloat)
+        case center
+        /// At the foot of the view, above the composer.
+        case bottom
+    }
+    private var lastReaderInput = Date.distantPast
+    private var isLiveScrolling = false
+
+    /// Read receipts, drawn in one layer over the rows (`receiptsLayer`) rather than in each row:
+    /// in one SwiftUI view, someone's avatar glides from the message they'd read to the next, as
+    /// it does in a scroll view. Each row lays its own out, hidden, and says where it went.
+    let receiptPlacement = ReceiptPlacement()
+    private var receiptFrames: [String: CGRect] = [:]
+    private let receiptsHost = ReceiptsHostView(rootView: AnyView(EmptyView()))
+    /// The receipts layer's view, given what's placed where; made once (`receiptsLayout`), as a
+    /// view given anew in place of the old has its changes drawn without animating.
+    var receiptsContent: ((ReceiptsLayout) -> AnyView)? {
+        didSet { receiptsHost.rootView = receiptsContent?(receiptsLayout) ?? AnyView(EmptyView()) }
+    }
+    /// The receipts in the layer's stretch, and where: the layer's view watches it, so a reader
+    /// moving on animates as it would in the scroll view.
+    let receiptsLayout = ReceiptsLayout()
+    /// The stretch of the table the layer covers: what shows, and as much again above and below,
+    /// so that scrolling within it needs nothing redrawn.
+    private var receiptsPage = NSRect.zero
+
+    struct PlacedReceipt: Identifiable {
+        let id: String
+        let message: MessageRow
+        /// Where its receipts go, in the layer.
+        let frame: CGRect
+    }
+
+    /// How far each cell's view reaches up over the row above: the hover bar rides the top edge
+    /// of its message, its upper half over the one above, and it must be both drawn and clickable there.
+    static let overhang: CGFloat = 40
+    /// Whether a row is showing its hover bar, which then takes clicks over the row above.
+    var showsHoverBar: (String) -> Bool = { _ in false }
+
+    /// Told when where the end is changes; and when the history edge comes on screen (with 24
+    /// points' slack) or into view, or leaves.
+    var onEndChange: ((ConversationEnd) -> Void)?
+    var onHistoryEdgeChange: ((_ onScreen: Bool, _ inView: Bool) -> Void)?
+    private var reportedEnd: ConversationEnd?
+    private var reportedEdge: (Bool, Bool)?
+    private var reportPending = false
+
+    override init() {
+        super.init()
+        column.resizingMask = []
+        table.addTableColumn(column)
+        table.headerView = nil
+        table.style = .plain
+        table.intercellSpacing = .zero
+        table.backgroundColor = .clear
+        table.selectionHighlightStyle = .none
+        table.allowsTypeSelect = false
+        table.allowsEmptySelection = true
+        table.refusesFirstResponder = true
+        table.focusRingType = .none
+        table.usesAutomaticRowHeights = false
+        table.columnAutoresizingStyle = .noColumnAutoresizing
+        table.wantsLayer = true
+        table.dataSource = self
+        table.delegate = self
+        clip.drawsBackground = false
+        clip.contentHeight = { [weak self] in self?.contentHeight ?? 0 }
+        scrollView.contentView = clip
+        scrollView.documentView = table
+        scrollView.drawsBackground = false
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.horizontalScrollElasticity = .none
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.wantsLayer = true
+        receiptsHost.sizingOptions = []
+        receiptsHost.wantsLayer = true
+        table.addSubview(receiptsHost)
+        receiptPlacement.place = { [weak self] id, frame in self?.receiptPlaced(id, frame) }
+        clip.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: clip)
+        NotificationCenter.default.addObserver(self, selector: #selector(liveScrollStarted), name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
+        NotificationCenter.default.addObserver(self, selector: #selector(liveScrollEnded), name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
+    }
+
+    // MARK: Updating
+
+    /// Shows these items, as `content` draws them, keeping the place (`followsNewest`, or the
+    /// row being read) through whatever changed.
+    func update(items newItems: [ConversationItem], width newWidth: CGFloat, insets: NSEdgeInsets,
+                configuration newConfiguration: AnyHashable, environment newEnvironment: EnvironmentValues,
+                transaction newTransaction: Transaction = Transaction(),
+                content newContent: @escaping (ConversationItem) -> AnyView) {
+        // Rows changed in this update change as the conversation's own views do: animated, if
+        // what changed them was.
+        transaction = newTransaction
+        defer { transaction = Transaction() }
+        let place = currentPlace()
+        content = newContent
+        environment = newEnvironment
+        let reconfigures = newConfiguration != configuration
+        configuration = newConfiguration
+
+        if !NSEdgeInsetsEqual(insets, scrollView.contentInsets) {
+            scrollView.contentInsets = insets
+        }
+        let newWidth = newWidth > 0 ? newWidth : clip.bounds.width
+        if Self.traces, abs(newWidth - width) > 0.5 { trace("width \(Int(width)) -> \(Int(newWidth)), keeping \(place)") }
+        if newWidth > 0, abs(newWidth - width) > 0.5 {
+            // The rows re-wrap: what they said at the old width is a guess at the new one, until
+            // each says again.
+            if width > 0 {
+                earlierHeights.merge(heights) { new, _ in new }
+                earlierWidth = width
+            }
+            heights = [:]
+            width = newWidth
+            column.width = newWidth
+            table.frame.size.width = newWidth
+            reconfigureAll()
+            noteAllHeights()
+        }
+
+        let oldIDs = items.map(\.id)
+        let newIDs = newItems.map(\.id)
+        if oldIDs != newIDs {
+            let old = items
+            items = newItems
+            reindex()
+            let difference = newIDs.difference(from: oldIDs)
+            table.beginUpdates()
+            for case let .remove(offset, _, _) in difference.removals.reversed() {
+                table.removeRows(at: [offset], withAnimation: [])
+            }
+            for case let .insert(offset, _, _) in difference.insertions {
+                table.insertRows(at: [offset], withAnimation: [])
+            }
+            table.endUpdates()
+            // Rows that stayed but changed (an edit, a reaction, a receipt).
+            let before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for (index, item) in items.enumerated() where before[item.id].map({ $0 != item }) ?? false {
+                configureRow(at: index)
+            }
+        } else if newItems != items {
+            let old = items
+            items = newItems
+            for index in items.indices where old[index] != items[index] { configureRow(at: index) }
+        }
+        if reconfigures { reconfigureAll() }
+        orderRowViews()
+        restore(place)
+        refreshReceipts(force: true)
+        reportSoon()
+    }
+
+    /// HUDDLE_DEV_TABLE=trace: what the table does to keep the place, to the log.
+    static let traces = AppEnvironment.isDev && ProcessInfo.processInfo.environment["HUDDLE_DEV_TABLE"] == "trace"
+    private func trace(_ line: String) {
+        print("DEV_TABLE \(line)")
+        fflush(stdout)
+    }
+
+    private func reindex() {
+        indexes = Dictionary(items.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    // MARK: Heights
+
+    private func height(of item: ConversationItem) -> CGFloat {
+        if let height = heights[item.id] { return height }
+        if let earlier = earlierHeights[item.id], earlierWidth > 0 {
+            // Text re-wraps about in proportion; pictures and the rest keep their height.
+            guard case .row(let row) = item, row.isMessage else { return earlier }
+            return max(24, (earlier * min(2, earlierWidth / width)).rounded())
+        }
+        return estimate(item, width)
+    }
+
+    /// A row has laid itself out at this height.
+    private func rowReported(_ id: String, height: CGFloat) {
+        guard height >= 0, heights[id] != height, let index = indexes[id] else { return }
+        let place = currentPlace()
+        heights[id] = height
+        earlierHeights[id] = nil
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            table.noteHeightOfRows(withIndexesChanged: [index])
+        }
+        restore(place)
+        refreshReceipts(force: true)
+        reportSoon()
+    }
+
+    private func noteAllHeights() {
+        guard !items.isEmpty else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            table.noteHeightOfRows(withIndexesChanged: IndexSet(items.indices))
+        }
+    }
+
+    /// The rows' height in all, without the slack a short table is stretched by.
+    var contentHeight: CGFloat {
+        guard !items.isEmpty else { return 0 }
+        return table.rect(ofRow: items.count - 1).maxY
+    }
+
+    // MARK: The table
+
+    func numberOfRows(in tableView: NSTableView) -> Int { items.count }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        guard items.indices.contains(row) else { return 1 }
+        return max(1, height(of: items[row]))
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? { nil }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        let view = tableView.makeView(withIdentifier: ConversationRowView.reuseID, owner: nil) as? ConversationRowView
+            ?? ConversationRowView()
+        view.identifier = ConversationRowView.reuseID
+        view.controller = self
+        configure(view, row: row)
+        return view
+    }
+
+    func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
+        // Later rows over earlier ones, as in a stack: a row's hover bar over the row above.
+        rowView.layer?.zPosition = CGFloat(row)
+    }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+
+    private func configure(_ view: ConversationRowView, row: Int) {
+        guard items.indices.contains(row) else { return }
+        let item = items[row]
+        if view.cell == nil {
+            let cell = CellContent()
+            view.cell = cell
+            view.host.rootView = AnyView(ConversationCell(cell: cell) { [weak self] id, height in
+                self?.rowReported(id, height: height)
+            })
+        }
+        guard let cell = view.cell else { return }
+        // As the conversation's update was animated, if it was (a message lit up, its highlight
+        // fading): the animation alone, in a transaction of the cell's own. Another item in a
+        // cell made for one before is drawn afresh, not animated from it. (Fades in rows are
+        // `.fade`, not `.opacity`, which didn't run to its end in a cell.)
+        let animation = transaction.disablesAnimations || cell.id != item.id ? nil : transaction.animation
+        withTransaction(Transaction(animation: animation)) {
+            view.itemID = item.id
+            cell.id = item.id
+            cell.view = content(item)
+            cell.environment = environment
+        }
+    }
+
+    private func configureRow(at index: Int) {
+        guard let view = table.rowView(atRow: index, makeIfNecessary: false) as? ConversationRowView else { return }
+        configure(view, row: index)
+    }
+
+    private func reconfigureAll() {
+        if Self.traces { trace("reconfigure all, configuration \(String(describing: configuration).prefix(80))") }
+        table.enumerateAvailableRowViews { view, row in
+            if let view = view as? ConversationRowView { configure(view, row: row) }
+        }
+    }
+
+    private func orderRowViews() {
+        table.enumerateAvailableRowViews { view, row in view.layer?.zPosition = CGFloat(row) }
+    }
+
+    /// Whether a click at this point in a row (its own coordinates) is for the row below's hover
+    /// bar, which reaches up over it.
+    fileprivate func pointBelongsBelow(_ view: ConversationRowView, at point: NSPoint) -> Bool {
+        guard point.y > view.bounds.height - Self.overhang else { return false }
+        let row = table.row(for: view)
+        guard row >= 0, row + 1 < items.count else { return false }
+        return showsHoverBar(items[row + 1].id)
+    }
+
+    // MARK: The place
+
+    private var insets: NSEdgeInsets { scrollView.contentInsets }
+    /// The part of the conversation in view, clear of the banners and the composer, in the table's coordinates.
+    private var visibleRect: NSRect {
+        let bounds = clip.bounds
+        return NSRect(x: 0, y: bounds.minY + insets.top, width: bounds.width,
+                      height: max(0, bounds.height - insets.top - insets.bottom))
+    }
+
+    /// The row in the middle of the view, and where its top is (from the top of the view).
+    func middleRow(among ids: Set<String>? = nil) -> (id: String, top: CGFloat)? {
+        let visible = visibleRect
+        guard !items.isEmpty, visible.height > 0 else { return nil }
+        let middle = table.row(at: NSPoint(x: 1, y: visible.midY))
+        var candidates: [Int] = []
+        if middle >= 0 { candidates.append(middle) }
+        // The nearest one that qualifies, if the middle one doesn't (a date, the spinner).
+        let range = table.rows(in: visible)
+        for offset in 1..<max(2, range.length) {
+            candidates.append(middle - offset)
+            candidates.append(middle + offset)
+        }
+        for index in candidates where items.indices.contains(index) {
+            let id = items[index].id
+            guard ids?.contains(id) ?? true else { continue }
+            return (id, table.rect(ofRow: index).minY - visible.minY)
+        }
+        return nil
+    }
+
+    /// Where a row is, from the top of the view; nil if it isn't drawn.
+    func frame(of id: String) -> CGRect? {
+        guard let index = indexes[id] else { return nil }
+        return table.rect(ofRow: index).offsetBy(dx: 0, dy: -visibleRect.minY)
+    }
+
+    func isFullyVisible(_ id: String) -> Bool {
+        guard let frame = frame(of: id) else { return false }
+        return frame.minY >= -1 && frame.maxY <= visibleRect.height + 1
+    }
+
+    /// Where the place is to be kept through a change: a row held, the newest message, or the
+    /// row in the middle of the view.
+    private func currentPlace() -> Kept {
+        if let held, Date() < held.until, lastReaderInput < held.since, indexes[held.id] != nil {
+            return .row(held.id, held.place)
+        }
+        held = nil
+        // The reader scrolling away from the end: not pulled back to it before the view hears they've left.
+        let leaving = (isLiveScrolling || Date().timeIntervalSince(lastReaderInput) < 0.6) && end != .atEnd
+        if followsNewest, !leaving { return .end }
+        if let middle = middleRow() { return .row(middle.id, .top(middle.top)) }
+        return .none
+    }
+
+    private enum Kept { case end, row(String, Place), none }
+
+    private func restore(_ kept: Kept) {
+        if Self.traces { trace("restore \(kept) from y=\(Int(clip.bounds.origin.y)) content=\(Int(contentHeight)) width=\(Int(width))") }
+        switch kept {
+        case .end:
+            scroll(toY: contentHeight + insets.bottom - clip.bounds.height)
+        case .row(let id, let place):
+            guard let index = indexes[id] else { return }
+            let rect = table.rect(ofRow: index)
+            scroll(toY: rect.minY - top(of: rect, at: place) - insets.top)
+        case .none:
+            break
+        }
+    }
+
+    /// Where a row's top goes, from the top of the view, to be at this place.
+    private func top(of rect: NSRect, at place: Place) -> CGFloat {
+        switch place {
+        case .top(let value): value
+        case .center: max(0, (visibleRect.height - rect.height) / 2)
+        case .bottom: max(0, visibleRect.height - rect.height)
+        }
+    }
+
+    private func scroll(toY y: CGFloat, animated: Bool = false) {
+        var bounds = clip.bounds
+        bounds.origin.y = y
+        let origin = clip.constrainBoundsRect(bounds).origin
+        guard abs(origin.y - clip.bounds.origin.y) > 0.25 else { return }
+        if animated {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.3
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                clip.animator().setBoundsOrigin(origin)
+            } completionHandler: { [weak self] in
+                guard let self else { return }
+                scrollView.reflectScrolledClipView(clip)
+            }
+        } else {
+            clip.setBoundsOrigin(origin)
+            scrollView.reflectScrolledClipView(clip)
+        }
+    }
+
+    // MARK: Asked from the conversation
+
+    /// To the newest message, at the foot of the view.
+    func scrollToEnd() {
+        if Self.traces { trace("scrollToEnd from y=\(Int(clip.bounds.origin.y))") }
+        held = nil
+        scroll(toY: contentHeight + insets.bottom - clip.bounds.height)
+        reportSoon()
+    }
+
+    /// A row to a place in the view, held there for a while as the rows around it settle
+    /// (until the reader scrolls).
+    func show(_ id: String, at place: Place, holdFor seconds: TimeInterval = 0, animated: Bool = false) {
+        guard indexes[id] != nil else { return }
+        held = seconds > 0 ? Held(id: id, place: place, since: Date(), until: Date().addingTimeInterval(seconds)) : nil
+        if animated {
+            guard let index = indexes[id] else { return }
+            let rect = table.rect(ofRow: index)
+            scroll(toY: rect.minY - top(of: rect, at: place) - insets.top, animated: true)
+        } else {
+            restore(.row(id, place))
+        }
+        reportSoon()
+    }
+
+    /// The reader scrolled, dragged or paged: nothing held is held any longer.
+    func readerMoved() {
+        lastReaderInput = Date()
+        held = nil
+    }
+
+    @objc private func liveScrollStarted() { isLiveScrolling = true; held = nil }
+    @objc private func liveScrollEnded() { isLiveScrolling = false }
+
+    // MARK: Receipts
+
+    /// A row has laid its receipts out (hidden) here, in its own coordinates.
+    private func receiptPlaced(_ id: String, _ frame: CGRect) {
+        guard receiptFrames[id] != frame else { return }
+        receiptFrames[id] = frame
+        refreshReceipts(force: true)
+    }
+
+    /// Draws the receipts of the rows in the layer's stretch: always (`force`) when they or the
+    /// rows have changed, and when scrolling takes the view out of the stretch the layer covers.
+    private func refreshReceipts(force: Bool) {
+        guard let receiptsContent, !items.isEmpty else { return }
+        let visible = clip.bounds
+        if !force, receiptsPage.contains(visible) { return }
+        let page = NSRect(x: 0, y: visible.minY - visible.height, width: table.bounds.width,
+                          height: visible.height * 3).intersection(table.bounds)
+        receiptsPage = page
+        receiptsHost.frame = page
+        var placed: [PlacedReceipt] = []
+        let rows = table.rows(in: page)
+        if rows.length > 0 {
+            for index in rows.location..<min(items.count, rows.location + rows.length) {
+                guard case .row(let row) = items[index], let message = row.message,
+                      let frame = receiptFrames[row.id] else { continue }
+                let rowTop = table.rect(ofRow: index).minY
+                placed.append(PlacedReceipt(id: row.id, message: message,
+                                            frame: frame.offsetBy(dx: 0, dy: rowTop - page.minY)))
+            }
+        }
+        if Self.traces {
+            let read = placed.filter { !$0.message.readers.isEmpty }.map { "\($0.id)=\($0.message.readers.map(\.name))@\(Int($0.frame.minY))" }
+            trace("receipts \(placed.count) placed, read: \(read.suffix(3))")
+        }
+        receiptsHost.hitFrames = placed.map(\.frame)
+        receiptsLayout.placed = placed
+        receiptsHost.layer?.zPosition = CGFloat(items.count + 1)
+    }
+
+    // MARK: Reporting
+
+    private var end: ConversationEnd {
+        let visible = visibleRect
+        let height = contentHeight
+        if visible.maxY >= height - 0.5 { return .atEnd }
+        return visible.maxY + 24 >= height ? .nearEnd : .away
+    }
+
+    @objc private func scrolled() {
+        refreshReceipts(force: false)
+        reportSoon()
+    }
+
+    /// Once this pass's changes are done: SwiftUI's state isn't changed while it updates the view.
+    private func reportSoon() {
+        guard !reportPending else { return }
+        reportPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            reportPending = false
+            let current = self.end
+            if current != reportedEnd {
+                reportedEnd = current
+                onEndChange?(current)
+            }
+            var edge = (false, false)
+            if let index = indexes[ConversationItem.historyEdge.id] {
+                let rect = table.rect(ofRow: index)
+                let visible = visibleRect
+                edge = (visible.insetBy(dx: 0, dy: -24).intersects(rect), visible.intersects(rect))
+            }
+            // Only while it's there: gone while a page loads, it's as it last was.
+            if indexes[ConversationItem.historyEdge.id] != nil, reportedEdge.map({ $0 != edge }) ?? true {
+                reportedEdge = edge
+                onHistoryEdgeChange?(edge.0, edge.1)
+            }
+        }
+    }
+}
+
+/// One cell's SwiftUI view: the item's own view at its ideal height for the width given, at the
+/// top of the cell, under room for a hover bar from the row below; telling the table its height.
+struct ConversationCell: View {
+    /// The cell's own coordinates, from its row's top.
+    static let space = "conversation-cell"
+
+    let cell: CellContent
+    let reportHeight: (String, CGFloat) -> Void
+
+    var body: some View {
+        let id = cell.id
+        HostedEnvironment(environment: cell.environment) {
+            // In a stack, so that a row drawing nothing (an event that isn't shown) still tells
+            // its height, which is none: the table makes it a single point. Made anew for each
+            // item, so nothing of one item's view (a picker it had open) carries over to the next.
+            VStack(spacing: 0) { cell.view }
+                .id(id)
+                .fixedSize(horizontal: false, vertical: true)
+                .coordinateSpace(.named(Self.space))
+                // With the item's ID: a cell reused for another item of the same height tells it all the same.
+                .onGeometryChange(for: Measured.self, of: { Measured(id: id, height: ceil($0.size.height)) }) {
+                    reportHeight($0.id, $0.height)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.top, ConversationTableController.overhang)
+        }
+    }
+}
+
+/// What a cell of the table shows: its view is made once and watches this, as a view given anew
+/// in place of the old has its changes drawn without animating.
+@MainActor @Observable
+final class CellContent {
+    var id = ""
+    var view = AnyView(EmptyView())
+    var environment = EnvironmentValues()
+}
+
+/// The conversation's environment, for a view hosted in the table, which doesn't inherit it: the
+/// values Huddle's own views go by (the account, the layout, media, link checks), each by name.
+/// Not the whole environment: that carries SwiftUI's own record of the view it came from, and a
+/// cell given it stopped redrawing as what it showed changed. Light or dark, and whether the window
+/// is in front, are the cell's own window's, as they should be.
+struct HostedEnvironment<Content: View>: View {
+    let environment: EnvironmentValues
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .environment(\.accountSession, environment.accountSession)
+            .environment(\.timelineWidth, environment.timelineWidth)
+            .environment(\.nameColorRoom, environment.nameColorRoom)
+            .environment(\.codeBlockPreferences, environment.codeBlockPreferences)
+            .environment(\.forcedMessageLayout, environment.forcedMessageLayout)
+            .environment(\.bubblesOnContentBackground, environment.bubblesOnContentBackground)
+            .environment(\.openURL, environment.openURL)
+            .environment(\.locale, environment.locale)
+            .environment(\.timeZone, environment.timeZone)
+            .environment(\.calendar, environment.calendar)
+    }
+}
+
+/// The read receipts in the stretch of the table its receipts layer covers, and where each goes.
+@MainActor @Observable
+final class ReceiptsLayout {
+    var placed: [ConversationTableController.PlacedReceipt] = []
+}
+
+/// Where a row in the conversation's table laid its read receipts out (hidden), for the table's
+/// receipts layer to draw them there (`ConversationTableController.receiptPlacement`).
+@MainActor
+final class ReceiptPlacement {
+    var place: (String, CGRect) -> Void = { _, _ in }
+}
+
+extension EnvironmentValues {
+    /// Set in the conversation's table: rows lay their receipts out hidden and say where.
+    @Entry var receiptPlacement: ReceiptPlacement? = nil
+}
+
+/// The layer of read receipts over the table: clicks go through it, but for those on a receipt.
+final class ReceiptsHostView: NSHostingView<AnyView> {
+    var hitFrames: [CGRect] = []
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard hitFrames.contains(where: { $0.insetBy(dx: -2, dy: -2).contains(local) }) else { return nil }
+        return super.hitTest(point)
+    }
+}
+
+private struct Measured: Equatable {
+    let id: String
+    let height: CGFloat
+}
+
+/// A row of the table, hosting its item's SwiftUI view, reaching up over the row above for its
+/// hover bar.
+final class ConversationRowView: NSTableRowView {
+    static let reuseID = NSUserInterfaceItemIdentifier("conversation-row")
+    let host = NSHostingView(rootView: AnyView(EmptyView()))
+    weak var controller: ConversationTableController?
+    var itemID: String?
+    /// What the hosted view shows (`CellContent`), once it has been given its view.
+    var cell: CellContent?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        host.sizingOptions = []
+        wantsLayer = true
+        addSubview(host)
+        clipsToBounds = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layout() {
+        super.layout()
+        let overhang = ConversationTableController.overhang
+        host.frame = NSRect(x: 0, y: -overhang, width: bounds.width, height: bounds.height + overhang)
+    }
+
+    override func drawBackground(in dirtyRect: NSRect) {}
+    override func drawSelection(in dirtyRect: NSRect) {}
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        if bounds.contains(local) {
+            // The row below's hover bar, reaching up over this one, takes the click.
+            if let controller, controller.pointBelongsBelow(self, at: local) { return nil }
+            return super.hitTest(point)
+        }
+        // Over the row above, only where this row's hover bar is showing.
+        let overhang = ConversationTableController.overhang
+        guard local.y < 0, local.y >= -overhang, local.x >= 0, local.x <= bounds.width,
+              let itemID, controller?.showsHoverBar(itemID) == true else { return nil }
+        return host.hitTest(local)
+    }
+}
+
+/// Keeps a conversation shorter than the view at its foot, where the newest message sits.
+final class ConversationClipView: NSClipView {
+    var alignsToBottom = true
+    var contentHeight: () -> CGFloat = { 0 }
+
+    override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
+        var rect = super.constrainBoundsRect(proposedBounds)
+        let insets = enclosingScrollView?.contentInsets ?? contentInsets
+        let height = contentHeight()
+        let visible = rect.height - insets.top - insets.bottom
+        if alignsToBottom, height < visible {
+            rect.origin.y = height + insets.bottom - rect.height
+        } else {
+            // Not past the end of the rows: a short table is stretched to fill the view.
+            rect.origin.y = min(rect.origin.y, max(-insets.top, height + insets.bottom - rect.height))
+        }
+        return rect
+    }
+}
+
+/// Makes the rows a view's height above and below what shows, as well as those in view: each
+/// lays itself out and tells its height before it scrolls into sight.
+final class ConversationTableView: NSTableView {
+    /// HUDDLE_DEV_WHEEL hands its scroll events straight to the scroll view, which responsive
+    /// scrolling (taking them from the window's stream of events) doesn't heed: off, then, as
+    /// SwiftUI's scroll view has it.
+    override class var isCompatibleWithResponsiveScrolling: Bool { !devWheel }
+    private static let devWheel = AppEnvironment.isDev && ProcessInfo.processInfo.environment["HUDDLE_DEV_WHEEL"] != nil
+
+    override func prepareContent(in rect: NSRect) {
+        let reach = max(visibleRect.height, 400)
+        super.prepareContent(in: rect.insetBy(dx: 0, dy: -reach).intersection(bounds))
+    }
+}
+
+/// Holds a conversation's table, made only when first asked for: SwiftUI makes a view's state
+/// anew each time the view is made, and keeps only the first.
+@MainActor
+final class ConversationTableBox {
+    lazy var controller = ConversationTableController()
+}

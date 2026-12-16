@@ -242,6 +242,8 @@ struct ReadingSpot: Equatable {
 final class RoomTimeline {
     let room: Room
     let roomID: String
+    /// What's been opened in its messages (spoilers, sections, code), kept while the timeline is.
+    let openings = MessageOpenings()
     /// Set for a thread's timeline: the root message's event ID.
     let threadRoot: String?
     /// True for the timeline of the room's pinned messages, which is only read, never sent to.
