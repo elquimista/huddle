@@ -5,6 +5,37 @@ import SwiftUI
 // What this build needs to run on macOS 13: SwiftUI's newer pieces, with macOS 13 stand-ins.
 // On macOS 14 and later each one is SwiftUI's own, so the app there is as it is on main.
 
+// MARK: - Avatar rims
+
+/// The ring inside a room's picture in the room list (RoomListView's `avatarRing`): a shade of
+/// the text's colour, white on the open room's row in the accent colour, which macOS 14 tells
+/// (`backgroundProminence`). On macOS 13, the text's tertiary style, which such a row turns
+/// light as it turns its text.
+struct AvatarRing: View {
+    let lineWidth: CGFloat
+
+    var body: some View {
+        if #available(macOS 14, *) {
+            ProminenceAvatarRing(lineWidth: lineWidth)
+        } else {
+            Circle().strokeBorder(.tertiary, lineWidth: lineWidth)
+        }
+    }
+}
+
+@available(macOS 14, *)
+private struct ProminenceAvatarRing: View {
+    let lineWidth: CGFloat
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        Circle()
+            .strokeBorder(prominence == .increased ? AnyShapeStyle(Color.white)
+                                                   : AnyShapeStyle(Color.primary.opacity(0.25)),
+                          lineWidth: lineWidth)
+    }
+}
+
 // MARK: - Empty states
 
 /// `ContentUnavailableView` (macOS 14), with a likeness of it on macOS 13.
