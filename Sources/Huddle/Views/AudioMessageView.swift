@@ -79,7 +79,7 @@ struct AudioMessageView: View {
                 }
                 if isOpen {
                     speedButton
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        .transition(.scale(scale: 0.6).combined(with: .fade))
                 }
             }
             .padding(.leading, isEmbedded ? 0 : 8)

@@ -98,7 +98,7 @@ struct ImageMessageView: View {
                             .aspectRatio(contentMode: .fill)
                             .frame(width: size.width, height: size.height)
                             .clipped()
-                            .transition(.opacity)
+                            .transition(.fade)
                     }
                 }
                 .frame(width: size.width, height: size.height)

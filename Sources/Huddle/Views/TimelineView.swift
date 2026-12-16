@@ -76,6 +76,12 @@ struct TimelineView: View {
     @State private var typeToCompose = TypeToCompose()
     /// Where the rows on screen are; kept out of SwiftUI's state so scrolling doesn't redraw.
     @State private var place = ReadingPlace()
+    /// The AppKit table the conversation is in (`ConversationTableSwitch`).
+    @State private var tableBox = ConversationTableBox()
+    /// What covers the table's top and foot (the banners, the composer).
+    @State private var tableInsets = EdgeInsets()
+    /// The conversation in an AppKit table rather than SwiftUI's scroll view (`ConversationTableSwitch`).
+    private var usesTable: Bool { ConversationTableSwitch.isOn }
     /// Lets a reader's avatar move from one message to another instead of vanishing and
     /// reappearing.
     @Namespace private var receipts
@@ -300,7 +306,10 @@ struct TimelineView: View {
                 typeToCompose.pasteText = { pasteFormatted(into: $0) }
                 typeToCompose.start()
             }
-            input.onInput = { viewWillMove(for: 0.15) }
+            input.onInput = { [tableBox, usesTable] in
+                viewWillMove(for: 0.15)
+                if usesTable { tableBox.controller.readerMoved() }
+            }
             timeline.willAddAbove = olderRowsWillArrive()
             input.start()
             pasteInterceptor.onImages = { stage($0) }
@@ -388,163 +397,7 @@ struct TimelineView: View {
     /// macOS 13's tracking around it, can't work out its type in time.
     @ViewBuilder private func scrollContent(_ proxy: ScrollViewProxy) -> some View {
             // macOS 13 works out what's in view from the scroll view's size (Compat.swift).
-            ViewportReader { viewport in
-            ScrollView {
-                // Not lazy on purpose. A lazy stack only estimates the height of rows it hasn't
-                // drawn, so scrolling to the newest message lands in the wrong place, gets
-                // corrected a frame later (flicker), and sometimes leaves the view blank.
-                VStack(alignment: .leading, spacing: 0) {
-                    if timeline.hasMoreHistory || hasUndrawnRows, !timeline.isLoading {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(maxWidth: .infinity)
-                            .padding(12)
-                            .onGeometryChange(for: Bool.self, of: { Self.isOnScreen($0, viewport: viewport) }) { visible in
-                                if visible, !historyEdgeVisible { historyEdgeArrivals += 1 }
-                                historyEdgeVisible = visible
-                            }
-                            .onGeometryChange(for: Bool.self, of: { Self.isInView($0, viewport: viewport) }) { historyEdgeInView = $0 }
-                    }
-                    ForEach(shownRows) { row in WithPerceptionTracking {
-                        TimelineRowView(row: row, timeline: timeline, media: media,
-                                        actions: MessageActions(openThread: onOpenThread,
-                                                                reply: { startReply(to: $0) },
-                                                                showOriginal: { showOriginal($0, proxy) },
-                                                                openImage: { image, shown in
-                                                                    ImageViewerState.shared.open(image, media: media, placeholder: shown)
-                                                                },
-                                                                edit: { startEdit($0) },
-                                                                delete: { askToDelete($0) },
-                                                                forward: { startForward($0) },
-                                                                ignore: { pendingIgnore = IgnoreRequest(userID: $0.sender, name: $0.senderName) },
-                                                                remind: { setReminder(for: $0, at: $1) },
-                                                                remindAtTime: { askReminderTime(for: $0) }),
-                                        isHighlighted: row.id == highlightedRow,
-                                        editingItem: editTarget?.itemID,
-                                        searchingFor: searchingFor,
-                                        receipts: receipts)
-                            .equatable()
-                            .id(row.id)
-                            .onGeometryChange(for: CGRect?.self) { proxy in
-                                guard let visible = ScrollSpace.visibleBounds(proxy, viewport: viewport) else { return nil }
-                                let frame = proxy.frame(in: .local)
-                                return visible.intersects(frame) ? frame.offsetBy(dx: 0, dy: -visible.minY) : nil
-                            } action: { frame in
-                                place.rows[row.id] = frame
-                                if row.id == place.anchor?.id { readingRowMoved(proxy) }
-                            }
-                        if row.id == threadRootRowID {
-                            RepliesDivider(count: replyCount)
-                        }
-                    } }
-                    // Reminders come due in the room, under its newest message, only for you; not
-                    // in a thread's panel, or history far back from it (DueReminderCards).
-                    if let account, room?.live === timeline {
-                        DueReminderCards(account: account, roomID: timeline.roomID)
-                    }
-                    // Under the newest message, like the next one on its way. Only for someone
-                    // who shares their own typing, as in most messaging apps.
-                    if account?.sharesTyping ?? true, !timeline.typists.isEmpty {
-                        TypingRow(typists: timeline.typists, isOneToOne: timeline.isOneToOne)
-                            .padding(.top, 6)
-                    }
-                    // The very last thing in the scroll view, with nothing below it: scrolling to it
-                    // is scrolling to the end. The gap under the newest message sits above it.
-                    Color.clear
-                        .frame(height: 8)
-                    Color.clear
-                        .frame(height: 1)
-                        .background { ScrollViewProbe(place: place) }
-                        .id(Self.bottomID)
-                        .onGeometryChange(for: EndPlace.self, of: { Self.endPlace($0, viewport: viewport) }) { end in
-                            let visible = end != .away
-                            if visible, !isAtBottom { bottomArrivals += 1 }
-                            isAtBottom = visible
-                            if visible { readSoon() }
-                            isAtEnd = end == .atEnd
-                            if visible {
-                                // Not while the messages re-wrap around a held reading place:
-                                // rows above it shrinking can bring the end into view for a
-                                // moment, but the reader hasn't gone there. (Once it has
-                                // settled, `messagesWillRewrap` follows again if it is still in view.)
-                                if place.heldRow == nil, timeline.focusedEvent == nil { followsNewest = true }
-                                // Near the end but short of it, with the reader not scrolling: a
-                                // jump that landed short as rows changed height. All the way, or
-                                // the newest message sits on the composer's edge until something
-                                // else moves.
-                                if end == .nearEnd, followsNewest, !input.isRecent, place.heldRow == nil {
-                                    DispatchQueue.main.async {
-                                        if followsNewest, !isAtEnd { jump(proxy, to: Self.bottomID, anchor: .bottom) }
-                                    }
-                                }
-                            } else if input.leftRecently {
-                                // The user scrolled away. (Not while scrolling down: rows growing
-                                // under it then pushed the end away, and the view follows on.)
-                                if followsNewest {
-                                    TimelineLog.log.notice("Stopped following the newest message: reader's \(input.lastKind, privacy: .public) input, \(shownRows.count) rows drawn")
-                                }
-                                followsNewest = false
-                            } else if followsNewest {
-                                // The content moved under the view; go back to the end.
-                                DispatchQueue.main.async {
-                                    if followsNewest { jump(proxy, to: Self.bottomID, anchor: .bottom) }
-                                }
-                                settleOnNewest(proxy)
-                            }
-                        }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .overlay(alignment: .topLeading) {
-                    if forcedLayout ?? chosenLayout == .irc {
-                        NameColumnHandle(width: nameWidth, dragged: $draggedNameWidth,
-                                         fitted: fittedNameWidth) { width in
-                            IRCNameWidths.shared.setWidth(width, for: timeline.roomID)
-                            // The messages re-wrap for the new width: keep the one being read in place.
-                            messagesWillRewrap(proxy)
-                        }
-                        .offset(x: 16 + IRCNameColumn.leading + nameWidth + 4 - NameColumnHandle.width / 2)
-                    }
-                }
-                .environment(\.messageLayout, forcedLayout ?? chosenLayout)
-                .environment(\.emojiSize, emojiSize)
-                .environment(\.mediaLoader, media)
-                .environment(\.ircNameWidth, nameWidth)
-                .environment(\.messageHover, hoverState)
-                .environment(\.readingPlace, place)
-                // A popover of the window's own (an emoji picker) leaves it active, not inactive.
-                .onChanged(of: windowState, initial: true) { _, state in
-                    hoverState.isWindowActive = state != .inactive || DevHooks.assumesActive
-                }
-                // Laid out at the width the timeline is heading for, not at each width it passes
-                // through on the way: as the thread panel opens or closes, the messages re-wrap
-                // once, at the start, instead of again and again as the conversation narrows,
-                // each time jolting everything above the newest message.
-                .modifier(LaidOutAtWidth(width: messagesWidth))
-                // Rows keep changing height after they first appear: messages decrypt, reactions
-                // and thread summaries arrive, more batches load. Whenever the content's height
-                // changes while following the newest message, go back to the end.
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.height.rounded() }) { _ in
-                    if let settling, Date() < settling.until, !input.hasInput(since: settling.since) {
-                        // Back to the middle, once this layout has taken its place.
-                        DispatchQueue.main.async { recentre(proxy) }
-                    } else if followsNewest {
-                        jump(proxy, to: Self.bottomID, anchor: .bottom)
-                        settleOnNewest(proxy)
-                    } else if place.heldRow != nil {
-                        restoreReadingPlace(proxy)
-                    } else {
-                        place.contentChanged = Date()
-                        keepReadingPlace(proxy)
-                    }
-                }
-            }
-            .coordinateSpace(name: ScrollSpace.name)
-            }
-            // A room opens at its newest message. A thread starts at its root message, so a short
-            // one sits under the header; a long one is then scrolled to its newest reply.
-            .startsScrolled(at: timeline.threadRoot == nil && timeline.focusedEvent == nil ? .bottom : .top)
-            .modifier(NewestMessageHold(isOn: followsNewest))
+            conversation(proxy)
             // Under the banners, over the part of the conversation in view: with a panel beside
             // it, the conversation runs on under the panel.
             .overlay(alignment: .topLeading) {
@@ -584,14 +437,18 @@ struct TimelineView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                     guard editTarget?.itemID == itemID,
                           let row = timeline.rows.first(where: { $0.message?.itemID == itemID }),
-                          !place.isFullyVisible(row.id) else { return }
+                          !(usesTable ? tableBox.controller.isFullyVisible(row.id) : place.isFullyVisible(row.id)) else { return }
                     if row.id == timeline.rows.last(where: \.isMessage)?.id {
                         // The newest message: the end of the conversation shows it.
                         scrollToBottom(proxy)
                     } else {
                         followsNewest = false
                         viewWillMove(for: 0.4)
-                        withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo(row.id, anchor: .bottom) }
+                        if usesTable {
+                            tableJump(to: row.id, anchor: .bottom, animated: true)
+                        } else {
+                            withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo(row.id, anchor: .bottom) }
+                        }
                     }
                 }
             }
@@ -826,10 +683,335 @@ struct TimelineView: View {
             }
     }
 
+    /// The conversation: the AppKit table, or in Huddle Dev with HUDDLE_DEV_SCROLL_VIEW, SwiftUI's
+    /// scroll view as it was.
+    @ViewBuilder private func conversation(_ proxy: ScrollViewProxy) -> some View {
+        if usesTable {
+            tableConversation(proxy)
+        } else {
+            scrollConversation(proxy)
+        }
+    }
+
+    @ViewBuilder private func scrollConversation(_ proxy: ScrollViewProxy) -> some View {
+        ViewportReader { viewport in
+        ScrollView {
+            // Not lazy on purpose. A lazy stack only estimates the height of rows it hasn't
+            // drawn, so scrolling to the newest message lands in the wrong place, gets
+            // corrected a frame later (flicker), and sometimes leaves the view blank.
+            VStack(alignment: .leading, spacing: 0) {
+                if timeline.hasMoreHistory || hasUndrawnRows, !timeline.isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(maxWidth: .infinity)
+                        .padding(12)
+                        .onGeometryChange(for: Bool.self, of: { Self.isOnScreen($0, viewport: viewport) }) { historyEdgeChanged(onScreen: $0) }
+                        .onGeometryChange(for: Bool.self, of: { Self.isInView($0, viewport: viewport) }) { historyEdgeInView = $0 }
+                }
+                ForEach(shownRows) { row in WithPerceptionTracking {
+                    TimelineRowView(row: row, timeline: timeline, media: media,
+                                    actions: MessageActions(openThread: onOpenThread,
+                                                            reply: { startReply(to: $0) },
+                                                            showOriginal: { showOriginal($0, proxy) },
+                                                            openImage: { image, shown in
+                                                                ImageViewerState.shared.open(image, media: media, placeholder: shown)
+                                                            },
+                                                            edit: { startEdit($0) },
+                                                            delete: { askToDelete($0) },
+                                                            forward: { startForward($0) },
+                                                            ignore: { pendingIgnore = IgnoreRequest(userID: $0.sender, name: $0.senderName) },
+                                                            remind: { setReminder(for: $0, at: $1) },
+                                                            remindAtTime: { askReminderTime(for: $0) }),
+                                    isHighlighted: row.id == highlightedRow,
+                                    editingItem: editTarget?.itemID,
+                                    searchingFor: searchingFor,
+                                    receipts: receipts)
+                        .equatable()
+                        .id(row.id)
+                        .onGeometryChange(for: CGRect?.self) { proxy in
+                            guard let visible = ScrollSpace.visibleBounds(proxy, viewport: viewport) else { return nil }
+                            let frame = proxy.frame(in: .local)
+                            return visible.intersects(frame) ? frame.offsetBy(dx: 0, dy: -visible.minY) : nil
+                        } action: { frame in
+                            place.rows[row.id] = frame
+                            if row.id == place.anchor?.id { readingRowMoved(proxy) }
+                        }
+                    if row.id == threadRootRowID {
+                        RepliesDivider(count: replyCount)
+                    }
+                } }
+                // Reminders come due in the room, under its newest message, only for you; not
+                // in a thread's panel, or history far back from it (DueReminderCards).
+                if let account, room?.live === timeline {
+                    DueReminderCards(account: account, roomID: timeline.roomID)
+                }
+                // Under the newest message, like the next one on its way. Only for someone
+                // who shares their own typing, as in most messaging apps.
+                if account?.sharesTyping ?? true, !timeline.typists.isEmpty {
+                    TypingRow(typists: timeline.typists, isOneToOne: timeline.isOneToOne)
+                        .padding(.top, 6)
+                }
+                // The very last thing in the scroll view, with nothing below it: scrolling to it
+                // is scrolling to the end. The gap under the newest message sits above it.
+                Color.clear
+                    .frame(height: 8)
+                Color.clear
+                    .frame(height: 1)
+                    .background { ScrollViewProbe(place: place) }
+                    .id(Self.bottomID)
+                    .onGeometryChange(for: EndPlace.self, of: { Self.endPlace($0, viewport: viewport) }) { endChanged($0, proxy) }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .overlay(alignment: .topLeading) {
+                if forcedLayout ?? chosenLayout == .irc {
+                    NameColumnHandle(width: nameWidth, dragged: $draggedNameWidth,
+                                     fitted: fittedNameWidth) { width in
+                        IRCNameWidths.shared.setWidth(width, for: timeline.roomID)
+                        // The messages re-wrap for the new width: keep the one being read in place.
+                        messagesWillRewrap(proxy)
+                    }
+                    .offset(x: 16 + IRCNameColumn.leading + nameWidth + 4 - NameColumnHandle.width / 2)
+                }
+            }
+            .environment(\.messageLayout, forcedLayout ?? chosenLayout)
+            .environment(\.emojiSize, emojiSize)
+            .environment(\.mediaLoader, media)
+            .environment(\.ircNameWidth, nameWidth)
+            .environment(\.messageHover, hoverState)
+            .environment(\.messageOpenings, timeline.openings)
+            .environment(\.readingPlace, place)
+            // A popover of the window's own (an emoji picker) leaves it active, not inactive.
+            .onChanged(of: windowState, initial: true) { _, state in
+                hoverState.isWindowActive = state != .inactive || DevHooks.assumesActive
+            }
+            // Laid out at the width the timeline is heading for, not at each width it passes
+            // through on the way: as the thread panel opens or closes, the messages re-wrap
+            // once, at the start, instead of again and again as the conversation narrows,
+            // each time jolting everything above the newest message.
+            .modifier(LaidOutAtWidth(width: messagesWidth))
+            // Rows keep changing height after they first appear: messages decrypt, reactions
+            // and thread summaries arrive, more batches load. Whenever the content's height
+            // changes while following the newest message, go back to the end.
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height.rounded() }) { _ in
+                if let settling, Date() < settling.until, !input.hasInput(since: settling.since) {
+                    // Back to the middle, once this layout has taken its place.
+                    DispatchQueue.main.async { recentre(proxy) }
+                } else if followsNewest {
+                    jump(proxy, to: Self.bottomID, anchor: .bottom)
+                    settleOnNewest(proxy)
+                } else if place.heldRow != nil {
+                    restoreReadingPlace(proxy)
+                } else {
+                    place.contentChanged = Date()
+                    keepReadingPlace(proxy)
+                }
+            }
+        }
+        .coordinateSpace(name: ScrollSpace.name)
+        }
+        // A room opens at its newest message. A thread starts at its root message, so a short
+        // one sits under the header; a long one is then scrolled to its newest reply.
+        .startsScrolled(at: timeline.threadRoot == nil && timeline.focusedEvent == nil ? .bottom : .top)
+        .modifier(NewestMessageHold(isOn: followsNewest))
+    }
+
+    /// The conversation in an AppKit table: the same rows, the place kept by the table
+    /// (`ConversationTableController`) rather than by scrolling SwiftUI's view after each change.
+    private func tableConversation(_ proxy: ScrollViewProxy) -> some View {
+        let controller = tableBox.controller
+        return ConversationTableHost(controller: controller, items: conversationItems, width: messagesWidth ?? 0,
+                                     insets: NSEdgeInsets(top: tableInsets.top + 8, left: 0,
+                                                          bottom: tableInsets.bottom + 8, right: 0),
+                                     configuration: rowConfiguration, followsNewest: followsNewest,
+                                     alignsToBottom: timeline.threadRoot == nil && timeline.focusedEvent == nil) { item in
+            conversationItemView(item, proxy)
+        }
+        // Under the banners and the composer, as a scroll view runs on under them; told how
+        // much of it they cover.
+        .ignoresSafeArea(.container, edges: .vertical)
+        .onGeometryChange(for: EdgeInsets.self, of: { $0.safeAreaInsets }) { tableInsets = $0 }
+        .overlay(alignment: .topLeading) {
+            if forcedLayout ?? chosenLayout == .irc {
+                NameColumnHandle(width: nameWidth, dragged: $draggedNameWidth, fitted: fittedNameWidth) { width in
+                    IRCNameWidths.shared.setWidth(width, for: timeline.roomID)
+                }
+                .offset(x: 16 + IRCNameColumn.leading + nameWidth + 4 - NameColumnHandle.width / 2)
+            }
+        }
+        // A popover of the window's own (an emoji picker) leaves it active, not inactive.
+        .onChanged(of: windowState, initial: true) { _, state in
+            hoverState.isWindowActive = state != .inactive || DevHooks.assumesActive
+        }
+        .onAppear {
+            controller.onEndChange = { end in endChanged(end.place, proxy) }
+            controller.onHistoryEdgeChange = { onScreen, inView in
+                historyEdgeChanged(onScreen: onScreen)
+                historyEdgeInView = inView
+            }
+            controller.showsHoverBar = { [hoverState, timeline] id in
+                hoverState.row(id).isActive
+                    || (DevHooks.hoverText != nil && Self.isDevHovered(timeline.rows.first { $0.id == id }))
+            }
+            controller.estimate = Self.estimatedHeight
+            controller.receiptsContent = { [media] layout in AnyView(ReceiptsLayer(layout: layout, media: media)) }
+            place.scrollView = controller.scrollView
+            if AppEnvironment.isDev { DevHooks.conversationScrollView = controller.scrollView }
+        }
+    }
+
+    /// The message HUDDLE_DEV_HOVER shows the hover actions on, as `MessageView` finds it.
+    private static func isDevHovered(_ row: TimelineRow?) -> Bool {
+        guard let wanted = DevHooks.hoverText, case .text(let text)? = row?.message?.body else { return false }
+        return text == wanted.trimmingCharacters(in: ["!"])
+    }
+
+    /// What the table shows, top to bottom.
+    private var conversationItems: [ConversationItem] {
+        var items: [ConversationItem] = []
+        if timeline.hasMoreHistory || hasUndrawnRows, !timeline.isLoading { items.append(.historyEdge) }
+        let rootID = threadRootRowID
+        for row in shownRows {
+            items.append(.row(row))
+            if row.id == rootID { items.append(.repliesDivider(count: replyCount)) }
+        }
+        if account != nil, room?.live === timeline { items.append(.reminders) }
+        if account?.sharesTyping ?? true, !timeline.typists.isEmpty { items.append(.typing(timeline.typists)) }
+        return items
+    }
+
+    /// What changes how every row in view is drawn.
+    private var rowConfiguration: AnyHashable {
+        [highlightedRow ?? "", editTarget.map { String(describing: $0.itemID) } ?? "", searchingFor ?? "",
+         String(describing: forcedLayout ?? chosenLayout), String(describing: emojiSize), "\(nameWidth)"]
+    }
+
+    /// One item's view, in its cell of the table.
+    private func conversationItemView(_ item: ConversationItem, _ proxy: ScrollViewProxy) -> AnyView {
+        let view: AnyView
+        switch item {
+        case .historyEdge:
+            view = AnyView(ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(12))
+        case .row(let row):
+            view = AnyView(TimelineRowView(row: row, timeline: timeline, media: media,
+                                           actions: MessageActions(openThread: onOpenThread,
+                                                                   reply: { startReply(to: $0) },
+                                                                   showOriginal: { showOriginal($0, proxy) },
+                                                                   openImage: { image, shown in
+                                                                       ImageViewerState.shared.open(image, media: media, placeholder: shown)
+                                                                   },
+                                                                   edit: { startEdit($0) },
+                                                                   delete: { askToDelete($0) },
+                                                                   forward: { startForward($0) },
+                                                                   ignore: { pendingIgnore = IgnoreRequest(userID: $0.sender, name: $0.senderName) },
+                                                                   remind: { setReminder(for: $0, at: $1) },
+                                                                   remindAtTime: { askReminderTime(for: $0) }),
+                                           isHighlighted: row.id == highlightedRow,
+                                           editingItem: editTarget?.itemID,
+                                           searchingFor: searchingFor,
+                                           receipts: receipts)
+                .equatable())
+        case .repliesDivider(let count):
+            view = AnyView(RepliesDivider(count: count))
+        case .reminders:
+            view = account.map { AnyView(DueReminderCards(account: $0, roomID: timeline.roomID)) } ?? AnyView(EmptyView())
+        case .typing(let typists):
+            view = AnyView(TypingRow(typists: typists, isOneToOne: timeline.isOneToOne).padding(.top, 6))
+        }
+        return AnyView(view
+            .padding(.horizontal, 16)
+            .environment(\.messageLayout, forcedLayout ?? chosenLayout)
+            .environment(\.emojiSize, emojiSize)
+            .environment(\.mediaLoader, media)
+            .environment(\.ircNameWidth, nameWidth)
+            .environment(\.messageHover, hoverState)
+            .environment(\.messageOpenings, timeline.openings)
+            .environment(\.receiptPlacement, tableBox.controller.receiptPlacement)
+            // The table keeps the place itself as pictures take their size.
+            .environment(\.readingPlace, nil))
+    }
+
+    /// A guess at an item's height before it has been drawn, close enough that the scroll bar
+    /// and a jump far back are about right; the row being read is put back in place as each
+    /// row tells its own.
+    private static func estimatedHeight(of item: ConversationItem, width: CGFloat) -> CGFloat {
+        switch item {
+        case .historyEdge: return 40
+        case .repliesDivider: return 32
+        case .reminders: return 1
+        case .typing: return 30
+        case .row(let row):
+            switch row.kind {
+            case .dateDivider: return 36
+            case .notice: return 30
+            case .readMarker: return 20
+            case .message(let message):
+                var height: CGFloat = message.showsHeader ? 44 : 24
+                switch message.body {
+                case .text(let text), .emote(let text):
+                    let perLine = max(20, (max(width, 300) - 90) / 7.5)
+                    height += (ceil(CGFloat(text.count) / perLine) - 1) * 18
+                case .image: height += 220
+                case .audio: height += 36
+                case .file: height += 40
+                default: break
+                }
+                if !message.reactions.isEmpty { height += 28 }
+                return height
+            }
+        }
+    }
+
+    /// Where the end of the conversation has got to: in view, the newest message is followed and
+    /// read; scrolled away from by the reader, it isn't followed; moved away from under the view
+    /// while following, the view goes back to it.
+    private func endChanged(_ end: EndPlace, _ proxy: ScrollViewProxy) {
+        let visible = end != .away
+        if visible, !isAtBottom { bottomArrivals += 1 }
+        isAtBottom = visible
+        if visible { readSoon() }
+        isAtEnd = end == .atEnd
+        if visible {
+            // Not while the messages re-wrap around a held reading place:
+            // rows above it shrinking can bring the end into view for a
+            // moment, but the reader hasn't gone there. (Once it has
+            // settled, `messagesWillRewrap` follows again if it is still in view.)
+            if place.heldRow == nil, timeline.focusedEvent == nil { followsNewest = true }
+            // Near the end but short of it, with the reader not scrolling: a
+            // jump that landed short as rows changed height. All the way, or
+            // the newest message sits on the composer's edge until something
+            // else moves.
+            if end == .nearEnd, followsNewest, !input.isRecent, place.heldRow == nil {
+                DispatchQueue.main.async {
+                    if followsNewest, !isAtEnd { jump(proxy, to: Self.bottomID, anchor: .bottom) }
+                }
+            }
+        } else if input.leftRecently {
+            // The user scrolled away. (Not while scrolling down: rows growing
+            // under it then pushed the end away, and the view follows on.)
+            if followsNewest {
+                TimelineLog.log.notice("Stopped following the newest message: reader's \(input.lastKind, privacy: .public) input, \(shownRows.count) rows drawn")
+            }
+            followsNewest = false
+        } else if followsNewest {
+            // The content moved under the view; go back to the end.
+            DispatchQueue.main.async {
+                if followsNewest { jump(proxy, to: Self.bottomID, anchor: .bottom) }
+            }
+            settleOnNewest(proxy)
+        }
+    }
+
+    /// The top of the history drawn has come on screen, or left it.
+    private func historyEdgeChanged(onScreen visible: Bool) {
+        if visible, !historyEdgeVisible { historyEdgeArrivals += 1 }
+        historyEdgeVisible = visible
+    }
+
     /// Whether a view inside the scroll view is within, or just outside, the visible area.
     /// Where the end of the conversation is: in view, within a few points of it (the reader's
     /// nudge, or a jump that landed short), or out of sight.
-    private enum EndPlace: Equatable { case atEnd, nearEnd, away }
+    fileprivate enum EndPlace: Equatable { case atEnd, nearEnd, away }
 
     private static func endPlace(_ geometry: GeometryProxy, viewport: CGSize) -> EndPlace {
         guard let visible = ScrollSpace.visibleBounds(geometry, viewport: viewport) else { return .away }
@@ -867,6 +1049,15 @@ struct TimelineView: View {
         followsNewest = false
         // No earlier rows drawn or loaded meanwhile: they would move it from under the view.
         showingRowUntil = Date().addingTimeInterval(0.6)
+        if usesTable {
+            // Exactly there, and held there as the rows around it settle.
+            tableBox.controller.show(rowID, at: .top(top), holdFor: 0.6)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                // The newest message in view after all (a taller window): follow it again.
+                if isAtBottom, timeline.focusedEvent == nil { followsNewest = true }
+            }
+            return
+        }
         place.heldRow = (rowID, top)
         place.heldSince = Date()
         place.returningUntil = Date().addingTimeInterval(0.6)
@@ -892,7 +1083,9 @@ struct TimelineView: View {
         let atNewest = timeline.focusedEvent == nil ? followsNewest : isAtBottom && !timeline.hasMoreNewer
         guard !atNewest else { return nil }
         let messages = shownRows.filter { $0.eventID != nil }
-        guard let middle = place.middleRow(among: messages.map(\.id)),
+        let middleRow = usesTable ? tableBox.controller.middleRow(among: Set(messages.map(\.id)))
+                                  : place.middleRow(among: messages.map(\.id))
+        guard let middle = middleRow,
               let eventID = messages.first(where: { $0.id == middle.id })?.eventID else { return nil }
         return ReadingSpot(eventID: eventID, top: middle.top)
     }
@@ -946,6 +1139,10 @@ struct TimelineView: View {
     /// conversation bobs.
     private func jump(_ proxy: ScrollViewProxy, to id: some Hashable, anchor: UnitPoint) {
         jumps.count(rowsDrawn: shownRows.count, follows: followsNewest, atBottom: isAtBottom)
+        if usesTable, let id = id as? String {
+            tableJump(to: id, anchor: anchor)
+            return
+        }
         viewWillMove(for: 0.4)
         var transaction = Transaction()
         transaction.disablesAnimations = true
@@ -956,6 +1153,27 @@ struct TimelineView: View {
         if #unavailable(macOS 14), AnyHashable(id) == AnyHashable(Self.bottomID) {
             DispatchQueue.main.async { [place] in place.scrollViewToEnd() }
         }
+    }
+
+    /// A jump in the table: to the end, or a row to where `anchor` would have SwiftUI put it
+    /// (the point that far down the row at the point that far down the view).
+    private func tableJump(to id: String, anchor: UnitPoint, animated: Bool = false, holdFor seconds: TimeInterval = 0) {
+        let controller = tableBox.controller
+        if id == Self.bottomID {
+            controller.scrollToEnd()
+            return
+        }
+        let placeInView: ConversationTableController.Place
+        if anchor.y >= 0.999 {
+            placeInView = .bottom
+        } else if abs(anchor.y - 0.5) < 0.001 {
+            placeInView = .center
+        } else {
+            let height = controller.frame(of: id)?.height ?? 0
+            let span = place.viewport - place.topInset
+            placeInView = .top(anchor.y * max(0, span - height))
+        }
+        controller.show(id, at: placeInView, holdFor: seconds, animated: animated)
     }
 
     /// The width messages are laid out at: the timeline's whole width, less a scroll bar that
@@ -974,6 +1192,8 @@ struct TimelineView: View {
     /// reader scrolled. Each call puts the check off again, so it runs once, after the last change;
     /// a jump of its own that lands short too gets one more look.
     private func settleOnNewest(_ proxy: ScrollViewProxy, retry: Bool = false) {
+        // The table keeps the place itself, in the pass that changes it.
+        guard !usesTable else { return }
         place.settleCheck?.cancel()
         let check = DispatchWorkItem {
             guard followsNewest, place.heldRow == nil, timeline.focusedEvent == nil else { return }
@@ -999,6 +1219,8 @@ struct TimelineView: View {
     /// was further up, the message in the middle of the view goes back to exactly where it was
     /// once every row has changed height, rather than the conversation sliding away under them.
     private func messagesWillRewrap(_ proxy: ScrollViewProxy) {
+        // The table keeps the newest message, or the one being read, in place as rows re-wrap.
+        guard !usesTable else { return }
         if followsNewest {
             for delay in [0.05, 0.3] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
@@ -1023,6 +1245,8 @@ struct TimelineView: View {
     /// moved by everything they add. The timeline keeps this, so it holds the view's state, not
     /// the view, which holds the timeline.
     private func olderRowsWillArrive() -> () -> Void {
+        // The table keeps the place itself as rows arrive above.
+        guard !usesTable else { return {} }
         let (follows, firstShown, edgeVisible) = ($followsNewest, $firstShownID, $historyEdgeVisible)
         return { [weak timeline, weak place] in
             guard let timeline, !follows.wrappedValue, firstShown.wrappedValue == nil,
@@ -1032,6 +1256,8 @@ struct TimelineView: View {
     }
 
     private func holdReadingPlace(_ proxy: ScrollViewProxy, rowsKeepTheirSize: Bool = false) {
+        // The table keeps the place itself, in the pass that changes it.
+        guard !usesTable else { return }
         // Still on the way to where the room was left: that's the place, not wherever the view
         // has got to.
         let returning = Date() < place.returningUntil && !input.hasInput(since: place.heldSince)
@@ -1071,6 +1297,8 @@ struct TimelineView: View {
     /// jumped up. The place is noted once the reader stops scrolling (and after the view's own
     /// moves), and the row put back whenever it moves for any other reason.
     private func keepReadingPlace(_ proxy: ScrollViewProxy) {
+        // The table keeps the place itself, in the pass that changes it.
+        guard !usesTable else { return }
         // Not while AppKit's view moves with rows laid out above (`restoreReadingPlace`).
         guard !followsNewest, place.heldRow == nil, !place.movesWithRows, let anchor = place.anchor,
               let frame = place.rows[anchor.id] ?? nil, abs(frame.minY - anchor.top) > 0.5 else { return }
@@ -1087,6 +1315,8 @@ struct TimelineView: View {
     /// it: it goes back. Otherwise the view was scrolled (its scroll bar's track clicked, say,
     /// which isn't noticed as scrolling), and where the row is now is the place.
     private func readingRowMoved(_ proxy: ScrollViewProxy) {
+        // The table keeps the place itself, in the pass that changes it.
+        guard !usesTable else { return }
         // Moved by rows laid out above, with AppKit's view moving by as much: it's where it was,
         // whatever SwiftUI's measure of it, which can lag, says (`restoreReadingPlace`).
         guard !place.movesWithRows else { return }
@@ -1116,6 +1346,8 @@ struct TimelineView: View {
     /// reader has scrolled since the place was taken, where they are now is the place: it is
     /// taken again there, and the view isn't pulled back.
     private func restoreReadingPlace(_ proxy: ScrollViewProxy) {
+        // The table keeps the place itself, in the pass that changes it.
+        guard !usesTable else { return }
         guard !followsNewest, place.heldRow != nil else { return }
         if input.hasInput(since: place.heldSince) {
             if let middle = place.middleRow(among: shownRows.map(\.id)) {
@@ -1792,7 +2024,11 @@ struct TimelineView: View {
         // Where the row will be once what's around it has loaded isn't known yet: it's put back
         // in the middle as that changes, and once more as the scroll comes to rest.
         settling = SettlingRow(id: rowID, since: .now, until: .now.addingTimeInterval(3))
-        if animated {
+        if usesTable {
+            // In the middle, and kept there as what's around it loads, until the reader scrolls.
+            tableJump(to: rowID, anchor: .center, animated: animated, holdFor: 3)
+            withAnimation(.easeOut(duration: 0.2)) { highlightedRow = rowID }
+        } else if animated {
             withAnimation(.snappy(duration: 0.3)) {
                 proxy.scrollTo(rowID, anchor: .center)
                 highlightedRow = rowID
@@ -1812,6 +2048,8 @@ struct TimelineView: View {
 
     /// Puts the row just gone to back in the middle, while it settles.
     private func recentre(_ proxy: ScrollViewProxy) {
+        // The table keeps the place itself, in the pass that changes it.
+        guard !usesTable else { return }
         guard let settling else { return }
         guard Date() < settling.until, !input.hasInput(since: settling.since) else {
             self.settling = nil
@@ -2969,9 +3207,15 @@ private struct MessageView: View {
     /// True while the "More" menu is open, which keeps the actions up under it.
     @State private var isMenuOpen = false
     /// Its spoilers clicked to show, by number.
-    @State private var shownSpoilers: Set<Int> = []
+    private var shownSpoilers: Set<Int> { opened.spoilers }
     /// The collapsible sections clicked open, or shut (CollapsibleSection).
-    @State private var toggledSections: Set<Int> = []
+    private var toggledSections: Set<Int> { opened.sections }
+    /// Its spoilers shown, sections opened or shut, code blocks shown in full: kept with the
+    /// conversation (`MessageOpenings`), so they stay as they are when this view is made again.
+    @Environment(\.messageOpenings) private var openings
+    private var opened: MessageOpenings.Row { openings.row(rowID) }
+    /// In the conversation's table, which draws the read receipts over its rows (`ReceiptPlacement`).
+    @Environment(\.receiptPlacement) private var receiptPlacement
     /// The bubble layout: where the bubble and what hangs under it sit in the row, how wide the
     /// row is, and how wide the hover actions are, to put the actions beside the bubble.
     @State private var bubbleFrame = CGRect.zero
@@ -3022,6 +3266,21 @@ private struct MessageView: View {
         return text == wanted.trimmingCharacters(in: ["!"])
     }
 
+    /// The read receipts, or the ticks. In the conversation's table, laid out here but hidden,
+    /// the table drawing them in that place over its rows, where someone's avatar can glide from
+    /// one message to the next (`ReceiptPlacement`).
+    @ViewBuilder private func receiptMarks() -> some View {
+        if let receiptPlacement {
+            ReceiptView(message: message, media: media, space: receipts)
+                .hidden()
+                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(ConversationCell.space)) }) { [rowID] frame in
+                    receiptPlacement.place(rowID, frame)
+                }
+        } else {
+            ReceiptView(message: message, media: media, space: receipts)
+        }
+    }
+
     var body: some View { WithPerceptionTracking {
         Group {
             switch layout {
@@ -3032,6 +3291,7 @@ private struct MessageView: View {
         }
         .environment(\.messageContentWidth, contentWidth)
         .environment(\.messageIsHovered, hover.row(rowID).isActive || isDevHovered)
+        .environment(\.messageOpenRow, opened)
         // A gutter on the right for read receipts, so they never sit on top of the text. Bubbles
         // keep theirs beside each bubble instead, so yours reach the margin as others' do.
         .padding(.trailing, layout == .bubbles ? 0 : ReceiptView.gutter)
@@ -3048,14 +3308,14 @@ private struct MessageView: View {
                     .fill(Color.accentColor.opacity(0.1))
                     .padding(.horizontal, -8)
                     .padding(.top, layout == .modern && message.showsHeader ? 4 : 0)
-                    .transition(.opacity)
+                    .transition(.fade)
             }
             if isHighlighted {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color.accentColor.opacity(0.2))
                     .padding(.horizontal, -8)
                     .padding(.top, layout == .modern && message.showsHeader ? 4 : 0)
-                    .transition(.opacity)
+                    .transition(.fade)
             }
             // Ties the floating actions to the message they act on. Not in the bubble layout,
             // where they sit beside the bubble itself.
@@ -3070,7 +3330,7 @@ private struct MessageView: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if layout != .bubbles {
-                ReceiptView(message: message, media: media, space: receipts)
+                receiptMarks()
                     .padding(.bottom, 3)
             }
         }
@@ -3400,7 +3660,7 @@ private struct MessageView: View {
                             // taking no room, they move from message to message without
                             // shifting anything.
                             .overlay(alignment: message.isOwn ? .bottomLeading : .bottomTrailing) {
-                                ReceiptView(message: message, media: media, space: receipts)
+                                receiptMarks()
                                     .fixedSize()
                                     .onGeometryChange(for: CGFloat.self, of: \.size.width) { receiptsWidth = $0 }
                                     // Just outside the bubble's edge, either side. (From the
@@ -3668,16 +3928,16 @@ private struct MessageView: View {
                     return .handled
                 }
                 if let section = CollapsibleSection.number(in: url) {
-                    toggledSections.formSymmetricDifference([section])
+                    opened.sections.formSymmetricDifference([section])
                     return .handled
                 }
                 guard let spoiler = Spoiler.number(in: url) else { return LinkPolicy.open(url) }
-                shownSpoilers.insert(spoiler)
+                opened.spoilers.insert(spoiler)
                 return .handled
             })
             .accessibilityActions {
                 if spoilerCount > shownSpoilers.count {
-                    Button("Show Spoilers") { shownSpoilers = Set(0..<spoilerCount) }
+                    Button("Show Spoilers") { opened.spoilers = Set(0..<spoilerCount) }
                 }
             }
     }
@@ -4196,14 +4456,14 @@ private struct ReceiptView: View {
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .contentTransition(.numericText())
-                            .transition(.opacity)
+                            .transition(.fade)
                     }
                     HStack(spacing: -4) {
                         ForEach(message.readers.prefix(Self.maxAvatars).reversed()) { reader in WithPerceptionTracking {
                             AvatarView(media: media, url: reader.avatarURL, name: reader.name, seed: reader.id, size: 16)
                                 .overlay { Circle().strokeBorder(.background, lineWidth: 1.5) }
                                 .matchedGeometryEffect(id: reader.id, in: space, isSource: true)
-                                .transition(reduceMotion ? .opacity : .scale(scale: 0.3).combined(with: .opacity))
+                                .transition(reduceMotion ? .fade : .scale(scale: 0.3).combined(with: .fade))
                         } }
                     }
                 }
@@ -4218,6 +4478,44 @@ private struct ReceiptView: View {
             DeliveryMark(delivery: delivery, readDate: message.readDate,
                          readDateIsExact: message.readDateIsExact)
         }
+    }
+}
+
+/// The read receipts of a stretch of the conversation's table, each where its row laid it out:
+/// in one view, so an avatar glides from the message someone had read to the next, as in the
+/// SwiftUI conversation.
+private struct ReceiptsLayer: View {
+    let layout: ReceiptsLayout
+    let media: MediaLoader
+    @Namespace private var space
+
+    var body: some View { WithPerceptionTracking {
+        PlacedLayout {
+            ForEach(layout.placed) { receipt in
+                ReceiptView(message: receipt.message, media: media, space: space)
+                    .fixedSize()
+                    .layoutValue(key: PlacedFrame.self, value: receipt.frame)
+            }
+        }
+    } }
+
+    /// Puts each view at its frame.
+    private struct PlacedLayout: Layout {
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            proposal.replacingUnspecifiedDimensions()
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            for subview in subviews {
+                let frame = subview[PlacedFrame.self]
+                subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                              anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+            }
+        }
+    }
+
+    private struct PlacedFrame: LayoutValueKey {
+        static let defaultValue = CGRect.zero
     }
 }
 
@@ -4419,6 +4717,38 @@ private final class JumpCounter {
     }
 }
 
+/// The AppKit table the conversation is in, handed what to show as the
+/// timeline changes.
+private struct ConversationTableHost: NSViewRepresentable {
+    let controller: ConversationTableController
+    let items: [ConversationItem]
+    let width: CGFloat
+    let insets: NSEdgeInsets
+    let configuration: AnyHashable
+    let followsNewest: Bool
+    let alignsToBottom: Bool
+    let content: (ConversationItem) -> AnyView
+
+    func makeNSView(context: Context) -> NSScrollView { controller.scrollView }
+
+    func updateNSView(_ view: NSScrollView, context: Context) {
+        controller.followsNewest = followsNewest
+        controller.alignsToBottom = alignsToBottom
+        controller.update(items: items, width: width, insets: insets, configuration: configuration,
+                          environment: context.environment, transaction: context.transaction, content: content)
+    }
+}
+
+private extension ConversationEnd {
+    var place: TimelineView.EndPlace {
+        switch self {
+        case .atEnd: .atEnd
+        case .nearEnd: .nearEnd
+        case .away: .away
+        }
+    }
+}
+
 /// Hands the reading place AppKit's scroll view, from inside the scroll content.
 private struct ScrollViewProbe: NSViewRepresentable {
     let place: ReadingPlace
@@ -4482,7 +4812,7 @@ private struct DeliveryMark: View {
             if delivery != .sending {
                 Image(systemName: "checkmark")
                     .offset(x: 5)
-                    .transition(.scale(scale: 0.4, anchor: .leading).combined(with: .opacity))
+                    .transition(.scale(scale: 0.4, anchor: .leading).combined(with: .fade))
             }
         }
         // Same width in every state, so the first tick doesn't shift when the second appears.

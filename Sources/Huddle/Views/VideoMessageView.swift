@@ -74,7 +74,7 @@ struct VideoMessageView: View {
             backdrop(size: size, isWider: size.width > film.width + 1)
             if phase == .ready, let player = playback.player {
                 VideoPlayerView(player: player)
-                    .transition(.opacity)
+                    .transition(.fade)
             } else {
                 still(film: film, size: size, shape: shape)
             }
@@ -121,7 +121,7 @@ struct VideoMessageView: View {
                             .aspectRatio(contentMode: .fill)
                             .frame(width: film.width, height: film.height)
                             .clipped()
-                            .transition(.opacity)
+                            .transition(.fade)
                     }
                 }
                 .frame(width: size.width, height: size.height)

@@ -38,7 +38,7 @@ struct RichMessageText: View {
                         MessageTableView(table: table)
                         if isLast, let trailing { trailing }
                     case .code(let code, let indent, let language):
-                        MessageCodeView(code: code, indent: indent, language: language)
+                        MessageCodeView(code: code, indent: indent, language: language, number: index)
                         if isLast, let trailing { trailing }
                     }
                 }
@@ -211,8 +211,26 @@ struct MessageCodeView: View {
     @State private var isOverButton = false
     @State private var isOverToggle = false
     @State private var copied = false
+    /// Its place among the message's pieces, by which the message keeps whether it was opened.
+    var number: Int?
+    /// The message's own record of what's been opened (`MessageOpenings`), if it's in a conversation.
+    @Environment(\.messageOpenRow) private var openRow
+    /// Opened or cut short with its button, where there's no message to keep it.
+    @State private var openedHere: Bool?
+
     /// Opened or cut short with its button; until then, as the preference has it.
-    @State private var opened: Bool?
+    private var opened: Bool? {
+        if let openRow, let number { return openRow.codeBlocks[number] }
+        return openedHere
+    }
+
+    private func setOpened(_ value: Bool) {
+        if let openRow, let number {
+            openRow.codeBlocks[number] = value
+        } else {
+            openedHere = value
+        }
+    }
 
     /// A block longer than this is cut short to its first `shownShort` lines: about a third of the
     /// window's height, as Element cuts one.
@@ -222,7 +240,7 @@ struct MessageCodeView: View {
     private static let buttonInset: CGFloat = 4
     private static let toggleHeight: CGFloat = 24
 
-    var body: some View {
+    var body: some View { WithPerceptionTracking {
         let lines = Self.lines(of: code)
         let isLong = lines.count > Self.longest
         let isShort = isLong && !(opened ?? preferences.showsInFull)
@@ -271,7 +289,7 @@ struct MessageCodeView: View {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             copied = false
         }
-    }
+    } }
 
     /// Where each line is in the code, its line break left out.
     static func lines(of code: AttributedString) -> [Range<AttributedString.Index>] {
@@ -321,7 +339,7 @@ struct MessageCodeView: View {
     private func toggleButton(lines: Int, isOpen: Bool) -> some View {
         VStack(spacing: 0) {
             Divider()
-            Button { opened = !isOpen } label: {
+            Button { setOpened(!isOpen) } label: {
                 HStack(spacing: 5) {
                     Image(systemName: isOpen ? "chevron.up" : "chevron.down")
                         .font(.system(size: 9, weight: .semibold))
