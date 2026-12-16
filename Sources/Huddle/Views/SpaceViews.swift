@@ -505,7 +505,7 @@ struct SpaceBrowserView: View {
             .id(currentID)
             .transition(.opacity)
         }
-        .navigationTitle(account.spaceName(spaceID))
+        .shownTitle(account.spaceName(spaceID))
     }
 
     /// "Work › Mobile", each part a way back to it.

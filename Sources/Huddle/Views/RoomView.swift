@@ -4,6 +4,8 @@ import SwiftUI
 struct RoomView: View {
     let account: AccountSession
     let roomID: String
+    /// False while another account is shown, this one kept drawn out of sight (`MainView`).
+    @Environment(\.isShownAccount) private var isShownAccount
     /// What the panel beside the timeline shows, if it is open.
     private var panel: ThreadPanel.Content? {
         get { account.sidePanels[roomID] }
@@ -110,84 +112,87 @@ struct RoomView: View {
                 // People's colours as this room has them, everywhere inside it (NameColors).
                 .environment(\.nameColorRoom, roomID)
                 .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        // A voice call: in a direct chat it rings the other person; in a room it
-                        // starts one, or joins the one going on.
-                        let calls = CallCenter.shared
-                        let hasCall = summary?.hasCall == true
-                        // With two people and no call going on, the older kind of call can be
-                        // had whatever the room's settings for Element Call's say.
-                        let canCall = timeline.permissions.canJoinCalls || (summary?.isOneToOne == true && !hasCall)
-                        Button {
-                            if isInCall {
-                                calls.hangUp(account: account, roomID: roomID)
-                            } else {
-                                calls.call(account: account, roomID: roomID, title: title)
-                            }
-                        } label: {
-                            // In the call: the button ends it, as End Call at the foot of the
-                            // room list does.
-                            if isInCall {
-                                Label {
-                                    Text("End Call")
-                                } icon: {
-                                    Image(systemName: "phone.down.fill")
-                                        .foregroundStyle(.red)
+                    // Only the account shown's: others' rooms kept drawn (`MainView`) add none.
+                    if isShownAccount {
+                        ToolbarItem(placement: .primaryAction) {
+                            // A voice call: in a direct chat it rings the other person; in a room it
+                            // starts one, or joins the one going on.
+                            let calls = CallCenter.shared
+                            let hasCall = summary?.hasCall == true
+                            // With two people and no call going on, the older kind of call can be
+                            // had whatever the room's settings for Element Call's say.
+                            let canCall = timeline.permissions.canJoinCalls || (summary?.isOneToOne == true && !hasCall)
+                            Button {
+                                if isInCall {
+                                    calls.hangUp(account: account, roomID: roomID)
+                                } else {
+                                    calls.call(account: account, roomID: roomID, title: title)
                                 }
-                            } else {
-                                Label(hasCall ? "Join Call" : "Call", systemImage: hasCall ? "phone.fill" : "phone")
-                            }
-                        }
-                        .disabled(!isInCall && !canCall)
-                        .help(isInCall ? "End the call"
-                              : !canCall ? "This room’s settings don’t let you take part in calls"
-                              : hasCall ? "Join the call going on here"
-                              : summary?.isDirect == true ? "Voice call" : "Start a voice call in this room")
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            if panel == .search {
-                                panel = nil
-                            } else {
-                                account.showSearch(scope: .room)
-                            }
-                        } label: {
-                            Label("Search", systemImage: "magnifyingglass")
-                        }
-                        .help("Search messages (⌘F)")
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            panel = panel == .info ? nil : .info
-                        } label: {
-                            Label("Info", systemImage: "info.circle")
-                        }
-                        .help("Details, members and settings (⌘I)")
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        let newThreads = max(timeline.unreadThreadRoots.count, timeline.newThreads.count)
-                        Button {
-                            panel = panel == .threadList ? nil : .threadList
-                        } label: {
-                            Label {
-                                Text("Threads")
-                            } icon: {
-                                // A dot while a thread has replies you haven't seen.
-                                Image(systemName: "bubble.left.and.text.bubble.right")
-                                    .overlay(alignment: .topTrailing) {
-                                        if newThreads > 0 {
-                                            Circle()
-                                                .fill(Color.accentColor)
-                                                .frame(width: 7, height: 7)
-                                                .offset(x: 3, y: -2)
-                                        }
+                            } label: {
+                                // In the call: the button ends it, as End Call at the foot of the
+                                // room list does.
+                                if isInCall {
+                                    Label {
+                                        Text("End Call")
+                                    } icon: {
+                                        Image(systemName: "phone.down.fill")
+                                            .foregroundStyle(.red)
                                     }
+                                } else {
+                                    Label(hasCall ? "Join Call" : "Call", systemImage: hasCall ? "phone.fill" : "phone")
+                                }
                             }
+                            .disabled(!isInCall && !canCall)
+                            .help(isInCall ? "End the call"
+                                  : !canCall ? "This room’s settings don’t let you take part in calls"
+                                  : hasCall ? "Join the call going on here"
+                                  : summary?.isDirect == true ? "Voice call" : "Start a voice call in this room")
                         }
-                        .help(newThreads == 0 ? "Threads in this room"
-                              : newThreads == 1 ? "Threads in this room: new replies in 1"
-                              : "Threads in this room: new replies in \(newThreads)")
-                        .accessibilityValue(newThreads == 0 ? "" : "New replies")
+                        ToolbarItem(placement: .primaryAction) {
+                            Button {
+                                if panel == .search {
+                                    panel = nil
+                                } else {
+                                    account.showSearch(scope: .room)
+                                }
+                            } label: {
+                                Label("Search", systemImage: "magnifyingglass")
+                            }
+                            .help("Search messages (⌘F)")
+                        }
+                        ToolbarItem(placement: .primaryAction) {
+                            Button {
+                                panel = panel == .info ? nil : .info
+                            } label: {
+                                Label("Info", systemImage: "info.circle")
+                            }
+                            .help("Details, members and settings (⌘I)")
+                        }
+                        ToolbarItem(placement: .primaryAction) {
+                            let newThreads = max(timeline.unreadThreadRoots.count, timeline.newThreads.count)
+                            Button {
+                                panel = panel == .threadList ? nil : .threadList
+                            } label: {
+                                Label {
+                                    Text("Threads")
+                                } icon: {
+                                    // A dot while a thread has replies you haven't seen.
+                                    Image(systemName: "bubble.left.and.text.bubble.right")
+                                        .overlay(alignment: .topTrailing) {
+                                            if newThreads > 0 {
+                                                Circle()
+                                                    .fill(Color.accentColor)
+                                                    .frame(width: 7, height: 7)
+                                                    .offset(x: 3, y: -2)
+                                            }
+                                        }
+                                }
+                            }
+                            .help(newThreads == 0 ? "Threads in this room"
+                                  : newThreads == 1 ? "Threads in this room: new replies in 1"
+                                  : "Threads in this room: new replies in \(newThreads)")
+                            .accessibilityValue(newThreads == 0 ? "" : "New replies")
+                        }
                     }
                 }
             } else {
@@ -206,9 +211,9 @@ struct RoomView: View {
             focused = nil
             account.roomWasLeft(roomID)
         }
-        .navigationTitle(title)
-        // In a direct chat, whether the other person is around; in a room, its topic.
-        .navigationSubtitle(subtitle)
+        // The window's, while its account is shown. Its subtitle: in a direct chat, whether the
+        // other person is around; in a room, its topic.
+        .shownTitle(title, subtitle: subtitle)
     }
 
     /// The panel's place at the room's trailing edge. Closed, it is no width at all, and the
