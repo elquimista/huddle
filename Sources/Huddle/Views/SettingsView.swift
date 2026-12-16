@@ -797,6 +797,8 @@ private struct PrivacySettingsTab: View {
     @AppSetting(HistoryIndexer.defaultsKey) private var indexesFullHistory = true
     @AppSetting(EncryptionPreferences.excludesInsecureDevicesKey) private var excludesInsecureDevices = false
     @AppSetting(LegacyCall.matrixOrgFallbackKey) private var usesMatrixOrgFallback = true
+    @AppSetting(LinkPreviewSettings.enabledKey) private var previewsLinks = true
+    @AppSetting(LinkPreviewSettings.encryptedKey) private var previewsLinksWhenEncrypted = false
 
     /// Every account's full-history pass, taken together.
     private var progress: (done: Int, total: Int)? {
@@ -822,6 +824,19 @@ private struct PrivacySettingsTab: View {
             } footer: { several in
                 SectionNote(text: "Turning it off also hides when others are typing."
                             + (several ? " Each account has its own, as Element keeps it." : ""))
+            }
+            Section {
+                Toggle(isOn: $previewsLinks) {
+                    Text("Show link previews")
+                    Text("Shows a card under a message with a link: the page’s title and picture, and its video to play.")
+                }
+                Toggle(isOn: $previewsLinksWhenEncrypted) {
+                    Text("Show link previews in encrypted rooms")
+                    Text("Your server sees the links it previews, which encryption otherwise keeps from it.")
+                }
+                .disabled(!previewsLinks)
+            } footer: {
+                SectionNote(text: "Your server fetches each page to preview it. Some servers don’t make previews.")
             }
             Section {
                 Toggle(isOn: $indexesFullHistory) {

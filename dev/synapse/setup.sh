@@ -45,6 +45,40 @@ extra_well_known_client_content:
 YAML
 fi
 
+# Link previews: off unless asked for, and only with a list of addresses the server may not
+# fetch from (Synapse's own example). Added to a server set up before they were.
+if ! grep -q '^url_preview_enabled:' data/homeserver.yaml; then
+  cat >> data/homeserver.yaml <<'YAML'
+
+# --- Link previews ---
+url_preview_enabled: true
+url_preview_ip_range_blacklist:
+  - 127.0.0.0/8
+  - 10.0.0.0/8
+  - 172.16.0.0/12
+  - 192.168.0.0/16
+  - 100.64.0.0/10
+  - 192.0.0.0/24
+  - 169.254.0.0/16
+  - 192.88.99.0/24
+  - 198.18.0.0/15
+  - 192.0.2.0/24
+  - 198.51.100.0/24
+  - 203.0.113.0/24
+  - 224.0.0.0/4
+  - ::1/128
+  - fe80::/10
+  - fc00::/7
+  - 2001:db8::/32
+  - ff00::/8
+  - fec0::/10
+YAML
+  # Read at start only.
+  if docker compose ps --status running --services 2>/dev/null | grep -qx synapse; then
+    docker compose restart synapse
+  fi
+fi
+
 docker compose up -d
 printf 'Waiting for Synapse'
 until curl -fs http://localhost:8008/health >/dev/null; do printf '.'; sleep 1; done
