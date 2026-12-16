@@ -239,6 +239,11 @@ final class VideoPlayback {
         owner = nil
     }
 
+    /// Stops a message's video, if it's the one loaded: its picture is being hidden.
+    func stop(id: String) {
+        if currentID == id { stop() }
+    }
+
     /// Stops the video if it was started from this timeline, which is going away.
     func stop(owner: AnyObject) {
         if self.owner == ObjectIdentifier(owner) { stop() }

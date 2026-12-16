@@ -4,6 +4,7 @@ import Perception
 
 /// A picture in the timeline: a blurred stand-in while it loads, then the picture itself, sized
 /// to fit without being enlarged. Animations play in place. Clicking opens it at full size.
+/// Hidden on this Mac (HiddenMedia.swift), it's a small tile saying so instead, and isn't loaded.
 struct ImageMessageView: View {
     let image: ImageAttachment
     let media: MediaLoader
@@ -17,6 +18,9 @@ struct ImageMessageView: View {
     let open: (NSImage?) -> Void
     /// Stops the upload and removes the message. Nil once it has been sent.
     var cancelUpload: (() -> Void)?
+    /// Hidden on this Mac: shown as a tile that shows it again (`show`) when clicked.
+    var isHidden = false
+    var show: () -> Void = {}
 
     @State private var still: NSImage?
     /// The picture's true size, when the sender reported it wrongly.
@@ -70,6 +74,14 @@ struct ImageMessageView: View {
     }
 
     var body: some View { WithPerceptionTracking {
+        if isHidden {
+            HiddenMediaTile(kind: image.isSticker ? .sticker : .image, show: show)
+        } else {
+            picture
+        }
+    } }
+
+    private var picture: some View { WithPerceptionTracking {
         let size = displaySize
         let still = shownStill
         // Rounded like everything else in the timeline, but gently on an image that is itself small.
@@ -320,6 +332,45 @@ struct ImageMessageView: View {
         return withheld.canBeShown
             ? "\(label), not downloaded (\(Self.describe(withheld))). Click to show it."
             : "\(label), too large to show (\(Self.describe(withheld))). Click to open it, to save it."
+    }
+}
+
+/// In place of a picture hidden on this Mac (HiddenMedia.swift), as Element's "Show image" is: a
+/// small tile saying so, which shows it again when clicked. Its message's menu has Show too.
+struct HiddenMediaTile: View {
+    let kind: HiddenMediaKind
+    let show: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        Button(action: show) {
+            HStack(spacing: 9) {
+                Image(systemName: "eye.slash")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(kind.noun) Hidden")
+                        .font(.callout.weight(.medium))
+                    Text("Click to show it")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 14)
+            .padding(.vertical, 8)
+            .background(Color.primary.opacity(isHovering ? 0.09 : 0.05), in: shape)
+            .overlay { shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5) }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .onHoverInFrontWindow { isHovering = $0 }
+        .help("Show this \(kind.noun.lowercased())")
+        .accessibilityLabel("\(kind.noun) hidden")
+        .accessibilityHint("Shows it")
     }
 }
 

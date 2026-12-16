@@ -332,6 +332,10 @@ private struct PinnedRow: View {
             if let text = copyableText {
                 Button("Copy Text") { MessageClipboard.copy(text: text, html: message.html) }
             }
+            if let kind = HiddenMediaKind(message.body), message.eventID != nil {
+                Divider()
+                Button(kind.menuTitle(isHidden: isMediaHidden)) { setMediaHidden(!isMediaHidden) }
+            }
             if canUnpin {
                 Divider()
                 Button("Unpin", action: unpin)
@@ -340,6 +344,17 @@ private struct PinnedRow: View {
         .accessibilityAction(named: message.threadRootID == nil ? "Go to Message" : "Show in Thread", go)
         .accessibilityAction(named: "Unpin") { if canUnpin { unpin() } }
     } }
+
+    /// Whether its picture is hidden on this Mac (HiddenMedia.swift), as in the conversation.
+    private var isMediaHidden: Bool {
+        guard let eventID = message.eventID, HiddenMediaKind(message.body) != nil else { return false }
+        return pins.hiddenMedia.contains(eventID)
+    }
+
+    private func setMediaHidden(_ isHidden: Bool) {
+        guard let eventID = message.eventID else { return }
+        pins.setMediaHidden(isHidden, eventID)
+    }
 
     /// When it was sent, the day included, and whether in a thread.
     private var subtitle: String {
@@ -386,11 +401,14 @@ private struct PinnedRow: View {
                 .fixedSize(horizontal: false, vertical: true)
         case .image(let image):
             ImageMessageView(image: image, media: media, open: { shown in
-                ImageViewerState.shared.open(image, media: media, placeholder: shown)
-            })
+                ImageViewerState.shared.open(image, media: media, placeholder: shown,
+                                             hide: { setMediaHidden(true) })
+            }, isHidden: isMediaHidden, show: { setMediaHidden(false) })
             caption(image.caption)
         case .file(let file):
-            if let video = file.video, file.isPlayableVideo, file.media != nil {
+            if file.video != nil, isMediaHidden {
+                HiddenMediaTile(kind: .video) { setMediaHidden(false) }
+            } else if let video = file.video, file.isPlayableVideo, file.media != nil {
                 VideoMessageView(id: message.eventID ?? file.filename, file: file, video: video, media: media, owner: pins)
             } else {
                 FileMessageView(file: file, media: media)

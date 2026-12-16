@@ -713,8 +713,8 @@ struct TimelineView: View {
                                     actions: MessageActions(openThread: onOpenThread,
                                                             reply: { startReply(to: $0) },
                                                             showOriginal: { showOriginal($0, proxy) },
-                                                            openImage: { image, shown in
-                                                                ImageViewerState.shared.open(image, media: media, placeholder: shown)
+                                                            openImage: { image, shown, hide in
+                                                                ImageViewerState.shared.open(image, media: media, placeholder: shown, hide: hide)
                                                             },
                                                             edit: { startEdit($0) },
                                                             delete: { askToDelete($0) },
@@ -897,8 +897,8 @@ struct TimelineView: View {
                                            actions: MessageActions(openThread: onOpenThread,
                                                                    reply: { startReply(to: $0) },
                                                                    showOriginal: { showOriginal($0, proxy) },
-                                                                   openImage: { image, shown in
-                                                                       ImageViewerState.shared.open(image, media: media, placeholder: shown)
+                                                                   openImage: { image, shown, hide in
+                                                                       ImageViewerState.shared.open(image, media: media, placeholder: shown, hide: hide)
                                                                    },
                                                                    edit: { startEdit($0) },
                                                                    delete: { askToDelete($0) },
@@ -3405,7 +3405,7 @@ private struct MessageView: View {
         case .text(let text), .emote(let text):
             share.append(.init("Copy Text") { MessageClipboard.copy(text: text, html: message.html) })
         case .image(let image) where message.sendState == nil:
-            share.append(.init("Open") { actions.openImage(image, nil) })
+            share.append(.init("Open") { actions.openImage(image, nil, hideFromViewer) })
             share.append(.init("Copy Image") {
                 Task {
                     if let data = try? await media.imageFile(source: image.media.source) { ImagePasteboard.copy(data) }
@@ -3426,6 +3426,13 @@ private struct MessageView: View {
             break
         }
 
+        // How it shows on this Mac: its picture hidden, or shown again.
+        var view: [MessageMenuItem] = []
+        if let kind = HiddenMediaKind(message.body), message.eventID != nil, message.sendState == nil {
+            let isHidden = isMediaHidden
+            view.append(.init(kind.menuTitle(isHidden: isHidden)) { setMediaHidden(!isHidden) })
+        }
+
         var remove: [MessageMenuItem] = []
         if canDelete { remove.append(.init(message.isOwn ? "Delete…" : "Remove…") { actions.delete(message) }) }
 
@@ -3435,7 +3442,27 @@ private struct MessageView: View {
             sender.append(.init("Ignore \(message.senderName)…") { actions.ignore(message) })
         }
 
-        return [respond, change, share, remove, sender].filter { !$0.isEmpty }
+        return [respond, change, share, view, remove, sender].filter { !$0.isEmpty }
+    }
+
+    /// Whether this message's picture is hidden on this Mac (HiddenMedia.swift). Read only for a
+    /// message that shows one, so hiding a picture redraws only messages with pictures.
+    var isMediaHidden: Bool {
+        guard let eventID = message.eventID, message.sendState == nil,
+              HiddenMediaKind(message.body) != nil else { return false }
+        return timeline.hiddenMedia.contains(eventID)
+    }
+
+    /// Hides this message's picture on this Mac, or shows it again.
+    func setMediaHidden(_ isHidden: Bool) {
+        guard let eventID = message.eventID else { return }
+        timeline.setMediaHidden(isHidden, eventID)
+    }
+
+    /// For the image viewer: hides the picture it shows, for a message that's been sent.
+    private var hideFromViewer: (() -> Void)? {
+        guard let eventID = message.eventID, message.sendState == nil else { return nil }
+        return { [timeline] in timeline.setMediaHidden(true, eventID) }
     }
 
     /// When this account is to be reminded of the message, if it is, and whether that's now.
@@ -3760,10 +3787,12 @@ private struct MessageView: View {
                 ImageMessageView(image: image, media: media, sendState: message.sendState,
                                  uploadProgress: message.uploadProgress,
                                  localPreview: message.localPreview,
-                                 open: { actions.openImage(image, $0) },
+                                 open: { actions.openImage(image, $0, hideFromViewer) },
                                  cancelUpload: message.sendState == nil ? nil : {
                                      Task { await timeline.discard(message.itemID) }
-                                 })
+                                 },
+                                 isHidden: isMediaHidden,
+                                 show: { setMediaHidden(false) })
                     .padding(bubbleSide, Bubble.tailWidth)
                     .help(message.date.formatted(date: .abbreviated, time: .shortened))
                 if let caption = image.caption {
@@ -3986,10 +4015,12 @@ private struct MessageView: View {
                 ImageMessageView(image: image, media: media, sendState: message.sendState,
                                  uploadProgress: message.uploadProgress,
                                  localPreview: message.localPreview,
-                                 open: { actions.openImage(image, $0) },
+                                 open: { actions.openImage(image, $0, hideFromViewer) },
                                  cancelUpload: message.sendState == nil ? nil : {
                                      Task { await timeline.discard(message.itemID) }
-                                 })
+                                 },
+                                 isHidden: isMediaHidden,
+                                 show: { setMediaHidden(false) })
                     .padding(.vertical, 3)
                 if let caption = image.caption {
                     RichMessageText(text: styled(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled)
@@ -5340,7 +5371,9 @@ extension MessageView {
         let cancel: (() -> Void)? = message.sendState == nil ? nil : {
             Task { await timeline.discard(message.itemID) }
         }
-        if let video = file.video, file.isPlayableVideo, file.media != nil || video.localURL != nil {
+        if file.video != nil, isMediaHidden {
+            HiddenMediaTile(kind: .video) { setMediaHidden(false) }
+        } else if let video = file.video, file.isPlayableVideo, file.media != nil || video.localURL != nil {
             VideoMessageView(id: message.eventID ?? file.media?.source.url() ?? file.filename, file: file,
                              video: video, media: media, owner: timeline, sendState: message.sendState,
                              uploadProgress: message.uploadProgress, cancelUpload: cancel)

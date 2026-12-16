@@ -271,6 +271,8 @@ final class RoomTimeline {
     /// those whose reminders are due: a reminder coming due changes no time, so this says so.
     var reminders: [String: Date] = [:]
     var dueReminders: Set<String> = []
+    /// Messages whose pictures are hidden on this Mac, by event ID (HiddenMedia.swift).
+    var hiddenMedia: Set<String> = []
     /// The room's pinned messages, by event ID, in the order they were pinned (oldest first).
     private(set) var pinnedEventIDs: [String] = []
     /// What this account may do to messages here.
@@ -698,6 +700,7 @@ final class RoomTimeline {
         let addsAbove = oldFirst != nil && oldFirst != newFirst && rows.contains(where: { $0.id == oldFirst })
         if addsAbove { willAddAbove?() }
         self.rows = rows
+        forgetDeletedHiddenMedia()
         if isLive { updateLatestReaction() }
         if addsAbove, let oldFirst {
             prependAnchorID = oldFirst
@@ -920,6 +923,20 @@ final class RoomTimeline {
     @PerceptionIgnored var roomName: (String) -> String? = { _ in nil }
     /// Opens the room a link clicked goes to, or asks whether to join it.
     @PerceptionIgnored var openRoomLink: (String) -> Void = { _ in }
+    /// Hides a message's picture on this Mac, or shows it again, by its event ID: in every view
+    /// of the room (HiddenMedia.swift).
+    @PerceptionIgnored var setMediaHidden: (_ isHidden: Bool, _ eventID: String) -> Void = { _, _ in }
+
+    /// A hidden picture's message deleted: nothing is left to hide, or to show again from its menu
+    /// (which a deleted message hasn't), so it's no longer kept as hidden (HiddenMedia.swift).
+    private func forgetDeletedHiddenMedia() {
+        guard !hiddenMedia.isEmpty else { return }
+        for row in rows {
+            guard let message = row.message, case .redacted = message.body, let eventID = message.eventID,
+                  hiddenMedia.contains(eventID) else { continue }
+            setMediaHidden(false, eventID)
+        }
+    }
 
     /// The user's names for people changed: everything naming them, drawn again.
     func namesChanged() {
