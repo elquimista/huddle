@@ -130,6 +130,9 @@ struct TimelineView: View {
     /// Which message shows its hover actions.
     @State private var hoverState = MessageHoverState()
     @Environment(\.controlActiveState) private var windowState
+    /// False while another account is shown, this one kept drawn out of sight (`MainView`): then
+    /// nothing here is read, and the keyboard and its keys are the account shown's.
+    @Environment(\.isShownAccount) private var isShownAccount
     /// The names' width while it is being dragged; saved for the room when the drag ends.
     @State private var draggedNameWidth: CGFloat?
     @FocusState private var composerFocused: Bool
@@ -182,13 +185,14 @@ struct TimelineView: View {
     /// Settings in front, the Mac locked, a picture being looked at, a sheet over the room) stay
     /// unread until it is.
     private var isInFrontOfUser: Bool {
-        (windowState == .key || DevHooks.assumesActive) && isWindowVisible && ImageViewerState.shared.item == nil
+        isShownAccount && (windowState == .key || DevHooks.assumesActive) && isWindowVisible
+            && ImageViewerState.shared.item == nil
     }
 
     /// The same, from AppKit as things are this moment, for checks made after SwiftUI's own
     /// update (`windowState` is as the view was last drawn).
     private var isInFrontNow: Bool {
-        guard let window = place.scrollView?.window else { return false }
+        guard isShownAccount, let window = place.scrollView?.window else { return false }
         return (DevHooks.assumesActive || (NSApp.isActive && window.isKeyWindow))
             && window.occlusionState.contains(.visible) && ImageViewerState.shared.item == nil
     }
@@ -392,6 +396,29 @@ struct TimelineView: View {
             timeline.setTyping(false)
             let timeline = timeline
             Task { await timeline.leave() }
+        }
+        // Another account shown, this one kept drawn out of sight (`MainView`): out of its way,
+        // as if gone, and back as it was when shown again, the composer taking the keyboard as on
+        // coming back to an account (`returnToComposer`).
+        .onChanged(of: isShownAccount) { _, shown in
+            if shown {
+                input.start()
+                pasteInterceptor.start()
+                if timeline.threadRoot == nil { typeToCompose.start() }
+                if account?.composerToFocus == draftKey {
+                    composerFocused = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { composerFocused = true }
+                }
+            } else {
+                composerFocused = false
+                ComposerFormat.shared.composer(draftKey, isFocused: false)
+                input.stop()
+                pasteInterceptor.stop()
+                typeToCompose.stop()
+                AudioPlayback.shared.stop(owner: timeline)
+                VideoPlayback.shared.stop(owner: timeline)
+                timeline.setTyping(false)
+            }
         }
     } }
 

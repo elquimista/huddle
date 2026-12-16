@@ -129,15 +129,66 @@ struct MainView: View {
     @Environment(AccountStore.self) private var store
     @Perception.Bindable var account: AccountSession
     @State private var sidebar = SidebarWidth()
+    /// The accounts shown since launch. Each one's columns stay drawn, out of sight, while
+    /// another is shown, so that going back to it shows them as they were, at once, rather than
+    /// building its room list and conversation anew, which took a third of a second.
+    @State private var drawn: [String] = []
+
+    /// The accounts whose columns are drawn, the one shown among them, in the store's order: each
+    /// keeps its place as the one shown changes.
+    private var kept: [AccountSession] {
+        store.accounts.filter { $0.id == account.id || drawn.contains($0.id) }
+    }
+
+    /// The sidebar: each kept account's spaces and room list, the one shown's over the others.
+    /// Apart from `body`, where the compiler can't work out its type in time.
+    private var sidebarColumns: some View {
+        ZStack {
+            ForEach(kept, id: \.id) { kept in WithPerceptionTracking {
+                HStack(spacing: 0) {
+                    SpaceRail(account: kept)
+                    Divider()
+                    RoomListView(account: kept)
+                }
+                .shownAccount(kept.id == account.id)
+            } }
+        }
+        // The window's, once, for the account shown (each account's list kept drawn would
+        // otherwise add its own).
+        .searchable(text: $account.searchText, placement: .sidebar, prompt: "Search rooms")
+        .navigationTitle(account.displayName ?? account.userID)
+    }
+
+    /// The main area: each kept account's room or space, the one shown's over the others.
+    private var detailColumns: some View {
+        // The edge between the toolbar and the conversation, drawn here because AppKit's
+        // own separator is turned off (see `detailTitlebarSeparatorHidden`). Above the
+        // content rather than over it: pictures scrolling up under it would cover it.
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(.separator)
+                .frame(height: 1)
+            ZStack {
+                ForEach(kept, id: \.id) { kept in WithPerceptionTracking {
+                    AccountDetail(account: kept)
+                        .shownAccount(kept.id == account.id)
+                } }
+            }
+            // The window's title, once, from what the account shown has open (`ShownTitle`);
+            // with nothing open, the account's name.
+            .overlayPreferenceValue(ShownTitleKey.self) { shown in WithPerceptionTracking {
+                Color.clear
+                    .navigationTitle(shown?.title ?? account.displayName ?? account.userID)
+                    .navigationSubtitle(shown?.subtitle ?? "")
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            } }
+        }
+    }
 
     var body: some View { WithPerceptionTracking {
         NavigationSplitView {
-            HStack(spacing: 0) {
-                SpaceRail(account: account)
-                Divider()
-                RoomListView(account: account)
-            }
-            .id(account.id)
+            sidebarColumns
             // Measured inside the column-width modifier: outside it, the split view no longer
             // sees the width and opens the sidebar far narrower than its minimum.
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sidebar.width = $0 }
@@ -161,29 +212,10 @@ struct MainView: View {
                 }
             }
         } detail: {
-            // The edge between the toolbar and the conversation, drawn here because AppKit's
-            // own separator is turned off (see `detailTitlebarSeparatorHidden`). Above the
-            // content rather than over it: pictures scrolling up under it would cover it.
-            VStack(spacing: 0) {
-                Rectangle()
-                    .fill(.separator)
-                    .frame(height: 1)
-                Group {
-                    if let spaceID = account.browsingSpaceID {
-                        SpaceBrowserView(account: account, spaceID: spaceID)
-                            .id(spaceID)
-                    } else if let roomID = account.selectedRoomID {
-                        RoomView(account: account, roomID: roomID)
-                            .id(roomID)
-                    } else {
-                        EmptyState("No Room Selected",
-                                               systemImage: "bubble.left.and.bubble.right",
-                                               description: Text("Pick a conversation from the list."))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
-                .id(account.id)
-            }
+            detailColumns
+        }
+        .onChanged(of: account.id, initial: true) {
+            if !drawn.contains(account.id) { drawn.append(account.id) }
         }
         .sheet(item: $account.sheet) { sheet in WithPerceptionTracking {
             AccountSheetView(account: account, sheet: sheet)
@@ -213,6 +245,73 @@ struct MainView: View {
         }
         .detailTitlebarSeparatorHidden()
     } }
+}
+
+/// An account's main area: the space being browsed, the room open, or neither.
+private struct AccountDetail: View {
+    let account: AccountSession
+
+    var body: some View { WithPerceptionTracking {
+        if let spaceID = account.browsingSpaceID {
+            SpaceBrowserView(account: account, spaceID: spaceID)
+                .id(spaceID)
+        } else if let roomID = account.selectedRoomID {
+            RoomView(account: account, roomID: roomID)
+                .id(roomID)
+        } else {
+            EmptyState("No Room Selected",
+                       systemImage: "bubble.left.and.bubble.right",
+                       description: Text("Pick a conversation from the list."))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    } }
+}
+
+extension EnvironmentValues {
+    /// False in an account's columns kept drawn while another account is shown (`MainView`):
+    /// nothing in them is read, has the keyboard, or adds to the window's toolbar.
+    @Entry var isShownAccount = true
+}
+
+/// The window's title and subtitle, from what the account shown has open (a room, a space): set
+/// once, in `MainView`, as an account kept drawn out of sight would otherwise set its own over it.
+struct ShownTitle: Equatable {
+    let title: String
+    var subtitle = ""
+}
+
+struct ShownTitleKey: PreferenceKey {
+    static let defaultValue: ShownTitle? = nil
+    static func reduce(value: inout ShownTitle?, nextValue: () -> ShownTitle?) {
+        value = value ?? nextValue()
+    }
+}
+
+private struct ShownTitleModifier: ViewModifier {
+    let title: ShownTitle
+    @Environment(\.isShownAccount) private var isShown
+
+    func body(content: Content) -> some View {
+        content.preference(key: ShownTitleKey.self, value: isShown ? title : nil)
+    }
+}
+
+extension View {
+    /// The window's title and subtitle while this is the account shown's (`ShownTitle`).
+    func shownTitle(_ title: String, subtitle: String = "") -> some View {
+        modifier(ShownTitleModifier(title: ShownTitle(title: title, subtitle: subtitle)))
+    }
+
+    /// An account's columns, shown or kept drawn out of sight (`MainView`): over the others, or
+    /// under them, invisible, taking no clicks or keys, and not there for VoiceOver.
+    func shownAccount(_ isShown: Bool) -> some View {
+        opacity(isShown ? 1 : 0)
+            .allowsHitTesting(isShown)
+            .disabled(!isShown)
+            .accessibilityHidden(!isShown)
+            .zIndex(isShown ? 1 : 0)
+            .environment(\.isShownAccount, isShown)
+    }
 }
 
 // The menus' items, each a view of its own: what they read of the account showing (its room,

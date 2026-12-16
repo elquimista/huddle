@@ -60,7 +60,7 @@ struct RoomListView: View {
             .onChanged(of: account.sections.flatMap { $0.rooms.map(\.id) }) { hover.rowsMoved() }
         } }
         .listStyle(.sidebar)
-        .searchable(text: $account.searchText, placement: .sidebar, prompt: "Search rooms")
+        // Its search field is the window's, for the account shown (`MainView`).
         .overlay {
             if account.sections.isEmpty {
                 if !account.searchText.isEmpty {
@@ -120,7 +120,6 @@ struct RoomListView: View {
                 } }
             }
         }
-        .navigationTitle(account.displayName ?? account.userID)
         .onChanged(of: account.asksForNewSection) { _, asks in
             guard asks else { return }
             account.asksForNewSection = false
