@@ -55,6 +55,8 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     let scrollView = NSScrollView()
     private let clip = ConversationClipView()
     private let table = ConversationTableView()
+    /// The rows' views and the receipts' layer, over the table (`ConversationOverlayView`).
+    fileprivate let overlay = ConversationOverlayView()
     private let column = NSTableColumn(identifier: .init("conversation"))
 
     private(set) var items: [ConversationItem] = []
@@ -162,6 +164,10 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         clip.contentHeight = { [weak self] in self?.contentHeight ?? 0 }
         scrollView.contentView = clip
         scrollView.documentView = table
+        overlay.wantsLayer = true
+        overlay.frame = table.frame
+        clip.addSubview(overlay, positioned: .above, relativeTo: table)
+        table.overlay = overlay
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
@@ -170,7 +176,8 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         scrollView.wantsLayer = true
         receiptsHost.sizingOptions = []
         receiptsHost.wantsLayer = true
-        table.addSubview(receiptsHost)
+        overlay.addSubview(receiptsHost)
+        overlay.receipts = receiptsHost
         clip.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: clip)
         NotificationCenter.default.addObserver(self, selector: #selector(liveScrollStarted), name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
@@ -360,7 +367,24 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         return max(1, height(of: items[row]))
     }
 
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? { nil }
+    /// A cell for Accessibility alone (`ConversationAccessibilityCell`): the table makes its rows'
+    /// and cells' elements from its cell views, and without one a row is an empty cell to
+    /// VoiceOver, Voice Control and the rest.
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let cell = tableView.makeView(withIdentifier: ConversationAccessibilityCell.reuseID, owner: nil)
+            as? ConversationAccessibilityCell ?? ConversationAccessibilityCell()
+        // The row's view is made first; if not, `didAdd` ties them.
+        if let rowView = tableView.rowView(atRow: row, makeIfNecessary: false) as? ConversationRowView {
+            Self.tie(cell, to: rowView)
+        }
+        return cell
+    }
+
+    /// A row's cell to its item's view, which it speaks for.
+    private static func tie(_ cell: ConversationAccessibilityCell, to rowView: ConversationRowView) {
+        cell.host = rowView.host
+        rowView.host.accessibilityCell = cell
+    }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         let view = tableView.makeView(withIdentifier: ConversationRowView.reuseID, owner: nil) as? ConversationRowView
@@ -374,6 +398,9 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
         // Later rows over earlier ones, as in a stack: a row's hover bar over the row above.
         (rowView as? ConversationRowView)?.order(CGFloat(row))
+        if let rowView = rowView as? ConversationRowView, let cell = rowView.view(atColumn: 0) as? ConversationAccessibilityCell {
+            Self.tie(cell, to: rowView)
+        }
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
@@ -804,11 +831,11 @@ fileprivate struct Measured: Equatable {
     let height: CGFloat
 }
 
-/// A row of the table. Its item's SwiftUI view (`host`) isn't inside it but beside it, on the
-/// table, over the row and the strip above it where the hover bar rides: a view inside the row
-/// would follow the pointer only within the row, and the bar, over the row above, would never
-/// hear the pointer reach it. The message above would take the pointer, its own bar coming up
-/// in its place, and the bar moving off as the pointer went to it.
+/// A row of the table. Its item's SwiftUI view (`host`) isn't inside it but over it, on the
+/// table's overlay (`ConversationOverlayView`), covering the row and the strip above it where the
+/// hover bar rides: a view inside the row would follow the pointer only within the row, and the
+/// bar, over the row above, would never hear the pointer reach it. The message above would take
+/// the pointer, its own bar coming up in its place, and the bar moving off as the pointer went to it.
 final class ConversationRowView: NSTableRowView {
     static let reuseID = NSUserInterfaceItemIdentifier("conversation-row")
     let host = ConversationHostView(rootView: AnyView(EmptyView()))
@@ -833,11 +860,11 @@ final class ConversationRowView: NSTableRowView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    // The hosted view goes where the row goes, and comes and goes with it.
+    // The hosted view comes and goes with the row, on the overlay over it.
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        if let superview {
-            if host.superview !== superview { superview.addSubview(host) }
+        if superview != nil, let overlay = controller?.overlay {
+            if host.superview !== overlay { overlay.addSubview(host) }
             placeHost()
         } else {
             host.removeFromSuperview()
@@ -884,14 +911,11 @@ final class ConversationRowView: NSTableRowView {
     override func drawBackground(in dirtyRect: NSRect) {}
     override func drawSelection(in dirtyRect: NSRect) {}
 
-    /// Clicks are for the hosted view, beside it.
+    /// Clicks are for the hosted view, over it.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    // For VoiceOver, the row holds its message.
-    override func accessibilityChildren() -> [Any]? { [host] }
 }
 
-/// A row's SwiftUI view, on the table over its row and the strip above it (`ConversationRowView`).
+/// A row's SwiftUI view, on the overlay over its row and the strip above it (`ConversationRowView`).
 /// It takes clicks on its own row, but for where the row below's hover bar reaches up over it;
 /// and over the row above, only where its own hover bar shows.
 final class ConversationHostView: NSHostingView<AnyView> {
@@ -910,7 +934,60 @@ final class ConversationHostView: NSHostingView<AnyView> {
         return super.hitTest(point)
     }
 
-    override func accessibilityParent() -> Any? { row ?? super.accessibilityParent() }
+    /// Its row's cell, which holds it for Accessibility (`ConversationAccessibilityCell`).
+    weak var accessibilityCell: ConversationAccessibilityCell?
+
+    // A group in its row's cell, of what its item shows (whose elements name it their parent).
+    // The cell's element, that is, which the table makes for the cell's view.
+    override func accessibilityParent() -> Any? {
+        guard let holder = accessibilityCell ?? row else { return super.accessibilityParent() }
+        return NSAccessibility.unignoredAncestor(of: holder)
+    }
+
+    /// Its row's, without the strip above it where its hover bar rides.
+    override func accessibilityFrame() -> NSRect {
+        var frame = super.accessibilityFrame()
+        frame.size.height = max(0, frame.height - ConversationTableController.overhang)
+        return frame
+    }
+}
+
+/// A row's cell in the table, there for Accessibility alone: the table makes its rows' and
+/// cells' elements from its cell views, and this one holds its item's view (`ConversationHostView`,
+/// which is over the row, not in it). It draws nothing and takes no clicks: they go to the item's view.
+final class ConversationAccessibilityCell: NSTableCellView {
+    static let reuseID = NSUserInterfaceItemIdentifier("conversation-cell")
+    weak var host: ConversationHostView?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        identifier = Self.reuseID
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func accessibilityChildren() -> [Any]? { host.map { [$0] } }
+}
+
+/// Over the table, scrolling with it: the rows' views (`ConversationRowView.host`) and the read
+/// receipts' layer. Beside the table rather than on it, as AppKit takes any view in a table for
+/// part of a row: one outside every row (as these are, reaching up over the row above) it
+/// couldn't name to Accessibility, and nothing they showed reached VoiceOver and the rest.
+/// As large as the table, and as it, flipped.
+final class ConversationOverlayView: NSView {
+    override var isFlipped: Bool { true }
+    /// The read receipts' layer, on it.
+    weak var receipts: ReceiptsHostView?
+
+    /// Clicks go to the views on it: a receipt first, drawn over the rows' views, which are on
+    /// it after the receipts' layer. Where none takes them, through it to the table.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let receipts, !receipts.isHidden, let hit = receipts.hitTest(convert(point, from: superview)) { return hit }
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
+    }
 }
 
 /// Keeps a conversation shorter than the view at its foot, where the newest message sits.
@@ -945,6 +1022,19 @@ final class ConversationTableView: NSTableView {
     override func prepareContent(in rect: NSRect) {
         let reach = max(visibleRect.height, 400)
         super.prepareContent(in: rect.insetBy(dx: 0, dy: -reach).intersection(bounds))
+    }
+
+    /// Its overlay, kept where it is and as large (`ConversationOverlayView`).
+    weak var overlay: NSView?
+
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+        super.setFrameOrigin(newOrigin)
+        overlay?.setFrameOrigin(newOrigin)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        overlay?.setFrameSize(newSize)
     }
 }
 
