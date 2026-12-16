@@ -3284,13 +3284,16 @@ private struct MessageView: View {
         return text == wanted.trimmingCharacters(in: ["!"])
     }
 
-    /// The read receipts, or the ticks. In the conversation's table, laid out here but hidden,
+    /// The read receipts, or the ticks. In the conversation's table, laid out here but not drawn,
     /// the table drawing them in that place over its rows, where someone's avatar can glide from
-    /// one message to the next (`ReceiptPlacement`).
+    /// one message to the next (`ReceiptPlacement`). For Accessibility they're these, in their
+    /// message, as in SwiftUI's scroll view: the table's layer is beside the rows.
     @ViewBuilder private func receiptMarks() -> some View {
         if let receiptPlacement {
             ReceiptView(message: message, media: media, space: receipts)
-                .hidden()
+                // Not drawn, but there for Accessibility (which a view at no opacity isn't).
+                .mask { Color.clear }
+                .allowsHitTesting(false)
                 // Where they went, as each layout works it out, for the table to draw them there;
                 // only while the row is drawn in the layout these were laid out in. Switched from
                 // Bubbles to Modern, say, the Bubbles ones can be worked out once more after the
