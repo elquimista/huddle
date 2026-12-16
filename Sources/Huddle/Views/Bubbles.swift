@@ -102,6 +102,47 @@ extension VerticalAlignment {
     }
 
     static let bubbleFoot = VerticalAlignment(BubbleFoot.self)
+
+    /// Where a message's read receipts are centred: on the middle of the last line of text in its
+    /// last bubble (`Bubble.receiptLine`), level with the words beside them. With no text (a
+    /// picture, a sticker), a little above its foot.
+    private enum ReceiptLine: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[.bottom] - 8 }
+    }
+
+    static let receiptLine = VerticalAlignment(ReceiptLine.self)
+}
+
+/// A message's last bubble, where its read receipts go: beside the caption under a picture or a
+/// file rather than the picture's edge, which can be far wider. Its leading edge for yours, its
+/// trailing edge for others'; with no bubble (a picture alone), the message's own edges.
+extension HorizontalAlignment {
+    private enum LastBubbleLeading: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[.leading] }
+    }
+
+    private enum LastBubbleTrailing: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[.trailing] }
+    }
+
+    static let lastBubbleLeading = HorizontalAlignment(LastBubbleLeading.self)
+    static let lastBubbleTrailing = HorizontalAlignment(LastBubbleTrailing.self)
+}
+
+extension Bubble {
+    /// Half the height of a capital in the messages' text: its last line's middle is this far
+    /// above its baseline.
+    static let halfCapHeight = (NSFont.systemFont(ofSize: NSFont.systemFontSize).capHeight / 2).rounded()
+}
+
+extension View {
+    /// This is a message's bubble of text: its read receipts sit beside it, level with its last
+    /// line (`receiptLine`, `lastBubbleLeading`, `lastBubbleTrailing`).
+    func receiptsBeside() -> some View {
+        alignmentGuide(.lastBubbleLeading) { $0[.leading] }
+            .alignmentGuide(.lastBubbleTrailing) { $0[.trailing] }
+            .alignmentGuide(.receiptLine) { $0[.lastTextBaseline] - Bubble.halfCapHeight }
+    }
 }
 
 extension View {
