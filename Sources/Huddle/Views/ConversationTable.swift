@@ -327,7 +327,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
 
     func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
         // Later rows over earlier ones, as in a stack: a row's hover bar over the row above.
-        rowView.layer?.zPosition = CGFloat(row)
+        (rowView as? ConversationRowView)?.order(CGFloat(row))
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
@@ -369,13 +369,13 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     }
 
     private func orderRowViews() {
-        table.enumerateAvailableRowViews { view, row in view.layer?.zPosition = CGFloat(row) }
+        table.enumerateAvailableRowViews { view, row in (view as? ConversationRowView)?.order(CGFloat(row)) }
     }
 
     /// Whether a click at this point in a row (its own coordinates) is for the row below's hover
     /// bar, which reaches up over it.
-    fileprivate func pointBelongsBelow(_ view: ConversationRowView, at point: NSPoint) -> Bool {
-        guard point.y > view.bounds.height - Self.overhang else { return false }
+    fileprivate func pointBelongsBelow(_ view: ConversationRowView, atRowY y: CGFloat) -> Bool {
+        guard y > view.bounds.height - Self.overhang else { return false }
         let row = table.row(for: view)
         guard row >= 0, row + 1 < items.count else { return false }
         return showsHoverBar(items[row + 1].id)
@@ -692,12 +692,17 @@ private struct Measured: Equatable {
     let height: CGFloat
 }
 
-/// A row of the table, hosting its item's SwiftUI view, reaching up over the row above for its
-/// hover bar.
+/// A row of the table. Its item's SwiftUI view (`host`) isn't inside it but beside it, on the
+/// table, over the row and the strip above it where the hover bar rides: a view inside the row
+/// would follow the pointer only within the row, and the bar, over the row above, would never
+/// hear the pointer reach it. The message above would take the pointer, its own bar coming up
+/// in its place, and the bar moving off as the pointer went to it.
 final class ConversationRowView: NSTableRowView {
     static let reuseID = NSUserInterfaceItemIdentifier("conversation-row")
-    let host = NSHostingView(rootView: AnyView(EmptyView()))
-    weak var controller: ConversationTableController?
+    let host = ConversationHostView(rootView: AnyView(EmptyView()))
+    weak var controller: ConversationTableController? {
+        didSet { host.controller = controller }
+    }
     var itemID: String?
     /// What the hosted view shows (`CellContent`), once it has been given its view.
     var cell: CellContent?
@@ -705,36 +710,85 @@ final class ConversationRowView: NSTableRowView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         host.sizingOptions = []
+        host.row = self
         wantsLayer = true
-        addSubview(host)
-        clipsToBounds = false
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override func layout() {
-        super.layout()
+    // The hosted view goes where the row goes, and comes and goes with it.
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if let superview {
+            if host.superview !== superview { superview.addSubview(host) }
+            placeHost()
+        } else {
+            host.removeFromSuperview()
+        }
+    }
+
+    override var frame: NSRect {
+        didSet { placeHost() }
+    }
+
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+        super.setFrameOrigin(newOrigin)
+        placeHost()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        placeHost()
+    }
+
+    override var isHidden: Bool {
+        didSet { host.isHidden = isHidden }
+    }
+
+    /// Over the row, and the strip above it where its hover bar rides.
+    private func placeHost() {
         let overhang = ConversationTableController.overhang
-        host.frame = NSRect(x: 0, y: -overhang, width: bounds.width, height: bounds.height + overhang)
+        let place = NSRect(x: frame.minX, y: frame.minY - overhang, width: frame.width, height: frame.height + overhang)
+        if host.frame != place { host.frame = place }
+    }
+
+    /// Its layer's place in the stack, the hosted view's with it.
+    func order(_ position: CGFloat) {
+        layer?.zPosition = position
+        host.layer?.zPosition = position
     }
 
     override func drawBackground(in dirtyRect: NSRect) {}
     override func drawSelection(in dirtyRect: NSRect) {}
 
+    /// Clicks are for the hosted view, beside it.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    // For VoiceOver, the row holds its message.
+    override func accessibilityChildren() -> [Any]? { [host] }
+}
+
+/// A row's SwiftUI view, on the table over its row and the strip above it (`ConversationRowView`).
+/// It takes clicks on its own row, but for where the row below's hover bar reaches up over it;
+/// and over the row above, only where its own hover bar shows.
+final class ConversationHostView: NSHostingView<AnyView> {
+    weak var row: ConversationRowView?
+    weak var controller: ConversationTableController?
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        if bounds.contains(local) {
-            // The row below's hover bar, reaching up over this one, takes the click.
-            if let controller, controller.pointBelongsBelow(self, at: local) { return nil }
+        guard bounds.contains(local), let row, let controller else { return nil }
+        let overhang = ConversationTableController.overhang
+        if local.y >= overhang {
+            if controller.pointBelongsBelow(row, atRowY: local.y - overhang) { return nil }
             return super.hitTest(point)
         }
-        // Over the row above, only where this row's hover bar is showing.
-        let overhang = ConversationTableController.overhang
-        guard local.y < 0, local.y >= -overhang, local.x >= 0, local.x <= bounds.width,
-              let itemID, controller?.showsHoverBar(itemID) == true else { return nil }
-        return host.hitTest(local)
+        guard let id = row.itemID, controller.showsHoverBar(id) else { return nil }
+        return super.hitTest(point)
     }
+
+    override func accessibilityParent() -> Any? { row ?? super.accessibilityParent() }
 }
 
 /// Keeps a conversation shorter than the view at its foot, where the newest message sits.
