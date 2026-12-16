@@ -122,6 +122,8 @@ struct TimelineView: View {
     @State private var searchTask: Task<Void, Never>?
     @Environment(\.accountSession) private var account
     @AppStorage(MessageLayout.key) private var chosenLayout = MessageLayout.modern
+    @AppStorage(LinkPreviewSettings.enabledKey) private var previewsLinks = true
+    @AppStorage(LinkPreviewSettings.encryptedKey) private var previewsLinksWhenEncrypted = false
     @Environment(\.forcedMessageLayout) private var forcedLayout
     @AppStorage(EmojiSize.key) private var emojiSize = EmojiSize.large
     /// Which message shows its hover actions.
@@ -773,6 +775,7 @@ struct TimelineView: View {
             .environment(\.ircNameWidth, nameWidth)
             .environment(\.messageHover, hoverState)
             .environment(\.messageOpenings, timeline.openings)
+            .environment(\.showsLinkPreviews, showsLinkPreviews)
             .environment(\.readingPlace, place)
             // A popover of the window's own (an emoji picker) leaves it active, not inactive.
             .onChange(of: windowState, initial: true) { _, state in
@@ -874,7 +877,17 @@ struct TimelineView: View {
     /// What changes how every row in view is drawn.
     private var rowConfiguration: AnyHashable {
         [highlightedRow ?? "", editTarget.map { String(describing: $0.itemID) } ?? "", searchingFor ?? "",
-         String(describing: forcedLayout ?? chosenLayout), String(describing: emojiSize), "\(nameWidth)"]
+         String(describing: forcedLayout ?? chosenLayout), String(describing: emojiSize), "\(nameWidth)",
+         "\(showsLinkPreviews)"]
+    }
+
+    /// Whether messages' links get previews here: as Settings has it for a room that's
+    /// encrypted, or one that isn't (`LinkPreviewSettings`).
+    private var showsLinkPreviews: Bool {
+        // A room not (yet) in the account's list counts as encrypted, to be safe.
+        let encrypted = account?.rooms.first(where: { $0.id == timeline.roomID })?.isEncrypted ?? true
+        return LinkPreviewSettings.shows(enabled: previewsLinks, inEncryptedRooms: previewsLinksWhenEncrypted,
+                                         inEncryptedRoom: encrypted)
     }
 
     /// One item's view, in its cell of the table.
@@ -917,6 +930,7 @@ struct TimelineView: View {
             .environment(\.ircNameWidth, nameWidth)
             .environment(\.messageHover, hoverState)
             .environment(\.messageOpenings, timeline.openings)
+            .environment(\.showsLinkPreviews, showsLinkPreviews)
             // The table keeps the place itself as pictures take their size.
             .environment(\.readingPlace, nil))
     }
@@ -3155,6 +3169,9 @@ private struct MessageView: View {
     }
     /// Which message shows its actions: this one, while the pointer is on it or its action bar.
     @Environment(\.messageHover) private var hover
+    @Environment(\.accountSession) private var account
+    /// Whether its link gets a preview under it (`LinkPreviewCard`).
+    @Environment(\.showsLinkPreviews) private var showsLinkPreviews
     @State private var showsPicker = false
     /// The emoji picker of the add-reaction chip after the reactions.
     @State private var showsReactionPicker = false
@@ -3245,6 +3262,7 @@ private struct MessageView: View {
 
     var body: some View {
         let _ = drawnLayout.layout = layout
+        let link = previewedLink
         Group {
             switch layout {
             case .modern: modernRow
@@ -3313,6 +3331,11 @@ private struct MessageView: View {
         .onHover { hover.pointer(isOver: $0, message: rowID) }
         .modifier(MessageActionsMenus(sections: menuSections(includingReplies: true)))
         .animation(.easeOut(duration: 0.15), value: isBeingEdited)
+        // Asks the server what its link leads to, once for each link while Huddle runs.
+        .task(id: link) {
+            guard let link, let account else { return }
+            await account.linkPreviews.load(link, sentAt: message.date, from: account)
+        }
     }
 
     /// How tall the hover bar is: its buttons and the padding around them.
@@ -3536,7 +3559,28 @@ private struct MessageView: View {
         }
         replyQuote
         bodyView
+        linkPreview(maxWidth: contentWidth)
         underneath
+    }
+
+    /// The link a preview is shown for: the message's first to a web page, as Slack has it. Not
+    /// for a message of large emoji, nor where the conversation doesn't preview links.
+    private var previewedLink: URL? {
+        guard showsLinkPreviews, !isLargeEmoji else { return nil }
+        switch message.body {
+        case .text(let text), .emote(let text):
+            return MessageLinks.links(in: styled(text)).lazy.map(\.url).first(where: LinkPreviews.isPreviewable)
+        default:
+            return nil
+        }
+    }
+
+    /// What the message's link leads to, once the server has said.
+    @ViewBuilder private func linkPreview(maxWidth: CGFloat) -> some View {
+        if let link = previewedLink, let preview = account?.linkPreviews.preview(of: link) {
+            LinkPreviewCard(preview: preview, rowID: rowID, media: media,
+                            maxWidth: maxWidth.isFinite ? maxWidth : LinkPreviewCard.widest)
+        }
     }
 
     @ViewBuilder private var replyQuote: some View {
@@ -3664,6 +3708,8 @@ private struct MessageView: View {
                             .overlay(alignment: message.isOwn ? .leading : .trailing) {
                                 if showsActions { bubbleActions }
                             }
+                        linkPreview(maxWidth: contentWidth + Bubble.textInset.leading + Bubble.textInset.trailing)
+                            .padding(bubbleSide, Bubble.tailWidth)
                         underneath
                             .padding(bubbleSide, Bubble.tailWidth)
                     }

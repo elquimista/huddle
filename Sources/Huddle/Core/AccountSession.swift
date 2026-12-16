@@ -401,6 +401,8 @@ final class AccountSession: Identifiable {
     @ObservationIgnored private var searchModel: MessageSearch?
     /// Goes through encrypted rooms' whole history, so search finds all of it.
     let historyIndexer = HistoryIndexer()
+    /// What the links in messages lead to, as the server previews them.
+    let linkPreviews = LinkPreviews()
     /// The room last open with each space selected ("" for Home), to go back to.
     @ObservationIgnored private var lastRoomBySpace: [String: String] = [:]
     /// The room that was open when the app last quit, to open again once the room list has it.
