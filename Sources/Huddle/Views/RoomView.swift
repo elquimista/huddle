@@ -4,8 +4,6 @@ import SwiftUI
 struct RoomView: View {
     let account: AccountSession
     let roomID: String
-    /// False while another account is shown, this one kept drawn out of sight (`MainView`).
-    @Environment(\.isShownAccount) private var isShownAccount
     /// What the panel beside the timeline shows, if it is open.
     private var panel: ThreadPanel.Content? {
         get { account.sidePanels[roomID] }
@@ -54,8 +52,6 @@ struct RoomView: View {
             if let room = account.room(id: roomID), room.membership() == .invited || summary?.isInvite == true {
                 InviteView(account: account, roomID: roomID, name: title)
             } else if let timeline = account.timeline(for: roomID) {
-                // Read here rather than in the toolbar's content, whose changes aren't followed.
-                let isInCall = CallCenter.shared.isInCall(account: account, roomID: roomID)
                 GeometryReader { geometry in
                     let layout = PanelLayout(width: geometry.size.width, preferred: CGFloat(preferredPanelWidth))
                     ZStack(alignment: .trailing) {
@@ -111,90 +107,6 @@ struct RoomView: View {
                 .onChange(of: panel) { _, new in panelChanged(to: new) }
                 // People's colours as this room has them, everywhere inside it (NameColors).
                 .environment(\.nameColorRoom, roomID)
-                .toolbar {
-                    // Only the account shown's: others' rooms kept drawn (`MainView`) add none.
-                    if isShownAccount {
-                        ToolbarItem(placement: .primaryAction) {
-                            // A voice call: in a direct chat it rings the other person; in a room it
-                            // starts one, or joins the one going on.
-                            let calls = CallCenter.shared
-                            let hasCall = summary?.hasCall == true
-                            // With two people and no call going on, the older kind of call can be
-                            // had whatever the room's settings for Element Call's say.
-                            let canCall = timeline.permissions.canJoinCalls || (summary?.isOneToOne == true && !hasCall)
-                            Button {
-                                if isInCall {
-                                    calls.hangUp(account: account, roomID: roomID)
-                                } else {
-                                    calls.call(account: account, roomID: roomID, title: title)
-                                }
-                            } label: {
-                                // In the call: the button ends it, as End Call at the foot of the
-                                // room list does.
-                                if isInCall {
-                                    Label {
-                                        Text("End Call")
-                                    } icon: {
-                                        Image(systemName: "phone.down.fill")
-                                            .foregroundStyle(.red)
-                                    }
-                                } else {
-                                    Label(hasCall ? "Join Call" : "Call", systemImage: hasCall ? "phone.fill" : "phone")
-                                }
-                            }
-                            .disabled(!isInCall && !canCall)
-                            .help(isInCall ? "End the call"
-                                  : !canCall ? "This room’s settings don’t let you take part in calls"
-                                  : hasCall ? "Join the call going on here"
-                                  : summary?.isDirect == true ? "Voice call" : "Start a voice call in this room")
-                        }
-                        ToolbarItem(placement: .primaryAction) {
-                            Button {
-                                if panel == .search {
-                                    panel = nil
-                                } else {
-                                    account.showSearch(scope: .room)
-                                }
-                            } label: {
-                                Label("Search", systemImage: "magnifyingglass")
-                            }
-                            .help("Search messages (⌘F)")
-                        }
-                        ToolbarItem(placement: .primaryAction) {
-                            Button {
-                                panel = panel == .info ? nil : .info
-                            } label: {
-                                Label("Info", systemImage: "info.circle")
-                            }
-                            .help("Details, members and settings (⌘I)")
-                        }
-                        ToolbarItem(placement: .primaryAction) {
-                            let newThreads = max(timeline.unreadThreadRoots.count, timeline.newThreads.count)
-                            Button {
-                                panel = panel == .threadList ? nil : .threadList
-                            } label: {
-                                Label {
-                                    Text("Threads")
-                                } icon: {
-                                    // A dot while a thread has replies you haven't seen.
-                                    Image(systemName: "bubble.left.and.text.bubble.right")
-                                        .overlay(alignment: .topTrailing) {
-                                            if newThreads > 0 {
-                                                Circle()
-                                                    .fill(Color.accentColor)
-                                                    .frame(width: 7, height: 7)
-                                                    .offset(x: 3, y: -2)
-                                            }
-                                        }
-                                }
-                            }
-                            .help(newThreads == 0 ? "Threads in this room"
-                                  : newThreads == 1 ? "Threads in this room: new replies in 1"
-                                  : "Threads in this room: new replies in \(newThreads)")
-                            .accessibilityValue(newThreads == 0 ? "" : "New replies")
-                        }
-                    }
-                }
             } else {
                 ContentUnavailableView("Room Unavailable", systemImage: "questionmark.bubble")
             }
@@ -211,7 +123,7 @@ struct RoomView: View {
             focused = nil
             account.roomWasLeft(roomID)
         }
-        // The window's, while its account is shown. Its subtitle: in a direct chat, whether the
+        // The window's, while it's shown. Its subtitle: in a direct chat, whether the
         // other person is around; in a room, its topic.
         .shownTitle(title, subtitle: subtitle)
     }
@@ -470,5 +382,147 @@ private struct PanelResizeHandle: View {
         guard wanted != cursorShown else { return }
         cursorShown = wanted
         if wanted { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+    }
+}
+
+/// The open room's buttons in the toolbar: one set, for whichever room is open (`MainView`),
+/// rather than each room's own, which a room switch took down and put up anew, with the toolbar
+/// laid out again (half of what switching to a room kept drawn took). Each button is a view of
+/// its own, which follows what it reads: the toolbar's content doesn't.
+struct RoomToolbar: ToolbarContent {
+    let account: AccountSession
+    let roomID: String
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            RoomCallButton(account: account, roomID: roomID)
+        }
+        ToolbarItem(placement: .primaryAction) {
+            RoomPanelButton(account: account, roomID: roomID, content: .search)
+        }
+        ToolbarItem(placement: .primaryAction) {
+            RoomPanelButton(account: account, roomID: roomID, content: .info)
+        }
+        ToolbarItem(placement: .primaryAction) {
+            RoomPanelButton(account: account, roomID: roomID, content: .threadList)
+        }
+    }
+}
+
+/// A voice call: in a direct chat it rings the other person; in a room it starts one, or joins
+/// the one going on.
+private struct RoomCallButton: View {
+    let account: AccountSession
+    let roomID: String
+
+    var body: some View {
+        let calls = CallCenter.shared
+        let isInCall = calls.isInCall(account: account, roomID: roomID)
+        let summary = account.rooms.first { $0.id == roomID }
+        let hasCall = summary?.hasCall == true
+        // With two people and no call going on, the older kind of call can be had whatever the
+        // room's settings for Element Call's say.
+        let canCall = account.timeline(for: roomID)?.permissions.canJoinCalls == true
+            || (summary?.isOneToOne == true && !hasCall)
+        Button {
+            if isInCall {
+                calls.hangUp(account: account, roomID: roomID)
+            } else {
+                calls.call(account: account, roomID: roomID,
+                           title: summary?.name ?? account.room(id: roomID)?.displayName() ?? "Room")
+            }
+        } label: {
+            // In the call: the button ends it, as End Call at the foot of the room list does.
+            if isInCall {
+                Label {
+                    Text("End Call")
+                } icon: {
+                    Image(systemName: "phone.down.fill")
+                        .foregroundStyle(.red)
+                }
+            } else {
+                Label(hasCall ? "Join Call" : "Call", systemImage: hasCall ? "phone.fill" : "phone")
+            }
+        }
+        .disabled(!isInCall && !canCall)
+        .help(isInCall ? "End the call"
+              : !canCall ? "This room’s settings don’t let you take part in calls"
+              : hasCall ? "Join the call going on here"
+              : summary?.isDirect == true ? "Voice call" : "Start a voice call in this room")
+    }
+}
+
+/// Search, Info or Threads: opens its panel beside the conversation, or closes it.
+private struct RoomPanelButton: View {
+    let account: AccountSession
+    let roomID: String
+    let content: ThreadPanel.Content
+
+    private var panel: ThreadPanel.Content? {
+        get { account.sidePanels[roomID] }
+        nonmutating set { account.sidePanels[roomID] = newValue }
+    }
+
+    var body: some View {
+        switch content {
+        case .search:
+            Button {
+                if panel == .search {
+                    panel = nil
+                } else {
+                    account.showSearch(scope: .room)
+                }
+            } label: {
+                Label("Search", systemImage: "magnifyingglass")
+            }
+            .help("Search messages (⌘F)")
+        case .threadList:
+            let timeline = account.timeline(for: roomID)
+            let newThreads = max(timeline?.unreadThreadRoots.count ?? 0, timeline?.newThreads.count ?? 0)
+            Button {
+                panel = panel == .threadList ? nil : .threadList
+            } label: {
+                Label {
+                    Text("Threads")
+                } icon: {
+                    // A dot while a thread has replies you haven't seen.
+                    Image(systemName: "bubble.left.and.text.bubble.right")
+                        .overlay(alignment: .topTrailing) {
+                            if newThreads > 0 {
+                                Circle()
+                                    .fill(Color.accentColor)
+                                    .frame(width: 7, height: 7)
+                                    .offset(x: 3, y: -2)
+                            }
+                        }
+                }
+            }
+            .help(newThreads == 0 ? "Threads in this room"
+                  : newThreads == 1 ? "Threads in this room: new replies in 1"
+                  : "Threads in this room: new replies in \(newThreads)")
+            .accessibilityValue(newThreads == 0 ? "" : "New replies")
+        case .info:
+            Button {
+                panel = panel == .info ? nil : .info
+            } label: {
+                Label("Info", systemImage: "info.circle")
+            }
+            .help("Details, members and settings (⌘I)")
+        default:
+            EmptyView()
+        }
+    }
+}
+
+extension AccountSession {
+    /// The open room, if its conversation is showing, with its buttons in the toolbar
+    /// (`RoomToolbar`): not while a space is browsed, nor for an invitation or a room Huddle
+    /// can't show, as `RoomView` has them.
+    var roomShowingConversation: String? {
+        guard browsingSpaceID == nil, let roomID = selectedRoomID else { return nil }
+        if room(id: roomID)?.membership() == .invited || rooms.first(where: { $0.id == roomID })?.isInvite == true {
+            return nil
+        }
+        return timeline(for: roomID) == nil ? nil : roomID
     }
 }

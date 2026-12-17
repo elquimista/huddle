@@ -27,6 +27,11 @@ final class RoomListHover: NSObject {
     private weak var window: NSWindow?
     private weak var clipView: NSClipView?
     private var isResolving = false
+    /// False while its list is kept drawn out of sight (`SpaceRoomList`): the pointer is the
+    /// list showing's. Coming into sight, it looks where the pointer is.
+    var isShown = true {
+        didSet { if isShown != oldValue { resolveSoon() } }
+    }
 
     /// Where the pointer is taken to be, in window coordinates, for tests that can't move the real
     /// one (HUDDLE_DEV_POINTER).
@@ -120,7 +125,7 @@ final class RoomListHover: NSObject {
 
     private func pointedAt() -> String? {
         // A Mac window behind another doesn't answer the pointer.
-        guard let window, window.isVisible,
+        guard isShown, let window, window.isVisible,
               DevHooks.assumesActive || (NSApp.isActive && (window.isKeyWindow || window.isMainWindow)) else { return nil }
         let location = Self.devPointer ?? window.mouseLocationOutsideOfEventStream
         // Where two rows' reach meets, the one already pointed at keeps it.
