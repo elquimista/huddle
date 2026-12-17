@@ -50,18 +50,21 @@ actor MediaSizes {
     }
 
     /// A thumbnail that moves, if the picture does and the server makes such thumbnails (the
-    /// `animated` the SDK has no way to ask for; Matrix 1.11): `pixels` on a side at most. Nil if
-    /// the server couldn't be asked, or sent something too large to be a thumbnail.
-    func movingThumbnail(of source: MediaSource, pixels: Int, client: Client) async -> Data? {
+    /// `animated` the SDK has no way to ask for; Matrix 1.11): `pixels` on a side at most, with
+    /// the media type the server reported for it. Nil if the server couldn't be asked, or sent
+    /// something too large to be a thumbnail.
+    func movingThumbnail(of source: MediaSource, pixels: Int, client: Client) async -> (data: Data, type: String?)? {
         guard !DevHooks.stillThumbnails else { return nil }
         let query = [URLQueryItem(name: "width", value: "\(pixels)"), URLQueryItem(name: "height", value: "\(pixels)"),
                      URLQueryItem(name: "method", value: "scale"), URLQueryItem(name: "animated", value: "true")]
         guard var request = Self.request(for: source.url(), client: client, endpoint: "thumbnail", query: query) else { return nil }
         request.httpMethod = "GET"
         guard let (data, response) = try? await session.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty,
+              let http = response as? HTTPURLResponse, http.statusCode == 200, !data.isEmpty,
               data.count <= MediaLoader.largestAutomaticThumbnail else { return nil }
-        return data
+        let type = http.value(forHTTPHeaderField: "Content-Type")?.split(separator: ";").first
+            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        return (data, type)
     }
 
     /// A HEAD request for the file at `mxc://<server>/<id>` (or its thumbnail, `endpoint`, with

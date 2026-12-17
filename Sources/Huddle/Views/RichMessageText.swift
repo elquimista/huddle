@@ -6,20 +6,30 @@ import SwiftUI
 /// `trailing` (" (edited)"), if any, follows the last of them. Custom emoji are their pictures,
 /// `emojiHeight` points tall, once loaded.
 struct RichMessageText: View {
-    let text: AttributedString
+    let rendered: RenderedMessage
     let trailing: Text?
     var emojiHeight: CGFloat = MessageText.emojiHeight
 
+    init(rendered: RenderedMessage, trailing: Text?, emojiHeight: CGFloat = MessageText.emojiHeight) {
+        self.rendered = rendered
+        self.trailing = trailing
+        self.emojiHeight = emojiHeight
+    }
+
+    init(text: AttributedString, trailing: Text?, emojiHeight: CGFloat = MessageText.emojiHeight) {
+        self.init(rendered: RenderedMessage(text), trailing: trailing, emojiHeight: emojiHeight)
+    }
+
     var body: some View { WithPerceptionTracking {
         content
-            .linkActions(for: text)
-            .loadsCustomEmoji(in: text)
+            .modifier(LinkActions(links: rendered.links))
+            .loadsCustomEmoji(sources: rendered.allEmojiSources)
     } }
 
     @ViewBuilder private var content: some View {
-        let segments = MessageSegments.split(text)
+        let segments = rendered.segments
         if segments.count == 1, case .text(let only)? = segments.first {
-            CustomEmojiText(sources: MessageText.emojiSources(in: only)) { drawnOver in
+            CustomEmojiText(sources: rendered.segmentEmojiSources.first ?? []) { drawnOver in
                 let shown = MessageText.text(only, emojiHeight: emojiHeight, movingDrawnOver: drawnOver)
                 return trailing.map { shown + $0 } ?? shown
             }
@@ -29,7 +39,9 @@ struct RichMessageText: View {
                     let isLast = index == segments.count - 1
                     switch segment {
                     case .text(let piece):
-                        CustomEmojiText(sources: MessageText.emojiSources(in: piece)) { drawnOver in
+                        let sources = rendered.segmentEmojiSources.indices.contains(index)
+                            ? rendered.segmentEmojiSources[index] : []
+                        CustomEmojiText(sources: sources) { drawnOver in
                             let shown = MessageText.text(piece, emojiHeight: emojiHeight, movingDrawnOver: drawnOver)
                             return isLast ? trailing.map { shown + $0 } ?? shown : shown
                         }
@@ -421,13 +433,18 @@ extension View {
     /// For VoiceOver, an action opening each link in `text` as a click on it does, by way of
     /// `openURL` (LinkPolicy): VoiceOver's own press on a link in a Text does nothing at all.
     func linkActions(for text: AttributedString) -> some View {
-        modifier(LinkActions(links: MessageLinks.links(in: text)))
+        linkActions(links: MessageLinks.links(in: text))
+    }
+
+    func linkActions(links: [MessageLinks.Link]) -> some View {
+        modifier(LinkActions(links: links))
     }
 }
 
 private struct LinkActions: ViewModifier {
     let links: [MessageLinks.Link]
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverIsOn
 
     /// What a link's action is called: "Open “…”", "Show “Bob”" for a mention, and "Show" or
     /// "Hide" for a collapsible section, by its summary.
@@ -441,13 +458,17 @@ private struct LinkActions: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content.accessibilityActions {
-            // Last first: SwiftUI lists actions back to front, and VoiceOver should read them
-            // in the message's order.
-            ForEach(links.reversed()) { link in
-                // A mention shows the person's card; a collapsible section's summary opens or shuts it.
-                Button(Self.title(of: link)) { openURL(link.url) }
+        if !links.isEmpty, voiceOverIsOn || DevHooks.accessibilityActions {
+            content.accessibilityActions {
+                // Last first: SwiftUI lists actions back to front, and VoiceOver should read them
+                // in the message's order.
+                ForEach(links.reversed()) { link in
+                    // A mention shows the person's card; a collapsible section's summary opens or shuts it.
+                    Button(Self.title(of: link)) { openURL(link.url) }
+                }
             }
+        } else {
+            content
         }
     }
 }
@@ -477,6 +498,7 @@ enum MessageLinks {
             links.append(Link(id: links.count, text: shown.count > 60 ? shown.prefix(59) + "…" : shown, url: found.url))
         }
         for (url, range) in text.runs[\.link] {
+            if links.count >= most { break }
             guard let url, Spoiler.number(in: url) == nil else {
                 end()
                 continue

@@ -58,9 +58,18 @@ struct PresenceInfo: Equatable {
 /// Only while the user shares their own, as in most messaging apps: someone who doesn't share
 /// whether they're online doesn't see whether others are. Nothing is asked for then, and what was
 /// known is forgotten.
+/// One person's latest presence, observed on its own so updating one chat doesn't redraw every
+/// other direct-chat row and kept-drawn room.
+@MainActor @Perceptible
+final class PresenceSlot {
+    var value: PresenceInfo?
+    init(_ value: PresenceInfo?) { self.value = value }
+}
+
 @MainActor @Perceptible
 final class PresenceTracker {
     private(set) var people: [String: PresenceInfo] = [:]
+    @PerceptionIgnored private var slots: [String: PresenceSlot] = [:]
 
     @PerceptionIgnored private let client: Client
     @PerceptionIgnored private var watched: Set<String> = []
@@ -79,6 +88,14 @@ final class PresenceTracker {
 
     init(client: Client) {
         self.client = client
+    }
+
+    /// One person's presence, observed for that person alone.
+    func info(for user: String) -> PresenceInfo? {
+        if let slot = slots[user] { return slot.value }
+        let slot = PresenceSlot(_people[user])
+        slots[user] = slot
+        return slot.value
     }
 
     /// The people to keep up to date, and the one to watch most closely.
@@ -123,6 +140,7 @@ final class PresenceTracker {
             poll()
         } else {
             people = [:]
+            for slot in slots.values where slot.value != nil { slot.value = nil }
         }
     }
 
@@ -166,7 +184,11 @@ final class PresenceTracker {
             self.inFlight.remove(user)
             self.fetchedAt[user] = Date()
             switch result {
-            case .info(let info): if self.isShown, self.people[user] != info { self.people[user] = info }
+            case .info(let info):
+                if self.isShown, self.people[user] != info {
+                    self.people[user] = info
+                    self.slots[user]?.value = info
+                }
             case .unsupported: self.isUnsupported = true
             case .failed: break
             }

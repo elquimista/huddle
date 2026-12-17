@@ -373,18 +373,18 @@ private struct PinnedRow: View {
         }
     }
 
-    private func styled(_ text: String) -> AttributedString {
+    private func rendered(_ text: String) -> RenderedMessage {
         let names = !message.mentionedNames.isEmpty || text.contains("@")
             || message.html?.contains("@") == true || message.html?.contains("%40") == true ? pins.nameVersion : 0
-        return MessageFormatter.renderCached(text: text, html: message.html, mentionsRoom: message.mentionsRoom,
-                                             ownUserID: pins.ownUserID, names: names,
-                                             name: pins.knownName(for:), roomName: pins.roomName)
+        return MessageFormatter.renderMessageCached(text: text, html: message.html, mentionsRoom: message.mentionsRoom,
+                                                    ownUserID: pins.ownUserID, names: names,
+                                                    name: pins.knownName(for:), roomName: pins.roomName)
     }
 
     private func caption(_ caption: String?) -> some View {
         Group {
             if let caption {
-                RichMessageText(text: styled(caption), trailing: nil)
+                RichMessageText(rendered: rendered(caption), trailing: nil)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -394,12 +394,13 @@ private struct PinnedRow: View {
     @ViewBuilder private var content: some View {
         switch message.body {
         case .text(let text):
-            RichMessageText(text: styled(text), trailing: nil)
+            RichMessageText(rendered: rendered(text), trailing: nil)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case .emote(let text):
-            (Text("* \(message.senderName) ") + Text(styled(text)))
-                .linkActions(for: styled(text))
+            let r = rendered(text)
+            (Text("* \(message.senderName) ") + Text(r.attributed))
+                .linkActions(links: r.links)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case .image(let image):

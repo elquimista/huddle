@@ -34,7 +34,11 @@ let package = Package(
         // release build, whose data is the user's.
         .testTarget(
             name: "HuddleTests",
-            dependencies: ["Huddle", .product(name: "MatrixRustSDK", package: "MatrixRustSDK")],
+            dependencies: [
+                "Huddle",
+                .product(name: "MatrixRustSDK", package: "MatrixRustSDK"),
+                .product(name: "Perception", package: "swift-perception"),
+            ],
             path: "Tests/HuddleTests",
             resources: [.copy("Fixtures")]
         ),

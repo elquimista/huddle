@@ -40,7 +40,7 @@ struct PersonCard: View {
     }
     private var title: String { contactName ?? ownName }
     private var avatarURL: String? { found?.avatarURL ?? knownAvatarURL }
-    private var presence: PresenceInfo? { account.presence.people[userID] }
+    private var presence: PresenceInfo? { account.presence.info(for: userID) }
 
     var body: some View { WithPerceptionTracking {
         VStack(alignment: .leading, spacing: 12) {

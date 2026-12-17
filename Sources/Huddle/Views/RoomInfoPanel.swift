@@ -741,7 +741,7 @@ private struct MemberRow: View {
         // While naming, Escape is the field's, not the panel's to close.
         .preference(key: PanelTakesEscape.self, value: isRenaming)
         .task { if DevHooks.renamesMember == member.userID { startRenaming() } }
-        .accessibilityActions {
+        .modifier(VoiceOverOnlyActions {
             if canName {
                 Button("Set Name", action: startRenaming)
             }
@@ -757,7 +757,7 @@ private struct MemberRow: View {
             if let remove {
                 Button(member.isInvited ? "Withdraw Invitation" : "Remove from \(noun)", action: remove)
             }
-        }
+        })
     } }
 
     private var hasActions: Bool { roles != nil || remove != nil || verify != nil || canName || ignore != nil }

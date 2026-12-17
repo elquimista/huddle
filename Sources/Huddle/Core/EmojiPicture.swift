@@ -21,8 +21,11 @@ struct EmojiPicture: @unchecked Sendable {
     /// (or third…), each shown as long as those it stands for.
     static let memoryBudget = 3 * 1024 * 1024
 
-    /// The picture in `data`, no more than `pixels` on a side; nil if it doesn't decode.
-    init?(_ data: Data, pixels: Int) {
+    /// The picture in `data`, no more than `pixels` on a side; nil if it doesn't decode, or when
+    /// `onlyIfMoving` is true and the file has only one frame (skipping a redundant full decode of
+    /// static WebP or GIF originals).
+    init?(_ data: Data, pixels: Int, onlyIfMoving: Bool = false) {
+        if onlyIfMoving, Self.isKnownSingleFrameWebP(data) { return nil }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -31,9 +34,11 @@ struct EmojiPicture: @unchecked Sendable {
             kCGImageSourceShouldCacheImmediately: true,
         ]
         let count = CGImageSourceGetCount(source)
+        if onlyIfMoving, count <= 1 { return nil }
         // Each frame is decoded whole before it's made small: not one of more pixels than a
         // picture in a message is decoded unasked.
         guard count > 1, MediaLoader.excessPixels(in: data) == nil else {
+            if onlyIfMoving { return nil }
             guard let still = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
             self.init(frames: [still], ends: [])
             return
@@ -52,6 +57,21 @@ struct EmojiPicture: @unchecked Sendable {
         }
         guard let first = frames.first else { return nil }
         self.init(frames: frames.count > 1 ? frames : [first], ends: frames.count > 1 ? ends : [])
+    }
+
+    /// Quick header check for RIFF/WEBP files: an animated WebP must begin with a VP8X chunk whose
+    /// animation flag (`0x02`) is set. Any VP8/VP8L WebP, or VP8X without that flag, is single-frame.
+    static func isKnownSingleFrameWebP(_ data: Data) -> Bool {
+        guard data.count >= 21 else { return false }
+        return data.withUnsafeBytes { raw -> Bool in
+            guard let bytes = raw.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                  bytes[0] == 0x52, bytes[1] == 0x49, bytes[2] == 0x46, bytes[3] == 0x46, // "RIFF"
+                  bytes[8] == 0x57, bytes[9] == 0x45, bytes[10] == 0x42, bytes[11] == 0x50 // "WEBP"
+            else { return false }
+            let isVP8X = bytes[12] == 0x56 && bytes[13] == 0x50 && bytes[14] == 0x38 && bytes[15] == 0x58
+            if !isVP8X { return true }
+            return (bytes[20] & 0x02) == 0
+        }
     }
 
     init(frames: [CGImage], ends: [Double]) {

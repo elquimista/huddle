@@ -11,14 +11,26 @@ import SwiftUI
 /// a space for it, and a copy of the text over it draws its frames there (`CustomEmojiText`);
 /// an emoji on its own is a layer given each frame (`EmojiLayerView`). The clock stops while
 /// none that move are shown, or Huddle's windows can't be seen.
+/// One custom emoji or sticker's loaded image, observed on its own so loading one picture in a
+/// picker doesn't redraw every other cell and custom-emoji message.
+@MainActor @Perceptible
+final class EmojiSlot {
+    var image: CGImage?
+    var animation: EmojiAnimation?
+}
+
 @MainActor @Perceptible
 final class CustomEmojiImages {
     static let shared = CustomEmojiImages()
 
-    /// Each picture, or the first frame of one that moves.
-    private(set) var images: [String: CGImage] = [:]
-    @PerceptionIgnored private var animations: [String: EmojiAnimation] = [:]
-    @PerceptionIgnored private var loading: Set<String> = []
+    /// Decoded frames kept in memory at once; inactive entries beyond this are evicted least-recently-used.
+    nonisolated static let memoryLimit = 64 * 1024 * 1024
+
+    @PerceptionIgnored private var slots: [String: EmojiSlot] = [:]
+    @PerceptionIgnored private var costs: [String: Int] = [:]
+    @PerceptionIgnored private var lruOrder: [String] = []
+    @PerceptionIgnored private(set) var totalBytes = 0
+    @PerceptionIgnored private var inFlight: [String: Task<EmojiPicture?, Never>] = [:]
     /// Not to be asked for again this run: no picture there, or none that decodes.
     @PerceptionIgnored private var failed: Set<String> = []
     /// The layers showing each picture on its own, given each frame as it comes.
@@ -30,8 +42,10 @@ final class CustomEmojiImages {
     /// Pixels on a side asked for: as sharp as the largest it's drawn (a message of nothing but
     /// emoji, extra large), on a Retina screen.
     private static let pixels = 112
+    private static let maxConcurrentLoads = 8
 
-    private init() {
+    init(observesOcclusion: Bool = true) {
+        guard observesOcclusion else { return }
         // Moving on again once a window can be seen again.
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeOcclusionStateNotification,
                                                object: nil, queue: .main) { _ in
@@ -39,32 +53,128 @@ final class CustomEmojiImages {
         }
     }
 
+    private func slot(for source: String) -> EmojiSlot {
+        if let existing = slots[source] {
+            touch(source)
+            return existing
+        }
+        let created = EmojiSlot()
+        slots[source] = created
+        return created
+    }
+
+    private func touch(_ source: String) {
+        guard costs[source] != nil, lruOrder.last != source else { return }
+        lruOrder.removeAll { $0 == source }
+        lruOrder.append(source)
+    }
+
+    /// The picture (or first frame) at `source`, observed for `source` alone.
+    func picture(for source: String) -> CGImage? {
+        slot(for: source).image
+    }
+
     func load(_ sources: [String], with media: MediaLoader) async {
-        for source in sources where images[source] == nil && !failed.contains(source) && !loading.contains(source) {
-            loading.insert(source)
-            let picture = await media.emojiPicture(url: source, pixels: Self.pixels)
-            loading.remove(source)
-            if let picture, let first = picture.frames.first {
-                if picture.isMoving { animations[source] = EmojiAnimation(picture) }
-                images[source] = first
-                if picture.isMoving { startClock() }
-            } else if !Task.isCancelled {
-                failed.insert(source)
+        var unique: [String] = []
+        for source in sources where slots[source]?.image == nil && !failed.contains(source) && !unique.contains(source) {
+            unique.append(source)
+        }
+        guard !unique.isEmpty else { return }
+        if unique.count == 1 {
+            await loadOne(unique[0], with: media)
+            return
+        }
+        await withTaskGroup(of: Void.self) { group in
+            var started = 0
+            for source in unique {
+                if started >= Self.maxConcurrentLoads {
+                    await group.next()
+                }
+                started += 1
+                group.addTask { @MainActor in
+                    await self.loadOne(source, with: media)
+                }
             }
+        }
+    }
+
+    private func loadOne(_ source: String, with media: MediaLoader) async {
+        if slots[source]?.image != nil || failed.contains(source) { return }
+        if let existing = inFlight[source] {
+            _ = await existing.value
+            return
+        }
+        let pixels = Self.pixels
+        let task = Task.detached {
+            await media.emojiPicture(url: source, pixels: pixels)
+        }
+        inFlight[source] = task
+        let picture = await task.value
+        inFlight[source] = nil
+        if let picture, let first = picture.frames.first {
+            store(picture, first: first, for: source)
+        } else if !Task.isCancelled {
+            failed.insert(source)
+        }
+    }
+
+    /// Stores a decoded emoji picture and trims inactive entries beyond `memoryLimit`.
+    func store(_ picture: EmojiPicture, first: CGImage? = nil, for source: String) {
+        guard let first = first ?? picture.frames.first else { return }
+        let target = slot(for: source)
+        if let previous = costs.removeValue(forKey: source) {
+            totalBytes -= previous
+            lruOrder.removeAll { $0 == source }
+        }
+        let cost = picture.frames.reduce(0) { $0 + max($1.width * $1.height * 4, 64) }
+        costs[source] = cost
+        totalBytes += cost
+        lruOrder.append(source)
+        target.animation = picture.isMoving ? EmojiAnimation(picture) : nil
+        target.image = first
+        if picture.isMoving { startClock() }
+        trimCacheIfNeeded(keeping: source)
+    }
+
+    private func isActive(_ source: String) -> Bool {
+        if inText[source] != nil { return true }
+        if let views = layers[source], !views.allObjects.isEmpty { return true }
+        return false
+    }
+
+    func trimCacheIfNeeded(keeping protected: String? = nil, limit: Int = memoryLimit) {
+        guard totalBytes > limit else { return }
+        var index = 0
+        while totalBytes > limit, index < lruOrder.count {
+            let candidate = lruOrder[index]
+            if candidate == protected || isActive(candidate) {
+                index += 1
+                continue
+            }
+            lruOrder.remove(at: index)
+            if let removedCost = costs.removeValue(forKey: candidate) {
+                totalBytes -= removedCost
+            }
+            if let slot = slots[candidate] {
+                slot.animation = nil
+                slot.image = nil
+            }
+            slots.removeValue(forKey: candidate)
         }
     }
 
     /// Whether the picture at `source` moves, once it's loaded.
     func moves(_ source: String) -> Bool {
-        animations[source] != nil
+        slots[source]?.animation != nil
     }
 
     /// The emoji's picture, `height` points tall, if it's loaded: for one that moves, its first
     /// frame, or with `clearIfMoving`, nothing the same size, for its frames to be drawn over
     /// (CustomEmojiText).
     func image(for emoji: CustomEmoji, height: CGFloat, clearIfMoving: Bool = false) -> Image? {
-        guard var picture = images[emoji.source], picture.height > 0 else { return nil }
-        if clearIfMoving, animations[emoji.source] != nil, let clear = Self.clear(width: picture.width, height: picture.height) {
+        let entry = slot(for: emoji.source)
+        guard var picture = entry.image, picture.height > 0 else { return nil }
+        if clearIfMoving, entry.animation != nil, let clear = Self.clear(width: picture.width, height: picture.height) {
             picture = clear
         }
         return Image(picture, scale: CGFloat(picture.height) / height, label: Text(emoji.label))
@@ -88,7 +198,8 @@ final class CustomEmojiImages {
     func frames(for sources: [String]) -> [String: CGImage] {
         var frames: [String: CGImage] = [:]
         for source in sources {
-            guard images[source] != nil, let animation = animations[source] else { continue }
+            let entry = slot(for: source)
+            guard entry.image != nil, let animation = entry.animation else { continue }
             frames[source] = animation.picture.frames[animation.index]
         }
         return frames
@@ -108,12 +219,14 @@ final class CustomEmojiImages {
             guard let count = inText[source] else { continue }
             inText[source] = count > 1 ? count - 1 : nil
         }
+        trimCacheIfNeeded()
     }
 
     /// A layer showing the picture at `source` on its own: the frame it's at now, if it moves
     /// and `plays`, after which it's given each as it comes. Its first, otherwise.
     func attach(_ view: EmojiLayerView, to source: String, plays: Bool) -> CGImage? {
-        guard let animation = animations[source], plays else { return images[source] }
+        let entry = slot(for: source)
+        guard let animation = entry.animation, plays else { return entry.image }
         let views = layers[source] ?? .weakObjects()
         views.add(view)
         layers[source] = views
@@ -141,7 +254,8 @@ final class CustomEmojiImages {
         guard DevHooks.assumesActive || NSApp.occlusionState.contains(.visible) else { return nil }
         let now = ProcessInfo.processInfo.systemUptime
         var next = Double.infinity
-        for (source, animation) in animations {
+        for (source, entry) in slots {
+            guard let animation = entry.animation else { continue }
             let views = layers[source]?.allObjects ?? []
             guard inText[source] != nil || !views.isEmpty else { continue }
             let (index, due) = animation.picture.frame(at: now)
@@ -202,7 +316,7 @@ enum MessageText {
     }
 
     /// The pictures of the custom emoji in `text`, each once.
-    static func emojiSources(in text: AttributedString) -> [String] {
+    nonisolated static func emojiSources(in text: AttributedString) -> [String] {
         var sources: [String] = []
         for (emoji, _) in text.runs[CustomEmojiAttribute.self] {
             if let source = emoji?.source, !sources.contains(source) { sources.append(source) }
@@ -212,7 +326,7 @@ enum MessageText {
 
     /// Whether `text` is nothing but a few emoji, custom ones among them: drawn large, as a
     /// message of a few emoji is.
-    static func isOnlyEmoji(_ text: AttributedString) -> Bool {
+    nonisolated static func isOnlyEmoji(_ text: AttributedString) -> Bool {
         var count = 0
         var custom = 0
         for (emoji, range) in text.runs[CustomEmojiAttribute.self] {
@@ -240,7 +354,11 @@ extension View {
     /// Loads the pictures of the custom emoji in `text`, for MessageText to draw, and moves
     /// those that move on while it's shown.
     func loadsCustomEmoji(in text: AttributedString) -> some View {
-        modifier(CustomEmojiLoader(sources: MessageText.emojiSources(in: text)))
+        loadsCustomEmoji(sources: MessageText.emojiSources(in: text))
+    }
+
+    func loadsCustomEmoji(sources: [String]) -> some View {
+        modifier(CustomEmojiLoader(sources: sources))
     }
 }
 
@@ -448,7 +566,7 @@ struct EmoticonImage: View {
 
     var body: some View { WithPerceptionTracking {
         Group {
-            if let picture = CustomEmojiImages.shared.images[url] {
+            if let picture = CustomEmojiImages.shared.picture(for: url) {
                 if CustomEmojiImages.shared.moves(url) {
                     EmojiLayer(source: url, plays: isShown && playsAnimatedImages)
                 } else {

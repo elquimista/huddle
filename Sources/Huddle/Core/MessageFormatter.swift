@@ -3,6 +3,52 @@ import MatrixRustSDK
 import SwiftUI
 import Perception
 
+/// A rendered message and the derived slices its row reads every time it draws: its segments
+/// (tables, code blocks, text), custom-emoji sources, VoiceOver link actions, first previewable
+/// web link, and whether it is large custom-emoji-only. Computed once when cached rather than
+/// re-walking `AttributedString.runs` on every cell body evaluation.
+struct RenderedMessage {
+    let attributed: AttributedString
+    let segments: [MessageSegments.Segment]
+    let segmentEmojiSources: [[String]]
+    let allEmojiSources: [String]
+    let links: [MessageLinks.Link]
+    let previewableLink: URL?
+    let isOnlyEmoji: Bool
+
+    init(_ attributed: AttributedString) {
+        self.attributed = attributed
+        let segments = MessageSegments.split(attributed)
+        self.segments = segments
+        var perSegment: [[String]] = []
+        perSegment.reserveCapacity(segments.count)
+        var combined: [String] = []
+        var seen: Set<String> = []
+        for segment in segments {
+            if case .text(let piece) = segment {
+                let sources = MessageText.emojiSources(in: piece)
+                perSegment.append(sources)
+                for source in sources where seen.insert(source).inserted {
+                    combined.append(source)
+                }
+            } else {
+                perSegment.append([])
+            }
+        }
+        if segments.count != 1 || !(segments.first.map { if case .text = $0 { true } else { false } } ?? false) {
+            for source in MessageText.emojiSources(in: attributed) where seen.insert(source).inserted {
+                combined.append(source)
+            }
+        }
+        self.segmentEmojiSources = perSegment
+        self.allEmojiSources = combined
+        let links = MessageLinks.links(in: attributed)
+        self.links = links
+        self.previewableLink = links.lazy.map(\.url).first(where: LinkPreviews.isPreviewable)
+        self.isOnlyEmoji = MessageText.isOnlyEmoji(attributed)
+    }
+}
+
 /// Turns a message into styled text: Matrix's HTML formatting (bold, code, lists, quotes),
 /// clickable links, and mentions drawn as pills with the person's name.
 enum MessageFormatter {
@@ -44,15 +90,25 @@ enum MessageFormatter {
                              names: Int, shownSpoilers: Set<Int> = [], toggledSections: Set<Int> = [],
                              name: @escaping (String) -> String?,
                              roomName: @escaping (String) -> String? = { _ in nil }) -> AttributedString {
+        renderMessageCached(text: text, html: html, mentionsRoom: mentionsRoom, ownUserID: ownUserID,
+                            names: names, shownSpoilers: shownSpoilers, toggledSections: toggledSections,
+                            name: name, roomName: roomName).attributed
+    }
+
+    static func renderMessageCached(text: String, html: String?, mentionsRoom: Bool, ownUserID: String,
+                                    names: Int, shownSpoilers: Set<Int> = [], toggledSections: Set<Int> = [],
+                                    name: @escaping (String) -> String?,
+                                    roomName: @escaping (String) -> String? = { _ in nil }) -> RenderedMessage {
         let spoilers = shownSpoilers.sorted().map(String.init).joined(separator: ",")
             + "|" + toggledSections.sorted().map(String.init).joined(separator: ",")
         // The names of the rooms it links to, as now: one joined or renamed since, drawn again.
         let rooms = html.map { roomsLinked(in: $0).map { roomName($0) ?? "" }.joined(separator: "\u{2}") } ?? ""
         let key = "\(names)\u{1}\(ownUserID)\u{1}\(mentionsRoom)\u{1}\(spoilers)\u{1}\(rooms)\u{1}\(html ?? "")\u{1}\(text)" as NSString
         if let cached = renderCache.object(forKey: key) { return cached.value }
-        let rendered = render(text: text, html: html, mentionsRoom: mentionsRoom, ownUserID: ownUserID,
-                              shownSpoilers: shownSpoilers, toggledSections: toggledSections,
-                              name: name, roomName: roomName)
+        let attributed = render(text: text, html: html, mentionsRoom: mentionsRoom, ownUserID: ownUserID,
+                                shownSpoilers: shownSpoilers, toggledSections: toggledSections,
+                                name: name, roomName: roomName)
+        let rendered = RenderedMessage(attributed)
         renderCache.setObject(RenderedText(rendered), forKey: key)
         return rendered
     }
@@ -69,8 +125,8 @@ enum MessageFormatter {
     }
 
     private final class RenderedText {
-        let value: AttributedString
-        init(_ value: AttributedString) { self.value = value }
+        let value: RenderedMessage
+        init(_ value: RenderedMessage) { self.value = value }
     }
 
     private static let renderCache: NSCache<NSString, RenderedText> = {
@@ -215,7 +271,7 @@ enum MessageFormatter {
     }
 
     /// Made once: building a detector is costly, and every message on screen goes through one.
-    private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
     private static func linkBareURLs(in text: inout AttributedString) {
         guard let detector = linkDetector else { return }
