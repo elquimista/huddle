@@ -90,6 +90,7 @@ final class VoiceRecorder {
         // One sound at a time: what's playing stops for the recording.
         AudioPlayback.shared.stop()
         VideoPlayback.shared.stop()
+        PlayingLinkVideo.shared.stop()
         do {
             let fake = DevHooks.fakeMicrophone
             if fake == nil { try await Self.askForMicrophone() }

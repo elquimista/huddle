@@ -58,7 +58,10 @@ enum MessageFormatter {
 
     /// The rooms an HTML message links to, by address or ID.
     static func roomsLinked(in html: String) -> [String] {
-        guard html.contains("matrix") else { return [] }
+        guard html.contains("matrix:r/") || html.contains("matrix:roomid/")
+            || html.contains("matrix.to/#/#") || html.contains("matrix.to/#/%23")
+            || html.contains("matrix.to/#/!") || html.contains("matrix.to/#/%21")
+            || html.contains("matrix.to/#/&") else { return [] }
         return html.matches(of: #/href\s*=\s*["']([^"']*)["']/#.ignoresCase()).compactMap { match in
             RoomLink.target(of: HTMLParser.decodeEntities(String(match.output.1))).map(RoomLink.room(of:))
         }

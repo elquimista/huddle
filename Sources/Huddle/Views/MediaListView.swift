@@ -533,7 +533,7 @@ private struct MediaListRow: View {
             }
             switch item.content {
             case .audio(let audio):
-                AudioMessageView(id: item.message.eventID ?? audio.media.source.url(), audio: audio,
+                AudioMessageView(id: item.message.eventID ?? audio.media.url, audio: audio,
                                  media: media, owner: owner)
                     .environment(\.messageContentWidth, 300)
             case .file(let file), .video(let file, _):

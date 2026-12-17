@@ -115,7 +115,7 @@ final class MediaLoader: @unchecked Sendable {
     /// rather than a smaller copy of it.
     private func displayData(for image: ImageAttachment, side: Int, isLocal: Bool, unasked: Bool,
                              pixelLimit: Int?) async throws -> (Data, Bool) {
-        let isEncrypted = image.media.source.toJson().contains("\"key\"")
+        let isEncrypted = image.media.isEncrypted
         if isLocal || isEncrypted {
             // The server can't scale these: one is still on this Mac, the other it can't read.
             // The sender's own thumbnail will do if it is sharp enough for the size wanted, and
@@ -150,7 +150,7 @@ final class MediaLoader: @unchecked Sendable {
     /// in it has no more pixels than `pixelLimit`.
     private func wholePicture(_ image: ImageAttachment, unasked: Bool, pixelLimit: Int?) async throws -> Data {
         let source = image.media.source
-        if unasked, imageFiles.object(forKey: source.url() as NSString) == nil,
+        if unasked, imageFiles.object(forKey: image.media.url as NSString) == nil,
            let size = await exceeds(source, claimed: image.byteCount, limit: Self.largestAutomaticPicture) {
             throw Refusal.withheld(.bytes(size))
         }
@@ -267,7 +267,7 @@ final class MediaLoader: @unchecked Sendable {
     }
 
     private static func displayKey(for image: ImageAttachment, side: Int) -> String {
-        "\(image.media.source.url())#display\(side)"
+        "\(image.media.url)#display\(side)"
     }
 
     func cachedImage(forKey key: String) -> NSImage? {

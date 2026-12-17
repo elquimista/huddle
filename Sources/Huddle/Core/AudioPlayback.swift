@@ -72,7 +72,7 @@ final class AudioPlayback {
 
     /// The same, for audio on this Mac: a voice message recorded and not yet sent.
     func toggle(id: String, localURL url: URL, owner: AnyObject) {
-        toggle(id: id, load: { try Self.playableAudio(at: url) }, owner: owner)
+        toggle(id: id, load: { try await Self.playableAudio(at: url) }, owner: owner)
     }
 
     private func toggle(id: String, load: @escaping @Sendable () async throws -> Data, owner: AnyObject) {
@@ -103,7 +103,7 @@ final class AudioPlayback {
     }
 
     func seek(id: String, localURL url: URL, owner: AnyObject, to fraction: Double) {
-        seek(id: id, load: { try Self.playableAudio(at: url) }, owner: owner, to: fraction)
+        seek(id: id, load: { try await Self.playableAudio(at: url) }, owner: owner, to: fraction)
     }
 
     private func seek(id: String, load: @escaping @Sendable () async throws -> Data, owner: AnyObject, to fraction: Double) {
@@ -178,14 +178,17 @@ final class AudioPlayback {
 
     // MARK: Loading
 
-    private nonisolated static func playableAudio(at url: URL) throws -> Data {
-        guard let data = try? Data(contentsOf: url) else { throw AudioLoadError.download }
-        return try AudioPreparer.playableData(from: data)
+    private nonisolated static func playableAudio(at url: URL) async throws -> Data {
+        try await Task.detached(priority: .userInitiated) {
+            guard let data = try? Data(contentsOf: url) else { throw AudioLoadError.download }
+            return try AudioPreparer.playableData(from: data)
+        }.value
     }
 
     private func start(id: String, load: @escaping @Sendable () async throws -> Data, owner: AnyObject, at fraction: Double) {
         stop()
         VideoPlayback.shared.pause()
+        PlayingLinkVideo.shared.stop()
         let session = session
         currentID = id
         phase = .loading

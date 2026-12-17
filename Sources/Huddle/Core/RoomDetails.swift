@@ -209,7 +209,7 @@ final class RoomDetails {
 
     /// Makes a picture the room's, prepared as `AvatarImage` describes.
     func setAvatar(from url: URL) async throws {
-        let image = try AvatarImage(contentsOf: url)
+        let image = try await AvatarImage.load(contentsOf: url)
         try await room.uploadAvatar(mimeType: image.mimeType, data: image.data, mediaInfo: image.info)
     }
 

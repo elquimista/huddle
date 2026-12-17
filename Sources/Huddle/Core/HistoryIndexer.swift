@@ -95,27 +95,48 @@ final class HistoryIndexer {
         while !pending.isEmpty, !Task.isCancelled, Self.isEnabled {
             var later: [String] = []
             for roomID in pending {
-                guard !Task.isCancelled, Self.isEnabled else { return }
-                if account?.hasOpenTimelines(for: roomID) == true {
-                    later.append(roomID)
-                    continue
-                }
-                account?.roomBeingIndexed = roomID
-                let outcome = await indexWholeHistory(of: roomID)
-                account?.roomBeingIndexed = nil
-                switch outcome {
-                case .done:
-                    #if DEBUG
-                    print("DEV_HISTORY_INDEXED \(account?.userID ?? "") \(roomID)")
-                    fflush(stdout)
-                    #endif
-                    completed.insert(roomID)
-                    self.completed = completed
-                    roomsDone += 1
-                case .onScreen:
-                    later.append(roomID)
-                case .stopped:
-                    break   // next launch
+                var finished = false
+                while !finished {
+                    guard !Task.isCancelled, Self.isEnabled else { return }
+                    // Wait for Huddle to go idle and sync to run before opening a timeline:
+                    // holding a live timeline across a pause keeps the room's backfilled chunks
+                    // pinned in the SDK's shared event cache.
+                    await IndexingSchedule.shared.waitUntilIdle()
+                    guard !Task.isCancelled, Self.isEnabled else { return }
+                    while account?.syncState != .running {
+                        try? await Task.sleep(for: .seconds(5))
+                        guard !Task.isCancelled, Self.isEnabled else { return }
+                    }
+                    guard IndexingSchedule.shared.isIdle else { continue }
+                    if account?.hasOpenTimelines(for: roomID) == true {
+                        later.append(roomID)
+                        finished = true
+                        break
+                    }
+                    account?.roomBeingIndexed = roomID
+                    let outcome = await indexWholeHistory(of: roomID)
+                    // Give the dropped timeline's event-cache subscriber a moment to shrink
+                    // backfilled chunks before probes re-attach.
+                    try? await Task.sleep(for: .milliseconds(50))
+                    account?.roomBeingIndexed = nil
+                    switch outcome {
+                    case .done:
+                        #if DEBUG
+                        print("DEV_HISTORY_INDEXED \(account?.userID ?? "") \(roomID)")
+                        fflush(stdout)
+                        #endif
+                        completed.insert(roomID)
+                        self.completed = completed
+                        roomsDone += 1
+                        finished = true
+                    case .onScreen:
+                        later.append(roomID)
+                        finished = true
+                    case .paused:
+                        break
+                    case .stopped:
+                        finished = true   // next launch
+                    }
                 }
                 // A breath between rooms too, as between pages.
                 try? await Task.sleep(for: Self.pause)
@@ -132,12 +153,16 @@ final class HistoryIndexer {
         case done
         /// Opened meanwhile: carried on with once it isn't open.
         case onScreen
+        /// Huddle came into use or lost sync: drop the timeline now and carry on once idle again.
+        case paused
         /// An error, or turned off: carried on with next launch.
         case stopped
     }
 
-    /// Pages back through a room to its first message.
+    /// Pages back through a room to its first message, dropping the timeline as soon as Huddle
+    /// comes into use so the event cache never stays swollen across an active session.
     private func indexWholeHistory(of roomID: String) async -> Outcome {
+        guard IndexingSchedule.shared.isIdle, account?.syncState == .running else { return .paused }
         guard let room = account?.room(id: roomID),
               let timeline = try? await room.timelineWithConfiguration(configuration: TimelineConfiguration(
                   focus: .live(hideThreadedEvents: false),
@@ -148,20 +173,14 @@ final class HistoryIndexer {
                   trackReadReceipts: .disabled,
                   reportUtds: false)) else { return .stopped }
         while !Task.isCancelled, Self.isEnabled {
-            // Only while Huddle isn't in use (`IndexingSchedule`).
-            await IndexingSchedule.shared.waitUntilIdle()
-            if Task.isCancelled { return .stopped }
-            // Waits out a lost connection rather than counting it as the end.
-            while account?.syncState != .running {
-                try? await Task.sleep(for: .seconds(5))
-                if Task.isCancelled { return .stopped }
-            }
+            if !IndexingSchedule.shared.isIdle || account?.syncState != .running { return .paused }
             if account?.hasOpenTimelines(for: roomID) == true { return .onScreen }
             do {
                 if try await timeline.paginateBackwards(numEvents: Self.pageSize) { return .done }
             } catch {
                 return .stopped
             }
+            if !IndexingSchedule.shared.isIdle || account?.syncState != .running { return .paused }
             try? await Task.sleep(for: Self.pause)
         }
         return .stopped

@@ -174,8 +174,9 @@ struct AudioMessageView: View {
 
     /// The scrubber and time, redrawn every frame while playing so they move smoothly.
     private func progress(phase: AudioPlayback.Phase?) -> some View {
-        // Read so that a seek while paused, when no frames are being drawn, still redraws this.
-        _ = playback.clockChanges
+        // Read so that a seek while paused, when no frames are being drawn, still redraws this;
+        // left unread while idle so another message playing doesn't wake every audio row.
+        if phase != nil { _ = playback.clockChanges }
         return SwiftUI.TimelineView(.animation(minimumInterval: 1.0 / 30, paused: phase != .playing)) { _ in
             let isOpen = phase == .playing || phase == .paused
             let length = isOpen ? playback.duration : (audio.duration ?? 0)

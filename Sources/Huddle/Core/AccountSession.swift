@@ -111,6 +111,14 @@ struct DraftPreview: Equatable {
     }
 }
 
+/// One room's latest summary, observed on its own so an open or kept-drawn room doesn't redraw
+/// whenever any other room in the account receives a message.
+@MainActor @Observable
+final class RoomSummarySlot {
+    var value: RoomSummary?
+    init(_ value: RoomSummary?) { self.value = value }
+}
+
 @MainActor @Observable
 final class AccountSession: Identifiable {
     nonisolated let id: String
@@ -253,6 +261,8 @@ final class AccountSession: Identifiable {
     @ObservationIgnored private lazy var savedDraftTexts: [String: String] =
         draftsFile.readMoving(fromDefaultsKey: "drafts.\(id)")
     @ObservationIgnored private var draftSave: DispatchWorkItem?
+    @ObservationIgnored private var draftsStopped = false
+    private static let draftWriteQueue = DispatchQueue(label: "app.huddle.drafts-write", qos: .utility)
     /// Messages to be reminded of, on this Mac (Reminders.swift, ReminderAlerts.swift), soonest
     /// first, and where they're kept.
     var reminders: [Reminder] = []
@@ -370,7 +380,14 @@ final class AccountSession: Identifiable {
     private(set) var spaces: [SpaceRoom] = []
     /// Every room and space the account is in or invited to, with its unread state. The room
     /// list shows only some (a space, a search); the badges count them all.
-    private(set) var allRooms: [RoomSummary] = []
+    private(set) var allRooms: [RoomSummary] = [] {
+        didSet { updateRoomLookups() }
+    }
+    @ObservationIgnored private var roomSummarySlots: [String: RoomSummarySlot] = [:]
+    @ObservationIgnored private(set) var joinedRoomNamesByLink: [String: String] = [:]
+    /// Incremented only when a joined room's name, alias or membership changes, so room-link
+    /// pills redraw then without subscribing every message to `allRooms`.
+    private(set) var roomNamesVersion = 0
     /// For each space and the spaces in it, the rooms it holds.
     private(set) var spaceFilters: [SpaceFilter] = []
     /// The spaces this account may add rooms to and remove them from.
@@ -734,8 +751,12 @@ final class AccountSession: Identifiable {
         afreshTask = nil
         // Signing out deletes the drafts, folder and all: one waiting to be written would put
         // them back.
+        draftsStopped = true
         draftSave?.cancel()
         draftSave = nil
+        await withCheckedContinuation { continuation in
+            Self.draftWriteQueue.async { continuation.resume() }
+        }
         // Signing out: the reminders go with the account's folder, and their alerts with them.
         reminderWatch?.cancel()
         Notifier.shared.unscheduleReminders(accountID: id)
@@ -1812,12 +1833,17 @@ final class AccountSession: Identifiable {
         let roomID = Self.roomID(ofDraftKey: key)
         if roomID != selectedRoomID { refreshDraftPreview(forRoom: roomID) }
         guard textChanged else { return }
-        // Written out a moment later, once typing pauses (or at once, quitting: `saveDraftsNow`).
+        // Written out a moment later on a background queue, once typing pauses (or at once,
+        // quitting: `saveDraftsNow`).
         draftSave?.cancel()
+        let file = draftsFile
         let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
+            guard let self, !self.draftsStopped else { return }
             self.draftSave = nil
-            try? self.draftsFile.write(self.savedDraftTexts)
+            let snapshot = self.savedDraftTexts
+            Self.draftWriteQueue.async {
+                try? file.write(snapshot)
+            }
         }
         draftSave = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
@@ -1826,10 +1852,14 @@ final class AccountSession: Identifiable {
     /// Writes out drafts still waiting for typing to pause: Huddle is quitting, and won't wait.
     /// (The last change was lost otherwise: a draft cleared just before quitting came back.)
     private func saveDraftsNow() {
-        guard let work = draftSave else { return }
-        work.cancel()
+        let pending = draftSave
+        pending?.cancel()
         draftSave = nil
-        try? draftsFile.write(savedDraftTexts)
+        let file = draftsFile
+        let snapshot = pending != nil ? savedDraftTexts : nil
+        Self.draftWriteQueue.sync {
+            if let snapshot { try? file.write(snapshot) }
+        }
     }
 
     /// Coming back to this account: the composer that last had the keyboard takes it again
@@ -2193,6 +2223,38 @@ final class AccountSession: Identifiable {
         let selection = RoomSelection(isOpen: _selectedRoomID == roomID)
         roomSelections[roomID] = selection
         return selection
+    }
+
+    /// One room's summary, observed on its own so open and kept-drawn rooms don't redraw when
+    /// another room's summary changes.
+    func summary(of roomID: String) -> RoomSummary? {
+        if let slot = roomSummarySlots[roomID] { return slot.value }
+        let slot = RoomSummarySlot(_allRooms.first { $0.id == roomID })
+        roomSummarySlots[roomID] = slot
+        return slot.value
+    }
+
+    private func updateRoomLookups() {
+        let rooms = _allRooms
+        var byID: [String: RoomSummary] = [:]
+        byID.reserveCapacity(rooms.count)
+        var names: [String: String] = [:]
+        names.reserveCapacity(rooms.count * 2)
+        for room in rooms {
+            byID[room.id] = room
+            if !room.isInvite {
+                names[room.id] = room.name
+                if let alias = room.alias { names[alias] = room.name }
+            }
+        }
+        for (roomID, slot) in roomSummarySlots {
+            let latest = byID[roomID]
+            if slot.value != latest { slot.value = latest }
+        }
+        if names != joinedRoomNamesByLink {
+            joinedRoomNamesByLink = names
+            roomNamesVersion += 1
+        }
     }
 
     private func setThreadReplyDate(_ date: Date?, for roomID: String) {

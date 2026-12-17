@@ -222,6 +222,7 @@ struct PinnedListView: View {
             if let pins {
                 AudioPlayback.shared.stop(owner: pins)
                 VideoPlayback.shared.stop(owner: pins)
+                PlayingLinkVideo.shared.stop(owner: pins)
                 pins.stop()
             }
             pins = nil
@@ -370,9 +371,11 @@ private struct PinnedRow: View {
     }
 
     private func styled(_ text: String) -> AttributedString {
-        MessageFormatter.renderCached(text: text, html: message.html, mentionsRoom: message.mentionsRoom,
-                                      ownUserID: pins.ownUserID, names: pins.nameVersion,
-                                      name: pins.knownName(for:), roomName: pins.roomName)
+        let names = !message.mentionedNames.isEmpty || text.contains("@")
+            || message.html?.contains("@") == true || message.html?.contains("%40") == true ? pins.nameVersion : 0
+        return MessageFormatter.renderCached(text: text, html: message.html, mentionsRoom: message.mentionsRoom,
+                                             ownUserID: pins.ownUserID, names: names,
+                                             name: pins.knownName(for:), roomName: pins.roomName)
     }
 
     private func caption(_ caption: String?) -> some View {
@@ -412,7 +415,7 @@ private struct PinnedRow: View {
             }
             caption(file.caption)
         case .audio(let audio):
-            AudioMessageView(id: message.eventID ?? audio.media.source.url(), audio: audio, media: media, owner: pins)
+            AudioMessageView(id: message.eventID ?? audio.media.url, audio: audio, media: media, owner: pins)
             caption(audio.caption)
         default:
             let preview = ReplyPreview(replyingTo: message, contactName: pins.knownName(for:))

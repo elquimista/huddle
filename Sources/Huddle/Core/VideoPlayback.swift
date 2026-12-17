@@ -85,12 +85,12 @@ actor VideoFiles {
 
     /// The video on disk, if it has been downloaded.
     func downloaded(_ media: MediaRef) -> URL? {
-        entries[media.source.url()]?.url
+        entries[media.url]?.url
     }
 
     /// The video on disk, downloaded first if need be. Asked for twice at once, it's fetched once.
     func file(for media: MediaRef, named filename: String, mimetype: String, client: Client) async throws -> URL {
-        let key = media.source.url()
+        let key = media.url
         if let entry = entries[key] {
             order.removeAll { $0 == key }
             order.append(key)
@@ -175,6 +175,7 @@ final class VideoPlayback {
         failures[id] = nil
         self.owner = ObjectIdentifier(owner)
         AudioPlayback.shared.stop()
+        PlayingLinkVideo.shared.stop()
 
         loading = Task { [weak self] in
             do {
@@ -184,7 +185,7 @@ final class VideoPlayback {
                 let shape = await Self.shape(of: asset)
                 let duration = (try? await asset.load(.duration))?.seconds
                 guard let self, self.session == session else { return }
-                if let key = file.media?.source.url() {
+                if let key = file.media?.url {
                     if let shape, !Self.sameShape(shape, file.video?.pixelSize) { self.shapes[key] = shape }
                     if file.video?.duration == nil, let duration, duration.isFinite, duration > 0 {
                         self.durations[key] = duration
@@ -296,7 +297,7 @@ extension MediaLoader {
     /// message is drawn in, rather than a frame later.
     func cachedVideoPoster(for file: FileAttachment, side: Int) -> NSImage? {
         guard let video = file.video else { return nil }
-        let id = file.media?.source.url() ?? video.localURL?.absoluteString ?? file.filename
+        let id = file.media?.url ?? video.localURL?.absoluteString ?? file.filename
         return cachedImage(forKey: "\(id)#poster\(side)")
     }
 
@@ -304,7 +305,7 @@ extension MediaLoader {
     /// taken from the film, if it's here already, or small enough to fetch.
     func videoPoster(for file: FileAttachment, side: Int) async -> NSImage? {
         guard let video = file.video else { return nil }
-        let id = file.media?.source.url() ?? video.localURL?.absoluteString ?? file.filename
+        let id = file.media?.url ?? video.localURL?.absoluteString ?? file.filename
         if let cached = cachedVideoPoster(for: file, side: side) { return cached }
         var still: CGImage?
         // The sender's still, if it is no larger than a thumbnail should be.

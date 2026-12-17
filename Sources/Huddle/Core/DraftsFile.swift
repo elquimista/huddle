@@ -8,7 +8,7 @@ import Foundation
 /// moved in here the first time). The key comes from the passphrase of the account's store,
 /// kept in the Keychain with its session, so it needs no Keychain item of its own; signing out
 /// deletes the folder, and the drafts with it.
-struct DraftsFile {
+struct DraftsFile: Sendable {
     private let url: URL
     private let key: SymmetricKey
 

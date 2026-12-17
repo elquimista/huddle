@@ -85,7 +85,7 @@ struct VideoMessageView: View {
                 .allowsHitTesting(false)
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: phase)
-        .task(id: PosterKey(url: file.media?.source.url() ?? video.localURL?.path, isPlayed: learntShape != nil)) {
+        .task(id: PosterKey(url: file.media?.url ?? video.localURL?.path, isPlayed: learntShape != nil)) {
             await loadPoster()
         }
     }

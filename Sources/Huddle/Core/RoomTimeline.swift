@@ -167,10 +167,20 @@ struct ThreadInfo: Equatable {
     }
 }
 
-/// Equatable wrapper around the SDK's reference-typed media source.
+/// Equatable wrapper around the SDK's reference-typed media source, keeping what's asked of it
+/// on every redraw and comparison so those don't cross into the SDK each time.
 struct MediaRef: Equatable {
     let source: MediaSource
-    static func == (lhs: MediaRef, rhs: MediaRef) -> Bool { lhs.source.url() == rhs.source.url() }
+    let url: String
+    let isEncrypted: Bool
+
+    init(source: MediaSource) {
+        self.source = source
+        url = source.url()
+        isEncrypted = source.toJson().contains("\"key\"")
+    }
+
+    static func == (lhs: MediaRef, rhs: MediaRef) -> Bool { lhs.url == rhs.url }
 }
 
 /// Live, paginated view of one room's events, or of a single thread within it.
@@ -267,6 +277,7 @@ final class RoomTimeline {
     @ObservationIgnored var holdsUnread = false
     /// Changes whenever a name is learned, so text naming people by their ID is drawn again.
     @ObservationIgnored private(set) var nameVersion = 0
+    @ObservationIgnored private var profileRebuildTask: Task<Void, Never>?
     /// When this account is to be reminded of its messages, by event ID (Reminders.swift), and
     /// those whose reminders are due: a reminder coming due changes no time, so this says so.
     var reminders: [String: Date] = [:]
@@ -394,6 +405,8 @@ final class RoomTimeline {
 
     func stop() {
         imageQueueTask?.cancel()
+        profileRebuildTask?.cancel()
+        profileRebuildTask = nil
         updatesTask?.cancel()
         listenerHandle?.cancel()
         infoTask?.cancel()
@@ -899,6 +912,17 @@ final class RoomTimeline {
             self.profiles[userID] = (ShownName.person(member.displayName, userID: userID,
                                                       isAmbiguous: member.isNameAmbiguous),
                                      member.avatarUrl)
+            self.scheduleProfileRebuild()
+        }
+    }
+
+    private func scheduleProfileRebuild() {
+        guard profileRebuildTask == nil else { return }
+        profileRebuildTask = Task { [weak self] in
+            // Gather a burst of profile lookups arriving together into a single row rebuild.
+            try? await Task.sleep(for: .milliseconds(40))
+            guard let self, !Task.isCancelled else { return }
+            self.profileRebuildTask = nil
             self.nameVersion += 1
             self.rebuildRows()
         }
@@ -971,7 +995,9 @@ final class RoomTimeline {
         for row in rows {
             if case .message(let message) = row.kind, profiles[message.sender] == nil {
                 profiles[message.sender] = (message.senderName, message.senderAvatarURL)
-                nameVersion += 1
+                if requestedProfiles.contains(message.sender) || requestedMentionNames.contains(message.sender) {
+                    nameVersion += 1
+                }
             }
         }
 
@@ -1039,8 +1065,7 @@ final class RoomTimeline {
             self.profiles[userID] = (ShownName.person(member?.displayName, userID: userID,
                                                       isAmbiguous: member?.isNameAmbiguous ?? false),
                                      member?.avatarUrl)
-            self.nameVersion += 1
-            self.rebuildRows()
+            self.scheduleProfileRebuild()
             if self.identityStates[userID] != nil { self.updateIdentityWarnings() }
             if self.typingUserIDs.contains(userID) { self.updateTypists() }
         }
@@ -1122,7 +1147,9 @@ final class RoomTimeline {
                 if profiles[member.userId] == nil, ShownName.clean(member.displayName) != nil {
                     profiles[member.userId] = (ShownName.person(member.displayName, userID: member.userId,
                                                                 isAmbiguous: member.isNameAmbiguous), member.avatarUrl)
-                    nameVersion += 1
+                    if requestedProfiles.contains(member.userId) || requestedMentionNames.contains(member.userId) {
+                        nameVersion += 1
+                    }
                 }
             }
         }
@@ -1566,7 +1593,8 @@ extension TimelineRow.Kind {
     /// - Parameter thisMacIsVerified: whether this Mac's own device is verified, which decides
     ///   whether this account's own messages are marked as sent from an unverified device.
     init?(event: EventTimelineItem, ownUserID: String, name: (String) -> String = { $0.matrixLocalpart },
-          contactName: (String) -> String? = { _ in nil }, thisMacIsVerified: Bool = true) {
+          contactName: (String) -> String? = { _ in nil }, thisMacIsVerified: Bool = true,
+          includeShields: Bool = true) {
         // A call's answer, decline and end are told on its invite's line (`CallHistory`).
         if let kind = CallEvent.kind(of: event.content), kind != .invite { return nil }
         let senderName = contactName(event.sender) ?? event.senderProfile.name(fallback: event.sender)
@@ -1664,7 +1692,7 @@ extension TimelineRow.Kind {
             mentionsRoom: mentionsRoom,
             replyTo: content.inReplyTo.map { ReplyPreview($0, contactName: contactName) },
             uploadProgress: uploadProgress,
-            shield: MessageRow.Shield.of(event, thisMacIsVerified: thisMacIsVerified),
+            shield: includeShields ? MessageRow.Shield.of(event, thisMacIsVerified: thisMacIsVerified) : nil,
             sendFailure: sendFailure))
     }
 }

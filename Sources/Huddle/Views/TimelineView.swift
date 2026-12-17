@@ -410,7 +410,7 @@ struct TimelineView: View {
             }
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { place.viewport = $0 }
             .onChange(of: messagesWidth) { old, new in
-                if old != nil, old != new { messagesWillRewrap(proxy) }
+                if isShown, old != nil, old != new { messagesWillRewrap(proxy) }
             }
             .onChange(of: timeline.prependCount) {
                 defer {
@@ -610,6 +610,7 @@ struct TimelineView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { note in
+            guard isShown else { return }
             if let editor = note.object as? NSTextView { followSelection(in: editor) }
         }
         .alert(pendingDeletion?.isOwn == false ? "Remove this message?" : "Delete this message?",
@@ -655,6 +656,7 @@ struct TimelineView: View {
             typeToCompose.stop()
             AudioPlayback.shared.stop(owner: timeline)
             VideoPlayback.shared.stop(owner: timeline)
+            PlayingLinkVideo.shared.stop(owner: timeline)
             // A recording going on here stops and waits here, for coming back to, and the room
             // list says it's waiting.
             let key = draftKey
@@ -707,6 +709,7 @@ struct TimelineView: View {
         typeToCompose.stop()
         AudioPlayback.shared.stop(owner: timeline)
         VideoPlayback.shared.stop(owner: timeline)
+        PlayingLinkVideo.shared.stop(owner: timeline)
         // A recording going on here stops and waits here, for coming back to, and the room list
         // says it's waiting.
         let key = draftKey
@@ -937,7 +940,7 @@ struct TimelineView: View {
     /// encrypted, or one that isn't (`LinkPreviewSettings`).
     private var showsLinkPreviews: Bool {
         // A room not (yet) in the account's list counts as encrypted, to be safe.
-        let encrypted = account?.rooms.first(where: { $0.id == timeline.roomID })?.isEncrypted ?? true
+        let encrypted = account?.summary(of: timeline.roomID)?.isEncrypted ?? true
         return LinkPreviewSettings.shows(enabled: previewsLinks, inEncryptedRooms: previewsLinksWhenEncrypted,
                                          inEncryptedRoom: encrypted)
     }
@@ -2576,12 +2579,24 @@ struct TimelineView: View {
     /// as in Slack, wherever in the message it's typed. Only as the closing colon is typed: a
     /// message put in to be edited, or text pasted, keeps what it says.
     private func completeShortcode(from old: String, to new: String) {
-        guard new.count == old.count + 1 else { return }
-        // The one character typed: where the two first differ.
-        let typedAt = zip(old, new).prefix { $0 == $1 }.count
-        let closing = new.index(new.startIndex, offsetBy: typedAt)
-        guard new[closing] == ":",
-              new[new.index(after: closing)...] == old[old.index(old.startIndex, offsetBy: typedAt)...] else { return }
+        let oldUTF8 = old.utf8, newUTF8 = new.utf8
+        guard newUTF8.count == oldUTF8.count + 1 else { return }
+        var oldEnd = oldUTF8.endIndex, newEnd = newUTF8.endIndex
+        while oldEnd > oldUTF8.startIndex {
+            let prevOld = oldUTF8.index(before: oldEnd)
+            let prevNew = newUTF8.index(before: newEnd)
+            guard oldUTF8[prevOld] == newUTF8[prevNew] else { break }
+            oldEnd = prevOld
+            newEnd = prevNew
+        }
+        var closing = newUTF8.index(before: newEnd)
+        guard newUTF8[closing] == UInt8(ascii: ":") else { return }
+        while newEnd < newUTF8.endIndex, newUTF8[newEnd] == UInt8(ascii: ":") {
+            closing = newEnd
+            oldEnd = oldUTF8.index(after: oldEnd)
+            newEnd = newUTF8.index(after: newEnd)
+        }
+        guard old[..<oldEnd] == new[..<closing] else { return }
         let body = new[..<closing]
         guard let colon = body.lastIndex(of: ":"), Self.opensShortcode(body, at: colon) else { return }
         let code = body[body.index(after: colon)...]
@@ -2601,10 +2616,25 @@ struct TimelineView: View {
     /// An emoticon (":)", "<3") becomes its emoji as a space or a new line is typed after it, when
     /// Element's "Automatically replace plain text emoji" is on (TextEmoticons). Not in code.
     private func replaceEmoticon(from old: String, to new: String) {
-        guard account?.replacesEmoticons == true, new.count == old.count + 1 else { return }
-        let typedAt = zip(old, new).prefix { $0 == $1 }.count
-        let typed = new.index(new.startIndex, offsetBy: typedAt)
-        guard new[typed].isWhitespace, new[new.index(after: typed)...] == old[old.index(old.startIndex, offsetBy: typedAt)...],
+        guard account?.replacesEmoticons == true, !new.isEmpty,
+              new.utf8.count > old.utf8.count, new.utf8.count <= old.utf8.count + 3 else { return }
+        var oldEnd = old.endIndex, newEnd = new.endIndex
+        while oldEnd > old.startIndex, newEnd > new.startIndex {
+            let prevOld = old.index(before: oldEnd)
+            let prevNew = new.index(before: newEnd)
+            guard old[prevOld] == new[prevNew] else { break }
+            oldEnd = prevOld
+            newEnd = prevNew
+        }
+        guard newEnd > new.startIndex else { return }
+        var typed = new.index(before: newEnd)
+        guard new[typed].isWhitespace else { return }
+        while newEnd < new.endIndex, new[newEnd] == new[typed] {
+            typed = newEnd
+            oldEnd = old.index(after: oldEnd)
+            newEnd = new.index(after: newEnd)
+        }
+        guard old[..<oldEnd] == new[..<typed],
               let found = TextEmoticons.match(endingAt: typed, in: new) else { return }
         let range = NSRange(found.range, in: new)
         guard !ComposerFormat.isInCode(range.location, in: new as NSString) else { return }
@@ -2835,7 +2865,7 @@ struct TimelineView: View {
             if let address {
                 runCommand("Couldn’t change your picture.") { try await account.setPicture(address: address) }
             } else if let file = ImagePicker.choose(message: "Choose a picture for yourself.") {
-                runCommand("Couldn’t change your picture.") { try await account.setPicture(AvatarImage(contentsOf: file)) }
+                runCommand("Couldn’t change your picture.") { try await account.setPicture(await AvatarImage.load(contentsOf: file)) }
             }
             return
         case .setRoomAvatar(let address):
@@ -2847,7 +2877,7 @@ struct TimelineView: View {
                 }
             } else if let file = ImagePicker.choose(message: "Choose a picture for this room.") {
                 runCommand("Couldn’t change the room’s picture.") {
-                    let image = try AvatarImage(contentsOf: file)
+                    let image = try await AvatarImage.load(contentsOf: file)
                     try await room.uploadAvatar(mimeType: image.mimeType, data: image.data, mediaInfo: image.info)
                 }
             }
@@ -2860,7 +2890,7 @@ struct TimelineView: View {
             runCommand("Couldn’t change your picture in this room.") {
                 var url = address
                 if let file {
-                    let image = try AvatarImage(contentsOf: file)
+                    let image = try await AvatarImage.load(contentsOf: file)
                     url = try await account.client.uploadMedia(mimeType: image.mimeType, data: image.data, progressWatcher: nil)
                 }
                 // Your membership as it is, with the picture: a room's own, as a room's name for
@@ -3640,7 +3670,8 @@ private struct MessageView: View {
         if let link = shownPreviewLink, let preview = account?.linkPreviews.preview(of: link) {
             LinkPreviewCard(preview: preview, rowID: rowID, media: media,
                             maxWidth: maxWidth.isFinite ? maxWidth : LinkPreviewCard.widest,
-                            hide: message.eventID != nil && message.sendState == nil ? { setPreviewHidden(true) } : nil)
+                            hide: message.eventID != nil && message.sendState == nil ? { setPreviewHidden(true) } : nil,
+                            owner: timeline)
         }
     }
 
@@ -3904,7 +3935,7 @@ private struct MessageView: View {
             VStack(alignment: side, spacing: 3) {
                 replyQuote.padding(bubbleSide, Bubble.tailWidth)
                 bubbled {
-                    AudioMessageView(id: message.eventID ?? audio.media.source.url(), audio: audio,
+                    AudioMessageView(id: message.eventID ?? audio.media.url, audio: audio,
                                      media: media, owner: timeline)
                     if let caption = audio.caption {
                         (Text(caption.linkified) + editedLabel).textSelection(.enabled)
@@ -4010,10 +4041,12 @@ private struct MessageView: View {
 
     /// The message with its formatting, links and mention pills.
     private func styled(_ text: String) -> AttributedString {
-        MessageFormatter.renderCached(text: text, html: message.html, mentionsRoom: message.mentionsRoom,
-                                      ownUserID: timeline.ownUserID, names: timeline.nameVersion,
-                                      shownSpoilers: shownSpoilers, toggledSections: toggledSections,
-                                      name: timeline.knownName(for:), roomName: timeline.roomName)
+        let names = !message.mentionedNames.isEmpty || text.contains("@")
+            || message.html?.contains("@") == true || message.html?.contains("%40") == true ? timeline.nameVersion : 0
+        return MessageFormatter.renderCached(text: text, html: message.html, mentionsRoom: message.mentionsRoom,
+                                             ownUserID: timeline.ownUserID, names: names,
+                                             shownSpoilers: shownSpoilers, toggledSections: toggledSections,
+                                             name: timeline.knownName(for:), roomName: timeline.roomName)
     }
 
     /// Whether this is a message of nothing but a few emoji, drawn large.
@@ -4126,7 +4159,7 @@ private struct MessageView: View {
             .padding(.vertical, 3)
         case .audio(let audio):
             VStack(alignment: .leading, spacing: 4) {
-                AudioMessageView(id: message.eventID ?? audio.media.source.url(), audio: audio,
+                AudioMessageView(id: message.eventID ?? audio.media.url, audio: audio,
                                  media: media, owner: timeline)
                 if let caption = audio.caption {
                     (Text(caption.linkified) + editedLabel).textSelection(.enabled)
@@ -5471,7 +5504,7 @@ extension MessageView {
         if file.video != nil, isMediaHidden {
             HiddenMediaTile(kind: .video) { setMediaHidden(false) }
         } else if let video = file.video, file.isPlayableVideo, file.media != nil || video.localURL != nil {
-            VideoMessageView(id: message.eventID ?? file.media?.source.url() ?? file.filename, file: file,
+            VideoMessageView(id: message.eventID ?? file.media?.url ?? file.filename, file: file,
                              video: video, media: media, owner: timeline, sendState: message.sendState,
                              uploadProgress: message.uploadProgress, cancelUpload: cancel)
         } else {

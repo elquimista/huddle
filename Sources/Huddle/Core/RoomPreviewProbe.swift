@@ -69,13 +69,20 @@ final class RoomPreviewProbe {
     private var lastPoints: [String: [ReadPoint]] = [:]
 
     private struct EventFacts {
+        let uniqueID: String
+        let event: EventTimelineItem
         let id: String?
+        let sender: String
+        let senderProfileName: String
         /// The root of the thread it's a reply in; nil in the main conversation.
         let root: String?
         let isOwn: Bool
         /// Something that makes a room unread: a message, not a reaction, an edit or a change
         /// to the room.
         let isMessage: Bool
+        /// Whether `TimelineRow.Kind(event:)` turns this event into a `.message` row.
+        let isRowMessage: Bool
+        let newestReactionDate: Date?
         let date: Date
     }
 
@@ -143,22 +150,53 @@ final class RoomPreviewProbe {
         }
     }
 
+    private func refreshFacts() {
+        var known: [ObjectIdentifier: (item: TimelineItem, facts: EventFacts)] = [:]
+        known.reserveCapacity(items.count)
+        for item in items {
+            let key = ObjectIdentifier(item)
+            if let existing = facts[key] {
+                known[key] = existing
+            } else if let extracted = Self.facts(of: item) {
+                known[key] = (item, extracted)
+            }
+        }
+        facts = known
+    }
+
     private func update() {
+        refreshFacts()
         reportNewestThreadReply()
         recheckThreads()
         guard reportsReactions else { return }
-        var rows: [TimelineRow] = []
+        var hasMessageRow = false
+        var lastMessageDate = Date.distantPast
+        var winning: EventFacts?
+        var winningDate = Date.distantPast
         var names: [String: String] = [:]
         for item in items {
-            guard let event = item.asEvent(),
-                  case .message(let message)? = TimelineRow.Kind(event: event, ownUserID: ownUserID, contactName: contactName) else { continue }
-            names[message.sender] = message.senderName
-            rows.append(TimelineRow(id: item.uniqueId().id, kind: .message(message)))
+            guard let entry = facts[ObjectIdentifier(item)]?.facts, entry.isRowMessage else { continue }
+            hasMessageRow = true
+            names[entry.sender] = contactName(entry.sender) ?? entry.senderProfileName
+            if entry.date > lastMessageDate { lastMessageDate = entry.date }
+            if let reactionDate = entry.newestReactionDate, reactionDate > winningDate {
+                winningDate = reactionDate
+                winning = entry
+            }
         }
-        let newest = ReactionPreview.newest(in: rows, ownUserID: ownUserID, name: { names[$0] })
         // Nothing to say until there is something: an empty cache mustn't wipe a preview
         // another source (an open room) has already given.
-        guard !rows.isEmpty, newest != latest || !reported else { return }
+        guard hasMessageRow else { return }
+        let newest: ReactionPreview?
+        if let winning, winningDate > lastMessageDate,
+           let kind = TimelineRow.Kind(event: winning.event, ownUserID: ownUserID,
+                                       contactName: contactName, includeShields: false) {
+            let row = TimelineRow(id: winning.uniqueID, kind: kind)
+            newest = ReactionPreview.newest(in: [row], ownUserID: ownUserID, name: { names[$0] })
+        } else {
+            newest = nil
+        }
+        guard newest != latest || !reported else { return }
         latest = newest
         reported = true
         report(newest)
@@ -166,11 +204,15 @@ final class RoomPreviewProbe {
 
     /// The date of the newest event, when it's a reply in a thread.
     private func reportNewestThreadReply() {
-        guard let newest = items.last(where: { $0.asEvent() != nil })?.asEvent() else { return }
-        var date: Date?
-        if case .msgLike(let message) = newest.content, message.threadRoot != nil {
-            date = Date(matrixTimestamp: newest.timestamp)
+        var newest: EventFacts?
+        for item in items.reversed() {
+            if let entry = facts[ObjectIdentifier(item)]?.facts {
+                newest = entry
+                break
+            }
         }
+        guard let newest else { return }
+        let date = newest.root != nil ? newest.date : nil
         guard date != threadReply || !reportedThreadReply else { return }
         threadReply = date
         reportedThreadReply = true
@@ -220,16 +262,16 @@ final class RoomPreviewProbe {
     }
 
     private func threadActivity() async -> ThreadActivity {
-        var known: [ObjectIdentifier: (item: TimelineItem, facts: EventFacts)] = [:]
         var events: [EventFacts] = []
         for item in items.suffix(Self.eventsLookedAt) {
             let key = ObjectIdentifier(item)
-            if let facts = facts[key]?.facts ?? Self.facts(of: item) {
-                known[key] = (item, facts)
-                events.append(facts)
+            if let existing = facts[key]?.facts {
+                events.append(existing)
+            } else if let extracted = Self.facts(of: item) {
+                facts[key] = (item, extracted)
+                events.append(extracted)
             }
         }
-        facts = known
 
         var position: [String: Int] = [:]
         for (index, event) in events.enumerated() { if let id = event.id { position[id] = index } }
@@ -300,6 +342,7 @@ final class RoomPreviewProbe {
         if case .eventId(let eventID) = event.eventOrTransactionId { id = eventID }
         var root: String?
         var isMessage = false
+        var isRowMessage = false
         switch event.content {
         case .msgLike(let content):
             root = content.threadRoot
@@ -307,12 +350,35 @@ final class RoomPreviewProbe {
             case .redacted, .other: break
             default: isMessage = true
             }
+            if let callKind = CallEvent.kind(of: event.content), callKind != .invite {
+                isRowMessage = false
+            } else if case .message(let message) = content.kind, message.isVerificationRequest {
+                isRowMessage = false
+            } else {
+                isRowMessage = true
+            }
         case .callInvite, .rtcNotification:
             isMessage = true
         default:
             break
         }
-        return EventFacts(id: id, root: root, isOwn: event.isOwn, isMessage: isMessage,
+        var newestReactionDate: Date?
+        if isRowMessage {
+            var latestTimestamp: Timestamp?
+            for reaction in event.reactions {
+                for sender in reaction.senders {
+                    if latestTimestamp == nil || sender.timestamp > latestTimestamp! {
+                        latestTimestamp = sender.timestamp
+                    }
+                }
+            }
+            newestReactionDate = latestTimestamp.map(Date.init(matrixTimestamp:))
+        }
+        return EventFacts(uniqueID: item.uniqueId().id, event: event, id: id,
+                          sender: event.sender,
+                          senderProfileName: event.senderProfile.name(fallback: event.sender),
+                          root: root, isOwn: event.isOwn, isMessage: isMessage,
+                          isRowMessage: isRowMessage, newestReactionDate: newestReactionDate,
                           date: Date(matrixTimestamp: event.timestamp))
     }
 }

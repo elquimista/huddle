@@ -32,6 +32,7 @@ struct ImageMessageView: View {
     @State private var isAskedFor = false
     @State private var attempt = 0
     @State private var isOnScreen = false
+    @Environment(\.isShown) private var isShown
     /// Off where the Mac is set to keep animated images still (Accessibility ▸ Display).
     @Environment(\.accessibilityPlayAnimatedImages) private var playsAnimatedImages
     /// Whether all of the picture is above the middle of what shows of the conversation, where
@@ -98,7 +99,7 @@ struct ImageMessageView: View {
                         .frame(width: size.width, height: size.height)
                         .clipped()
                     if let animation, sendState == nil {
-                        AnimatedImage(image: animation, isPlaying: isOnScreen && playsAnimatedImages)
+                        AnimatedImage(image: animation, isPlaying: isShown && isOnScreen && playsAnimatedImages)
                             .frame(width: size.width, height: size.height)
                     } else if let still {
                         Image(nsImage: still)
@@ -151,7 +152,7 @@ struct ImageMessageView: View {
             isOnScreen = placement.isOnScreen
             isAboveReading = placement.isAboveReading
         }
-        .task(id: LoadKey(url: image.media.source.url(), attempt: attempt, isLocal: sendState != nil, isAskedFor: isAskedFor)) {
+        .task(id: LoadKey(url: image.media.url, attempt: attempt, isLocal: sendState != nil, isAskedFor: isAskedFor)) {
             await load()
         }
     }
@@ -180,6 +181,7 @@ struct ImageMessageView: View {
             if !Task.isCancelled { hasFailed = still == nil }
             return
         }
+        guard !Task.isCancelled else { return }
         // Reshape the frame if the picture turns out not to be the shape the sender said, and
         // remember that, so the frame is right from the start next time it is drawn. At once,
         // not as the picture fades in: a frame changing size over several frames carries every
@@ -194,8 +196,9 @@ struct ImageMessageView: View {
             correctedSize = corrected
         }
         withAnimation(.easeOut(duration: 0.2)) { still = loaded }
-        if image.isAnimated, sendState == nil {
-            animation = await media.animatedImage(for: image)
+        if image.isAnimated, sendState == nil, !Task.isCancelled {
+            let loadedAnimation = await media.animatedImage(for: image)
+            if !Task.isCancelled { animation = loadedAnimation }
         }
     }
 
@@ -414,12 +417,14 @@ struct UploadOverlay: View {
 }
 
 /// Plays an animated image (a GIF). SwiftUI's own `Image` shows only the first frame.
+/// Pauses automatically when scrolled out of the AppKit clip view (such as in `ConversationTable`'s
+/// offscreen prepared rows) or removed from a window.
 struct AnimatedImage: NSViewRepresentable {
     let image: NSImage
     let isPlaying: Bool
 
-    func makeNSView(context: Context) -> NSImageView {
-        let view = NSImageView()
+    func makeNSView(context: Context) -> ViewportAnimatedImageView {
+        let view = ViewportAnimatedImageView()
         view.imageScaling = .scaleAxesIndependently     // the frame already has the image's shape
         view.imageFrameStyle = .none
         view.isEditable = false
@@ -431,20 +436,82 @@ struct AnimatedImage: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ view: NSImageView, context: Context) {
+    func updateNSView(_ view: ViewportAnimatedImageView, context: Context) {
         if view.image !== image { view.image = image }
-        if view.animates != isPlaying { view.animates = isPlaying }
+        view.wantsPlaying = isPlaying
+    }
+}
+
+final class ViewportAnimatedImageView: NSImageView {
+    var wantsPlaying = false {
+        didSet {
+            if wantsPlaying != oldValue { updatePlayback() }
+        }
+    }
+    private weak var observedClip: NSClipView?
+
+    deinit {
+        if let observedClip {
+            NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: observedClip)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        observeClipView()
+        updatePlayback()
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        observeClipView()
+        updatePlayback()
+    }
+
+    private func observeClipView() {
+        let clip = window != nil ? enclosingScrollView?.contentView : nil
+        guard clip !== observedClip else { return }
+        if let observedClip {
+            NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: observedClip)
+        }
+        observedClip = clip
+        if let clip {
+            clip.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(clipBoundsChanged),
+                                                   name: NSView.boundsDidChangeNotification, object: clip)
+        }
+    }
+
+    @objc private func clipBoundsChanged() {
+        updatePlayback()
+    }
+
+    private func updatePlayback() {
+        let shouldAnimate = wantsPlaying && window != nil && !visibleRect.isEmpty
+        if animates != shouldAnimate { animates = shouldAnimate }
     }
 }
 
 /// Decoded blurs, kept so each is worked out once however often its row is redrawn.
 enum BlurCache {
-    private static let cache = NSCache<NSString, CGImage>()
+    private final class Entry {
+        let image: CGImage?
+        init(_ image: CGImage?) { self.image = image }
+    }
+
+    private static let cache: NSCache<NSString, Entry> = {
+        let cache = NSCache<NSString, Entry>()
+        cache.countLimit = 512
+        cache.totalCostLimit = 4 * 1024 * 1024
+        return cache
+    }()
 
     static func image(for hash: String) -> CGImage? {
-        if let cached = cache.object(forKey: hash as NSString) { return cached }
-        guard let image = BlurHash.image(from: hash) else { return nil }
-        cache.setObject(image, forKey: hash as NSString)
+        let key = hash as NSString
+        if let cached = cache.object(forKey: key) { return cached.image }
+        let image = BlurHash.image(from: hash)
+        let cost = image.map { $0.width * $0.height * 4 } ?? 64
+        cache.setObject(Entry(image), forKey: key, cost: cost)
         return image
     }
 }
@@ -455,10 +522,10 @@ enum ImageShapes {
     private static var sizes: [String: CGSize] = [:]
 
     static func corrected(for image: ImageAttachment) -> CGSize? {
-        sizes[image.media.source.url()]
+        sizes[image.media.url]
     }
 
     static func remember(_ size: CGSize, for image: ImageAttachment) {
-        sizes[image.media.source.url()] = size
+        sizes[image.media.url] = size
     }
 }

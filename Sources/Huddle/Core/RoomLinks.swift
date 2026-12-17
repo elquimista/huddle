@@ -130,7 +130,8 @@ extension AccountSession {
 
     /// The name of a room linked to, if this account is in it: what its pill says.
     func roomName(forLink room: String) -> String? {
-        joinedRoom(room)?.name
+        _ = roomNamesVersion
+        return joinedRoomNamesByLink[room]
     }
 
     /// A link to a room clicked: the room opened, if this account is in it (or invited to it);

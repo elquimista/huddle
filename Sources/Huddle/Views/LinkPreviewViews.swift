@@ -21,11 +21,14 @@ struct LinkPreviewCard: View {
     let maxWidth: CGFloat
     /// Hides it on this Mac (HiddenMedia.swift), for a message that's been sent.
     var hide: (() -> Void)?
+    /// The conversation owning this card, so leaving the room stops any video playing in it.
+    var owner: AnyObject?
     @State private var picture: NSImage?
     /// This card's own, in the playing video's key: a copy of the message drawn elsewhere (a row
     /// view the conversation's table keeps for reuse, still drawing the message it showed)
     /// doesn't play too, unseen.
     @State private var drawing = UUID()
+    @Environment(\.isShown) private var isShown
     private var playing: PlayingLinkVideo { .shared }
     private var videoKey: String { "\(rowID) \(preview.link.absoluteString) \(drawing)" }
     private var isPlaying: Bool { playing.key == videoKey }
@@ -64,7 +67,8 @@ struct LinkPreviewCard: View {
                             .lineLimit(3)
                     }
                     if let video = preview.video {
-                        LinkVideoArea(video: video, isPlaying: isPlaying, play: { playing.key = videoKey },
+                        LinkVideoArea(video: video, isPlaying: isPlaying,
+                                      play: { playing.play(videoKey, owner: owner) },
                                       picture: picture, title: preview.title, width: innerWidth, open: open)
                             .padding(.top, 4)
                     } else if isWidePicture, let picture {
@@ -105,6 +109,12 @@ struct LinkPreviewCard: View {
                 picture = await WebPictures.picture(at: address, side: side)
                 if picture == nil { LinkPreviews.log.notice("A link preview's picture from \(address.host ?? "", privacy: .public) didn't load") }
             }
+        }
+        .onChange(of: isShown) { _, shown in
+            if !shown, isPlaying { playing.stop() }
+        }
+        .onDisappear {
+            if isPlaying { playing.stop() }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Link preview: " + (preview.title ?? preview.siteName ?? preview.link.absoluteString))
@@ -187,7 +197,24 @@ struct LinkPreviewCard: View {
 @MainActor @Observable
 final class PlayingLinkVideo {
     static let shared = PlayingLinkVideo()
-    var key: String?
+    var key: String? {
+        didSet {
+            if key == nil { owner = nil }
+        }
+    }
+    @ObservationIgnored private var owner: ObjectIdentifier?
+
+    func play(_ key: String, owner: AnyObject? = nil) {
+        AudioPlayback.shared.stop()
+        VideoPlayback.shared.pause()
+        self.owner = owner.map(ObjectIdentifier.init)
+        self.key = key
+    }
+
+    func stop(owner: AnyObject? = nil) {
+        if let owner, self.owner != ObjectIdentifier(owner) { return }
+        key = nil
+    }
 }
 
 /// A video's picture with a play button, turning into its player in place when clicked: the
