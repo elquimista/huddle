@@ -115,9 +115,10 @@ extension AccountSession {
         watchReminders()
     }
 
-    /// The rooms' timelines told when their messages are to be reminded of.
+    /// The rooms' timelines and sidebar rows told when their messages are to be reminded of.
     private func markReminders(inRooms rooms: Set<String>) {
         for timeline in allTimelines where rooms.contains(timeline.roomID) { markReminders(on: timeline) }
+        updateDueReminderCellStates(forRooms: rooms)
     }
 
     /// A timeline told when its messages are to be reminded of, and which reminders are due.

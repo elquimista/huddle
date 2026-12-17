@@ -271,7 +271,7 @@ private struct RoomListSection: View {
         .dropDestination(for: String.self) { roomIDs, _ in drop(roomIDs) }
         .contextMenu { headerMenu }
         .accessibilityElement(children: .combine)
-        .accessibilityActions { headerMenu }
+        .modifier(VoiceOverOnlyActions { headerMenu })
     }
 
     @ViewBuilder private var headerMenu: some View {
@@ -508,6 +508,21 @@ extension EnvironmentValues {
     @Entry var roomListRowsOnScreen: RoomListRowsOnScreen?
 }
 
+/// Attaches accessibility actions only while VoiceOver (or Dev accessibility testing) is on, as
+/// `MessageActionsMenus` does for conversation rows.
+struct VoiceOverOnlyActions<Actions: View>: ViewModifier {
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverIsOn
+    @ViewBuilder let actions: () -> Actions
+
+    func body(content: Content) -> some View {
+        if voiceOverIsOn || DevHooks.accessibilityActions {
+            content.accessibilityActions(actions)
+        } else {
+            content
+        }
+    }
+}
+
 /// A room in the list, with its menu: read state, where it's kept, and its space.
 private struct RoomListRow: View {
     let account: AccountSession
@@ -519,21 +534,22 @@ private struct RoomListRow: View {
 
     var body: some View {
         let isSelected = account.selection(of: room.id).isOpen
+        let cell = account.cellState(for: room.id)
         let isPointedAt = hover?.row(room.id).isPointedAt == true || DevHooks.hoveredNames.contains(room.name)
-        RoomRow(room: room, media: account.media, reaction: account.reactionPreviews[room.id],
-                threadReply: account.threadReplyDates[room.id],
+        RoomRow(room: room, media: account.media, reaction: cell.reactionPreview,
+                threadReply: cell.threadReplyDate,
                 ringing: room.lastCallInvite.flatMap {
                     CallCenter.shared.ringingPreview(account: account, roomID: room.id, invite: $0)
                 },
-                presence: room.directUserID.flatMap { account.presence.people[$0] },
+                presence: room.directUserID.flatMap { account.presence.info(for: $0) },
                 // Seen only where this account shares its own typing, as in the conversation,
                 // and not in a muted room, which is meant to be quiet.
                 typists: account.sharesTyping && !room.isMuted && !room.isInvite ? account.typists(in: room.id) : nil,
                 // Not on the open room's row: its composer shows it.
-                draft: isSelected ? nil : account.draftPreviews[room.id],
+                draft: isSelected ? nil : cell.draftPreview,
                 isSelected: isSelected,
                 invitation: room.isInvite ? InvitationChoices(room: room, account: account) : nil,
-                hasDueReminder: account.dueReminderRoomIDs.contains(room.id))
+                hasDueReminder: cell.hasDueReminder)
             // Pointed at, a faint wash where the selection would be: which row a click opens.
             .background {
                 if isPointedAt && !isSelected {
@@ -555,7 +571,7 @@ private struct RoomListRow: View {
             // Its own view, made only as the menu opens: built here, it would run its unread
             // checks across every room each time any row is drawn.
             .contextMenu { RoomRowMenu(account: account, room: room, actions: actions) }
-            .accessibilityActions { placeActions }
+            .modifier(VoiceOverOnlyActions { placeActions })
             // On screen while its list is in sight (`RoomListRowsOnScreen`).
             .onAppear { onScreen?.appeared(room.id) }
             .onDisappear { onScreen?.disappeared(room.id) }

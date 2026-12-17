@@ -38,7 +38,14 @@ struct TimelineView: View {
             _firstShownID = State(initialValue: rows[rows.count - Self.rowsAtFirst].id)
         }
     }
-    @State private var draft = ""
+    @State private var composerState = ComposerDraftState()
+    private var draft: String {
+        get { composerState.draft }
+        nonmutating set { composerState.draft = newValue }
+    }
+    private var draftBinding: Binding<String> {
+        Binding(get: { composerState.draft }, set: { composerState.draft = $0 })
+    }
     /// Asking when to send what's written (Schedule Message ▸ Custom…).
     @State private var isScheduling = false
     /// The message being replied to, while writing a reply.
@@ -86,17 +93,32 @@ struct TimelineView: View {
     @Namespace private var receipts
     private static let mostAttachmentsAtOnce = 10
     /// Mentions picked from the suggestions for the message being written.
-    @State private var composedMentions: [ComposedMention] = []
-    @State private var suggestionIndex = 0
+    private var composedMentions: [ComposedMention] {
+        get { composerState.composedMentions }
+        nonmutating set { composerState.composedMentions = newValue }
+    }
+    private var suggestionIndex: Int {
+        get { composerState.suggestionIndex }
+        nonmutating set { composerState.suggestionIndex = newValue }
+    }
     /// Suggestions the user closed with Escape ("@name" or ":name", as `activeQuery` has them);
     /// they stay closed until the user types on.
-    @State private var dismissedQuery: String?
+    private var dismissedQuery: String? {
+        get { composerState.dismissedQuery }
+        nonmutating set { composerState.dismissedQuery = newValue }
+    }
     /// The message being edited in the composer, while one is.
     @State private var editTarget: EditTarget?
     /// What was in the composer when editing began, put back when it ends.
-    @State private var stashedDraft = StashedDraft()
+    private var stashedDraft: StashedDraft {
+        get { composerState.stashedDraft }
+        nonmutating set { composerState.stashedDraft = newValue }
+    }
     /// Text just put back in the composer, rather than typed: it doesn't say you're typing.
-    @State private var restoredDraft: String?
+    private var restoredDraft: String? {
+        get { composerState.restoredDraft }
+        nonmutating set { composerState.restoredDraft = newValue }
+    }
     /// Whether the newest message was being followed when editing began, to go back to it after.
     @State private var followedBeforeEdit = false
     /// Set when editing ends to bring the conversation back to its newest message.
@@ -139,14 +161,20 @@ struct TimelineView: View {
     /// What's selected in the composer, as its editor last had it (an empty range: where the
     /// cursor is). Where a mention or an emoji's name is looked for as it's typed. Nil until the
     /// composer has had the keyboard, or once its text changes without it.
-    @State private var composerSelection: NSRange?
+    private var composerSelection: NSRange? {
+        get { composerState.selection }
+        nonmutating set { composerState.selection = newValue }
+    }
     /// The composer's own field. The window has one editor that all its fields share, so this
     /// tells the composer's selection apart from another field's.
     @State private var composerField = ComposerFieldRef()
     /// The recording bar, or the recording waiting to be sent, while there's a voice message.
     @FocusState private var voiceFocused: Bool
     @State private var asksToDeleteVoice = false
-    @State private var isHoveringSend = false
+    private var isHoveringSend: Bool {
+        get { composerState.isHoveringSend }
+        nonmutating set { composerState.isHoveringSend = newValue }
+    }
 
     /// Whether the newest message is on screen.
     @State private var isAtBottom = true
@@ -541,7 +569,9 @@ struct TimelineView: View {
                             .id(warning.userID)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    composer(proxy)
+                    ComposerHost {
+                        composer(proxy)
+                    }
                 }
                 .animation(.snappy(duration: 0.2), value: identityWarning?.userID)
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { place.bottomInset = $0 }
@@ -869,7 +899,8 @@ struct TimelineView: View {
     /// (`ConversationTableController`) rather than by scrolling SwiftUI's view after each change.
     private func tableConversation(_ proxy: ScrollViewProxy) -> some View {
         let controller = tableBox.controller
-        return ConversationTableHost(controller: controller, items: conversationItems, width: messagesWidth ?? 0,
+        return ConversationTableHost(controller: controller, items: { conversationItems },
+                                     itemsRevision: conversationItemsRevision, width: messagesWidth ?? 0,
                                      insets: NSEdgeInsets(top: tableInsets.top + 8, left: 0,
                                                           bottom: tableInsets.bottom + 8, right: 0),
                                      configuration: rowConfiguration, followsNewest: followsNewest,
@@ -913,6 +944,23 @@ struct TimelineView: View {
     private static func isDevHovered(_ row: TimelineRow?) -> Bool {
         guard let wanted = DevHooks.hoverText, case .text(let text)? = row?.message?.body else { return false }
         return text == wanted.trimmingCharacters(in: ["!"])
+    }
+
+    /// Cheap token summarizing every input to `conversationItems`, while touching `timeline.rows`
+    /// and `timeline.typists` so SwiftUI Observation tracks them without building `[ConversationItem]`
+    /// on non-row updates.
+    private var conversationItemsRevision: AnyHashable {
+        _ = timeline.rows.count
+        _ = timeline.typists.count
+        return [
+            AnyHashable(timeline.rowsRevision),
+            AnyHashable(firstShownID ?? ""),
+            AnyHashable(timeline.hasMoreHistory),
+            AnyHashable(timeline.isLoading),
+            AnyHashable(account != nil && room?.live === timeline),
+            AnyHashable(account?.sharesTyping ?? true),
+            AnyHashable(timeline.typistsRevision),
+        ]
     }
 
     /// What the table shows, top to bottom.
@@ -1518,7 +1566,7 @@ struct TimelineView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     // Whether what's typed here will be encrypted, at a glance, where it's typed.
                     EncryptionGlyph(encryption: timeline.encryption, showInfo: room?.showInfo)
-                    TextField(composerPlaceholder, text: $draft, axis: .vertical)
+                    TextField(composerPlaceholder, text: draftBinding, axis: .vertical)
                         .textFieldStyle(.plain)
                         .lineLimit(1...8)
                         .focused($composerFocused)
@@ -1625,17 +1673,18 @@ struct TimelineView: View {
         .overlay(alignment: .top) {
             // A zero-height line along the composer's top edge; the list hangs upward from it.
             Color.clear.frame(height: 0).overlay(alignment: .bottom) {
-                if !suggestions.isEmpty {
-                    MentionSuggestions(candidates: suggestions, selected: suggestionIndex, media: media,
+                let people = suggestions
+                if !people.isEmpty {
+                    MentionSuggestions(candidates: people, selected: suggestionIndex, media: media,
                                        contactName: timeline.contactName) { pick($0) }
                         .padding(.horizontal, 14)
                         .padding(.bottom, 4)
-                } else if !emojiSuggestions.isEmpty {
-                    EmojiSuggestions(choices: emojiSuggestions, selected: suggestionIndex, media: media) { pick(emoji: $0) }
+                } else if case let emojis = emojiSuggestions, !emojis.isEmpty {
+                    EmojiSuggestions(choices: emojis, selected: suggestionIndex, media: media) { pick(emoji: $0) }
                         .padding(.horizontal, 14)
                         .padding(.bottom, 4)
-                } else if !commandSuggestions.isEmpty {
-                    CommandSuggestions(commands: commandSuggestions, selected: suggestionIndex) { pick(command: $0) }
+                } else if case let commands = commandSuggestions, !commands.isEmpty {
+                    CommandSuggestions(commands: commands, selected: suggestionIndex) { pick(command: $0) }
                         .padding(.horizontal, 14)
                         .padding(.bottom, 4)
                 }
@@ -3415,7 +3464,7 @@ private struct MessageView: View {
         }
         .onDisappear { hover.forget(rowID) }
         .onHover { hover.pointer(isOver: $0, message: rowID) }
-        .modifier(MessageActionsMenus(sections: menuSections(includingReplies: true)))
+        .modifier(MessageActionsMenus(sections: { menuSections(includingReplies: true) }))
         .animation(.easeOut(duration: 0.15), value: isBeingEdited)
         // Asks the server what its link leads to, once for each link while Huddle runs.
         .task(id: link) {
@@ -3659,7 +3708,7 @@ private struct MessageView: View {
         guard showsLinkPreviews, !isLargeEmoji else { return nil }
         switch message.body {
         case .text(let text), .emote(let text):
-            return MessageLinks.links(in: styled(text)).lazy.map(\.url).first(where: LinkPreviews.isPreviewable)
+            return rendered(text).previewableLink
         default:
             return nil
         }
@@ -3918,7 +3967,7 @@ private struct MessageView: View {
                     .padding(bubbleSide, Bubble.tailWidth)
                     .help(message.date.formatted(date: .abbreviated, time: .shortened))
                 if let caption = image.caption {
-                    bubbled { RichMessageText(text: styled(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled) }
+                    bubbled { RichMessageText(rendered: rendered(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled) }
                 }
             }
         case .file(let file):
@@ -3928,7 +3977,7 @@ private struct MessageView: View {
                     .padding(bubbleSide, Bubble.tailWidth)
                     .help(message.date.formatted(date: .abbreviated, time: .shortened))
                 if let caption = file.caption {
-                    bubbled { RichMessageText(text: styled(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled) }
+                    bubbled { RichMessageText(rendered: rendered(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled) }
                 }
             }
         case .audio(let audio):
@@ -4039,14 +4088,14 @@ private struct MessageView: View {
         return reaction.isOwn ? ["You"] + others : others
     }
 
-    /// The message with its formatting, links and mention pills.
-    private func styled(_ text: String) -> AttributedString {
+    /// The message with its formatting, links, mention pills, segments, and custom-emoji sources.
+    private func rendered(_ text: String) -> RenderedMessage {
         let names = !message.mentionedNames.isEmpty || text.contains("@")
             || message.html?.contains("@") == true || message.html?.contains("%40") == true ? timeline.nameVersion : 0
-        return MessageFormatter.renderCached(text: text, html: message.html, mentionsRoom: message.mentionsRoom,
-                                             ownUserID: timeline.ownUserID, names: names,
-                                             shownSpoilers: shownSpoilers, toggledSections: toggledSections,
-                                             name: timeline.knownName(for:), roomName: timeline.roomName)
+        return MessageFormatter.renderMessageCached(text: text, html: message.html, mentionsRoom: message.mentionsRoom,
+                                                    ownUserID: timeline.ownUserID, names: names,
+                                                    shownSpoilers: shownSpoilers, toggledSections: toggledSections,
+                                                    name: timeline.knownName(for:), roomName: timeline.roomName)
     }
 
     /// Whether this is a message of nothing but a few emoji, drawn large.
@@ -4059,7 +4108,7 @@ private struct MessageView: View {
     private var isLargeCustomEmoji: Bool {
         guard emojiSize.pointSize != nil, case .text(let text) = message.body,
               message.html?.contains("data-mx-emoticon") == true else { return false }
-        return MessageText.isOnlyEmoji(styled(text))
+        return rendered(text).isOnlyEmoji
     }
 
     /// " (edited)" after a message that has been changed since it was sent.
@@ -4116,22 +4165,23 @@ private struct MessageView: View {
                 .padding(.vertical, 1)
         case .text(let text) where isLargeCustomEmoji:
             let size = emojiSize.pointSize ?? 30
-            RichMessageText(text: styled(text), trailing: message.isEdited ? editedLabel : nil, emojiHeight: size * 1.2)
+            RichMessageText(rendered: rendered(text), trailing: message.isEdited ? editedLabel : nil, emojiHeight: size * 1.2)
                 .font(.system(size: size))
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 1)
         case .text(let text):
-            RichMessageText(text: styled(text), trailing: message.isEdited ? editedLabel : nil)
+            RichMessageText(rendered: rendered(text), trailing: message.isEdited ? editedLabel : nil)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case .emote(let text):
-            CustomEmojiText(sources: MessageText.emojiSources(in: styled(text))) { drawnOver in
-                (Text("* \(message.senderName) ") + MessageText.text(styled(text), movingDrawnOver: drawnOver) + editedLabel)
+            let r = rendered(text)
+            CustomEmojiText(sources: r.allEmojiSources) { drawnOver in
+                (Text("* \(message.senderName) ") + MessageText.text(r.attributed, movingDrawnOver: drawnOver) + editedLabel)
                     .italic()
             }
-                .linkActions(for: styled(text))
-                .loadsCustomEmoji(in: styled(text))
+                .linkActions(links: r.links)
+                .loadsCustomEmoji(sources: r.allEmojiSources)
                 .textSelection(.enabled)
         case .image(let image):
             VStack(alignment: .leading, spacing: 4) {
@@ -4146,14 +4196,14 @@ private struct MessageView: View {
                                  show: { setMediaHidden(false) })
                     .padding(.vertical, 3)
                 if let caption = image.caption {
-                    RichMessageText(text: styled(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled)
+                    RichMessageText(rendered: rendered(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled)
                 }
             }
         case .file(let file):
             VStack(alignment: .leading, spacing: 4) {
                 attachedFile(file)
                 if let caption = file.caption {
-                    RichMessageText(text: styled(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled)
+                    RichMessageText(rendered: rendered(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled)
                 }
             }
             .padding(.vertical, 3)
@@ -4882,7 +4932,8 @@ private final class JumpCounter {
 /// timeline changes.
 private struct ConversationTableHost: NSViewRepresentable {
     let controller: ConversationTableController
-    let items: [ConversationItem]
+    let items: () -> [ConversationItem]
+    let itemsRevision: AnyHashable
     let width: CGFloat
     let insets: NSEdgeInsets
     let configuration: AnyHashable
@@ -4895,8 +4946,9 @@ private struct ConversationTableHost: NSViewRepresentable {
     func updateNSView(_ view: NSScrollView, context: Context) {
         controller.followsNewest = followsNewest
         controller.alignsToBottom = alignsToBottom
-        controller.update(items: items, width: width, insets: insets, configuration: configuration,
-                          environment: context.environment, transaction: context.transaction, content: content)
+        controller.update(makeItems: items, itemsRevision: itemsRevision, width: width, insets: insets,
+                          configuration: configuration, environment: context.environment,
+                          transaction: context.transaction, content: content)
     }
 }
 
@@ -5111,7 +5163,7 @@ extension String {
     /// Plain text with URLs turned into clickable links.
     var linkified: AttributedString {
         var result = AttributedString(self)
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
+        guard let detector = MessageFormatter.linkDetector else {
             return result
         }
         for match in detector.matches(in: self, range: NSRange(startIndex..., in: self)) {
@@ -5350,6 +5402,31 @@ struct EditTarget: Equatable {
     let original: ReplyPreview
 }
 
+/// Fast-changing composer state (keystrokes, cursor movement, suggestion highlight, Send-button
+/// hover), observed inside `ComposerHost` so typing never invalidates `TimelineView.body` or
+/// rebuilds `conversationItems`.
+@MainActor @Observable
+private final class ComposerDraftState {
+    var draft = ""
+    var composedMentions: [ComposedMention] = []
+    var suggestionIndex = 0
+    var dismissedQuery: String?
+    var selection: NSRange?
+    var isHoveringSend = false
+    @ObservationIgnored var stashedDraft = StashedDraft()
+    @ObservationIgnored var restoredDraft: String?
+}
+
+/// Evaluates the composer inside its own SwiftUI observation scope so `ComposerDraftState`
+/// mutations re-render only the composer bar.
+private struct ComposerHost<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+    }
+}
+
 /// The composer's AppKit field, held without keeping it.
 @MainActor
 final class ComposerFieldRef {
@@ -5373,21 +5450,23 @@ struct ForwardRequest: Identifiable {
 }
 
 /// A message's actions as its context menu, and the same for VoiceOver, which can't reach the
-/// hover bar or the context menu. One list, worked out once each time the row is drawn.
+/// hover bar or the context menu. Built lazily so opening or scrolling a room doesn't allocate
+/// every message's menu sections until the user right-clicks (or runs VoiceOver).
 ///
 /// The VoiceOver actions only while VoiceOver is on: every row carrying its own accessibility
 /// actions makes a room noticeably slower to open, for nobody's benefit otherwise.
 private struct MessageActionsMenus: ViewModifier {
-    let sections: [[MessageMenuItem]]
+    let sections: () -> [[MessageMenuItem]]
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverIsOn
 
     func body(content: Content) -> some View {
-        let menu = content.contextMenu { MessageContextMenu(sections: sections) }
+        let menu = content.contextMenu { MessageContextMenu(sections: sections()) }
         if voiceOverIsOn || DevHooks.accessibilityActions {
+            let built = sections()
             menu
                 .accessibilityElement(children: .contain)
                 .accessibilityActions {
-                    ForEach(sections.flatMap { $0 }.flatMap(\.accessibilityActions)) { item in
+                    ForEach(built.flatMap { $0 }.flatMap(\.accessibilityActions)) { item in
                         Button(item.title.replacingOccurrences(of: "…", with: ""), action: item.action)
                     }
                 }

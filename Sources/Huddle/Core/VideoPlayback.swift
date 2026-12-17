@@ -307,28 +307,31 @@ extension MediaLoader {
         guard let video = file.video else { return nil }
         let id = file.media?.url ?? video.localURL?.absoluteString ?? file.filename
         if let cached = cachedVideoPoster(for: file, side: side) { return cached }
-        var still: CGImage?
-        // The sender's still, if it is no larger than a thumbnail should be.
-        if let thumbnail = video.thumbnail,
-           await exceeds(thumbnail.source, claimed: video.thumbnailByteCount, limit: Self.largestAutomaticThumbnail) == nil,
-           let data = try? await client.getMediaContent(mediaSource: thumbnail.source),
-           Self.excessPixels(in: data) == nil {
-            still = ImagePreparer.scaled(data, to: side)
-        }
-        if still == nil {
-            var url = video.localURL
-            if url == nil, let media = file.media {
-                url = await videoFiles.downloaded(media)
-                if url == nil, await mayFetchForStill(file, media: media) {
-                    url = try? await videoFile(for: file)
-                }
+        return await coalesceImage(key: "poster:\(id)#\(side)") { [self] in
+            if let cached = cachedVideoPoster(for: file, side: side) { return cached }
+            var still: CGImage?
+            // The sender's still, if it is no larger than a thumbnail should be.
+            if let thumbnail = video.thumbnail,
+               await exceeds(thumbnail.source, claimed: video.thumbnailByteCount, limit: Self.largestAutomaticThumbnail) == nil,
+               let data = try? await client.getMediaContent(mediaSource: thumbnail.source),
+               Self.excessPixels(in: data) == nil {
+                still = ImagePreparer.scaled(data, to: side)
             }
-            if let url { still = await VideoPoster.still(of: AVURLAsset(url: url), side: side) }
+            if still == nil {
+                var url = video.localURL
+                if url == nil, let media = file.media {
+                    url = await videoFiles.downloaded(media)
+                    if url == nil, await mayFetchForStill(file, media: media) {
+                        url = try? await videoFile(for: file)
+                    }
+                }
+                if let url { still = await VideoPoster.still(of: AVURLAsset(url: url), side: side) }
+            }
+            guard let still else { return nil }
+            let image = NSImage(cgImage: still, size: CGSize(width: still.width, height: still.height))
+            storeImage(image, forKey: "\(id)#poster\(side)", cost: still.width * still.height * 4)
+            return image
         }
-        guard let still else { return nil }
-        let image = NSImage(cgImage: still, size: CGSize(width: still.width, height: still.height))
-        storeImage(image, forKey: "\(id)#poster\(side)", cost: still.width * still.height * 4)
-        return image
     }
 
     /// Whether a video is small enough to download for its still: by the server's word, or the

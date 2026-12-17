@@ -11,11 +11,20 @@ final class MediaLoader: @unchecked Sendable {
     private let playableFiles = NSCache<NSString, NSData>()
     /// Images as sent, for the full-size viewer and for animations.
     private let imageFiles = NSCache<NSString, NSData>()
+    /// Compressed emoji/sticker bytes so evicted decoded frames re-decode without hitting the network.
+    private let emojiBytes = NSCache<NSString, NSData>()
+    private let inFlightImages = InFlightTasks<String, SendableImage>()
+    private let inFlightDisplay = InFlightTasks<String, DisplayImage>()
+    private let inFlightData = InFlightTasks<String, Data>()
     /// Videos downloaded for playing (VideoPlayback.swift).
     let videoFiles = VideoFiles()
     /// What files really weigh, for those downloaded unasked.
     let sizes = MediaSizes()
     private let knownUploadLimit = Locked<UInt64?>(nil)
+
+    struct SendableImage: @unchecked Sendable {
+        let image: NSImage?
+    }
 
     init(client: Client) {
         self.client = client
@@ -23,12 +32,13 @@ final class MediaLoader: @unchecked Sendable {
         audioFiles.totalCostLimit = 48 * 1024 * 1024
         playableFiles.totalCostLimit = 96 * 1024 * 1024
         imageFiles.totalCostLimit = 96 * 1024 * 1024
+        emojiBytes.totalCostLimit = 24 * 1024 * 1024
     }
 
     // MARK: Images
 
     /// What a picture came to for the timeline.
-    enum DisplayImage {
+    enum DisplayImage: @unchecked Sendable {
         case shown(NSImage)
         /// Not shown until asked for, being too large (`Withheld`).
         case withheld(Withheld)
@@ -81,33 +91,38 @@ final class MediaLoader: @unchecked Sendable {
     ///   - isLocal: the image is being sent from here and isn't on the server yet.
     ///   - askedFor: the user clicked to see it, whatever its size.
     func displayImage(for image: ImageAttachment, side: Int, isLocal: Bool, askedFor: Bool = false) async -> DisplayImage {
-        let key = Self.displayKey(for: image, side: side) as NSString
-        if let cached = cache.object(forKey: key) { return .shown(cached) }
+        let keyString = Self.displayKey(for: image, side: side)
+        if let cached = cache.object(forKey: keyString as NSString) { return .shown(cached) }
         if DevHooks.imageLoadDelay > 0 { try? await Task.sleep(for: .seconds(DevHooks.imageLoadDelay)) }
 
-        let unasked = !isLocal && !askedFor
-        // One being sent from here was checked as it was chosen.
-        let pixelLimit = isLocal ? nil : (unasked ? Self.largestAutomaticPixels : Self.largestShownPixels)
-        do {
-            let (data, isWhole) = try await displayData(for: image, side: side, isLocal: isLocal, unasked: unasked,
-                                                        pixelLimit: pixelLimit)
-            guard var scaled = ImagePreparer.scaled(data, to: side) else { return .failed }
-            // A smaller copy that isn't the shape of the picture is either cropped (some apps
-            // make their thumbnails by cutting a square out of the middle) or the picture's
-            // reported size is wrong. The picture itself settles which, and is what gets shown,
-            // if it may be fetched.
-            if !isWhole, !image.hasReportedShape(CGSize(width: scaled.width, height: scaled.height)),
-               let whole = try? await wholePicture(image, unasked: unasked, pixelLimit: pixelLimit),
-               let rescaled = ImagePreparer.scaled(whole, to: side) {
-                scaled = rescaled
+        let taskKey = "\(keyString)#\(isLocal)#\(askedFor)"
+        return await inFlightDisplay.run(key: taskKey) { [self] in
+            let key = keyString as NSString
+            if let cached = cache.object(forKey: key) { return .shown(cached) }
+            let unasked = !isLocal && !askedFor
+            // One being sent from here was checked as it was chosen.
+            let pixelLimit = isLocal ? nil : (unasked ? Self.largestAutomaticPixels : Self.largestShownPixels)
+            do {
+                let (data, isWhole) = try await displayData(for: image, side: side, isLocal: isLocal, unasked: unasked,
+                                                            pixelLimit: pixelLimit)
+                guard var scaled = ImagePreparer.scaled(data, to: side) else { return .failed }
+                // A smaller copy that isn't the shape of the picture is either cropped (some apps
+                // make their thumbnails by cutting a square out of the middle) or the picture's
+                // reported size is wrong. The picture itself settles which, and is what gets shown,
+                // if it may be fetched.
+                if !isWhole, !image.hasReportedShape(CGSize(width: scaled.width, height: scaled.height)),
+                   let whole = try? await wholePicture(image, unasked: unasked, pixelLimit: pixelLimit),
+                   let rescaled = ImagePreparer.scaled(whole, to: side) {
+                    scaled = rescaled
+                }
+                let result = NSImage(cgImage: scaled, size: CGSize(width: scaled.width, height: scaled.height))
+                cache.setObject(result, forKey: key, cost: scaled.width * scaled.height * 4)
+                return .shown(result)
+            } catch Refusal.withheld(let reason) {
+                return .withheld(reason)
+            } catch {
+                return .failed
             }
-            let result = NSImage(cgImage: scaled, size: CGSize(width: scaled.width, height: scaled.height))
-            cache.setObject(result, forKey: key, cost: scaled.width * scaled.height * 4)
-            return .shown(result)
-        } catch Refusal.withheld(let reason) {
-            return .withheld(reason)
-        } catch {
-            return .failed
         }
     }
 
@@ -185,13 +200,17 @@ final class MediaLoader: @unchecked Sendable {
 
     /// An image exactly as it was sent, for viewing at full size, copying, saving, or animating.
     func imageFile(source: MediaSource) async throws -> Data {
-        let key = source.url() as NSString
-        if let cached = imageFiles.object(forKey: key) { return cached as Data }
-        guard let data = try? await client.getMediaContent(mediaSource: source), !data.isEmpty else {
-            throw AudioLoadError.download
+        let url = source.url()
+        if let cached = imageFiles.object(forKey: url as NSString) { return cached as Data }
+        return try await inFlightData.runThrowing(key: "image:\(url)") { [self] in
+            let key = url as NSString
+            if let cached = imageFiles.object(forKey: key) { return cached as Data }
+            guard let data = try? await client.getMediaContent(mediaSource: source), !data.isEmpty else {
+                throw AudioLoadError.download
+            }
+            imageFiles.setObject(data as NSData, forKey: key, cost: data.count)
+            return data
         }
-        imageFiles.setObject(data as NSData, forKey: key, cost: data.count)
-        return data
     }
 
     /// An animated image with all its frames, for playing in place. Nil if it is too big to be
@@ -242,22 +261,30 @@ final class MediaLoader: @unchecked Sendable {
 
     /// An audio message's file exactly as it was sent, downloaded (and decrypted) once.
     func audioFile(source: MediaSource) async throws -> Data {
-        let key = source.url() as NSString
-        if let cached = audioFiles.object(forKey: key) { return cached as Data }
-        guard let data = try? await client.getMediaContent(mediaSource: source), !data.isEmpty else {
-            throw AudioLoadError.download
+        let url = source.url()
+        if let cached = audioFiles.object(forKey: url as NSString) { return cached as Data }
+        return try await inFlightData.runThrowing(key: "audio:\(url)") { [self] in
+            let key = url as NSString
+            if let cached = audioFiles.object(forKey: key) { return cached as Data }
+            guard let data = try? await client.getMediaContent(mediaSource: source), !data.isEmpty else {
+                throw AudioLoadError.download
+            }
+            audioFiles.setObject(data as NSData, forKey: key, cost: data.count)
+            return data
         }
-        audioFiles.setObject(data as NSData, forKey: key, cost: data.count)
-        return data
     }
 
     /// The same audio in a form `AVAudioPlayer` plays. Runs off the main thread.
     func playableAudio(source: MediaSource) async throws -> Data {
-        let key = source.url() as NSString
-        if let cached = playableFiles.object(forKey: key) { return cached as Data }
-        let playable = try AudioPreparer.playableData(from: try await audioFile(source: source))
-        playableFiles.setObject(playable as NSData, forKey: key, cost: playable.count)
-        return playable
+        let url = source.url()
+        if let cached = playableFiles.object(forKey: url as NSString) { return cached as Data }
+        return try await inFlightData.runThrowing(key: "playable:\(url)") { [self] in
+            let key = url as NSString
+            if let cached = playableFiles.object(forKey: key) { return cached as Data }
+            let playable = try AudioPreparer.playableData(from: try await audioFile(source: source))
+            playableFiles.setObject(playable as NSData, forKey: key, cost: playable.count)
+            return playable
+        }
     }
 
     /// A picture's copy for the timeline, if it has been made already: for drawing it in the
@@ -286,17 +313,35 @@ final class MediaLoader: @unchecked Sendable {
     /// every frame, if it moves. The server's moving thumbnail if it makes them; where it makes
     /// only still ones, the picture itself, if it's of a type that moves and small enough.
     func emojiPicture(url: String, pixels: Int) async -> EmojiPicture? {
+        let cacheKey = "\(url)#emoji\(pixels)" as NSString
+        if let cachedData = emojiBytes.object(forKey: cacheKey) as Data? {
+            return EmojiPicture(cachedData, pixels: pixels)
+        }
         guard let source = try? MediaSource.fromUrl(url: url) else { return nil }
-        var data = await sizes.movingThumbnail(of: source, pixels: pixels, client: client)
+        let movingThumb = await sizes.movingThumbnail(of: source, pixels: pixels, client: client)
+        var data = movingThumb?.data
         if data == nil {
             data = try? await client.getMediaThumbnail(mediaSource: source, width: UInt64(pixels), height: UInt64(pixels))
         }
         guard let data, Self.excessPixels(in: data) == nil, let picture = EmojiPicture(data, pixels: pixels) else { return nil }
-        guard !picture.isMoving,
-              let info = await sizes.info(of: source, client: client), let type = info.type,
+        if picture.isMoving {
+            emojiBytes.setObject(data as NSData, forKey: cacheKey, cost: data.count)
+            return picture
+        }
+        // If `animated=true` already returned WebP or GIF bytes directly and they were single-frame,
+        // the server didn't flatten an animation into PNG/JPEG, so the original is still too.
+        if let thumbType = movingThumb?.type, thumbType == "image/webp" || thumbType == "image/gif" {
+            emojiBytes.setObject(data as NSData, forKey: cacheKey, cost: data.count)
+            return picture
+        }
+        guard let info = await sizes.info(of: source, client: client), let type = info.type,
               EmojiPicture.movingTypes.contains(type), info.size <= Self.largestMovingEmoji,
               let original = try? await imageFile(source: source), UInt64(original.count) <= Self.largestMovingEmoji,
-              let moving = EmojiPicture(original, pixels: pixels), moving.isMoving else { return picture }
+              let moving = EmojiPicture(original, pixels: pixels, onlyIfMoving: true) else {
+            emojiBytes.setObject(data as NSData, forKey: cacheKey, cost: data.count)
+            return picture
+        }
+        emojiBytes.setObject(original as NSData, forKey: cacheKey, cost: original.count)
         return moving
     }
 
@@ -305,23 +350,37 @@ final class MediaLoader: @unchecked Sendable {
     static let largestMovingEmoji: UInt64 = 2 * 1024 * 1024
 
     func thumbnail(url: String, size: Int) async -> NSImage? {
+        let key = "\(url)#\(size)" as NSString
+        if let image = cache.object(forKey: key) { return image }
         guard let source = try? MediaSource.fromUrl(url: url) else { return nil }
         return await thumbnail(source: source, size: size)
     }
 
     func thumbnail(source: MediaSource, size: Int) async -> NSImage? {
-        let key = "\(source.url())#\(size)" as NSString
-        if let image = cache.object(forKey: key) { return image }
-        let pixels = UInt64(size * 2)
-        // Decoded no larger than asked for: a server without thumbnails may send the original,
-        // which could be huge.
-        guard let data = try? await client.getMediaThumbnail(mediaSource: source, width: pixels, height: pixels),
-              Self.excessPixels(in: data) == nil,
-              let scaled = ImagePreparer.scaled(data, to: size * 2) else { return nil }
-        let image = NSImage(cgImage: scaled, size: CGSize(width: scaled.width, height: scaled.height))
-        // What it takes in memory, as the cache's limit means, not the compressed file's size.
-        cache.setObject(image, forKey: key, cost: scaled.width * scaled.height * 4)
-        return image
+        let keyString = "\(source.url())#\(size)"
+        if let image = cache.object(forKey: keyString as NSString) { return image }
+        let result = await inFlightImages.run(key: "thumb:\(keyString)") { [self] in
+            let key = keyString as NSString
+            if let image = cache.object(forKey: key) { return SendableImage(image: image) }
+            let pixels = UInt64(size * 2)
+            // Decoded no larger than asked for: a server without thumbnails may send the original,
+            // which could be huge.
+            guard let data = try? await client.getMediaThumbnail(mediaSource: source, width: pixels, height: pixels),
+                  Self.excessPixels(in: data) == nil,
+                  let scaled = ImagePreparer.scaled(data, to: size * 2) else { return SendableImage(image: nil) }
+            let image = NSImage(cgImage: scaled, size: CGSize(width: scaled.width, height: scaled.height))
+            // What it takes in memory, as the cache's limit means, not the compressed file's size.
+            cache.setObject(image, forKey: key, cost: scaled.width * scaled.height * 4)
+            return SendableImage(image: image)
+        }
+        return result.image
+    }
+
+    func coalesceImage(key: String, operation: @escaping @Sendable () async -> NSImage?) async -> NSImage? {
+        let result = await inFlightImages.run(key: key) {
+            SendableImage(image: await operation())
+        }
+        return result.image
     }
 }
 

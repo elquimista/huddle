@@ -168,10 +168,19 @@ enum LinkPreviewSettings {
 /// An account's link previews, from its server (`GET /_matrix/client/v1/media/preview_url`): each
 /// link asked for once while Huddle runs, the answers kept for the conversation to draw. Nothing is
 /// asked of a server that says it doesn't make them (the `m.preview_url` capability).
+/// One URL's preview answer, observed on its own so answering one link doesn't redraw every
+/// other link-bearing message across open and kept-drawn rooms.
+@MainActor @Observable
+final class LinkPreviewSlot {
+    var value: LinkPreview?
+    init(_ value: LinkPreview?) { self.value = value }
+}
+
 @MainActor @Observable
 final class LinkPreviews {
     /// Each link's answer: a preview, or nil when there is none to show.
     private(set) var answers: [URL: LinkPreview?] = [:]
+    @ObservationIgnored private var slots: [URL: LinkPreviewSlot] = [:]
     @ObservationIgnored private var asking: Set<URL> = []
     @ObservationIgnored private var order: [URL] = []
     /// Whether the server makes previews; nil until it has said.
@@ -182,16 +191,19 @@ final class LinkPreviews {
     static let most = 300
 
     /// The preview of a link, if it has been answered: nil while it's being asked for, or if
-    /// there's none.
+    /// there's none. Observed per URL so another link finishing leaves this message alone.
     func preview(of link: URL) -> LinkPreview? {
-        answers[link] ?? nil
+        if let slot = slots[link] { return slot.value }
+        let slot = LinkPreviewSlot(_answers[link] ?? nil)
+        slots[link] = slot
+        return slot.value
     }
 
     /// Asks the server about a link sent at `date`, unless it has been asked already. A YouTube
     /// video's link is asked about at its plain address and finished here (`YouTubeVideo`): a
     /// server may get only YouTube's page about itself, with no video in it.
     func load(_ link: URL, sentAt date: Date, from account: AccountSession) async {
-        guard answers[link] == nil, !asking.contains(link) else { return }
+        guard _answers[link] == nil, !asking.contains(link) else { return }
         asking.insert(link)
         defer { asking.remove(link) }
         let youTube = YouTubeVideo(link)
@@ -217,12 +229,17 @@ final class LinkPreviews {
         keep(answer, for: link)
     }
 
-    private func keep(_ answer: LinkPreview?, for link: URL) {
-        answers[link] = .some(answer?.isEmpty == false ? answer : nil)
+    func keep(_ answer: LinkPreview?, for link: URL) {
+        let cleaned = answer?.isEmpty == false ? answer : nil
+        answers[link] = .some(cleaned)
+        if let slot = slots[link], slot.value != cleaned {
+            slot.value = cleaned
+        }
         order.append(link)
         if order.count > Self.most {
             let gone = order.removeFirst()
             answers[gone] = nil
+            slots[gone] = nil
         }
     }
 
@@ -372,17 +389,51 @@ struct YouTubeVideo: Equatable, Sendable {
 /// the request (no cookies), nothing over a few megabytes, each kept for the next card that shows it.
 enum WebPictures {
     private static let session = URLSession(configuration: .ephemeral)
-    private static let cache = NSCache<NSURL, NSImage>()
+    private static let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.totalCostLimit = 32 * 1024 * 1024
+        return cache
+    }()
+    private static let inFlight = InFlightTasks<String, NSImage?>()
     static let largest = 4 * 1024 * 1024
 
     static func picture(at address: URL, side: Int) async -> NSImage? {
-        if let kept = cache.object(forKey: address as NSURL) { return kept }
-        guard address.scheme?.lowercased() == "https",
-              let (data, response) = try? await session.data(from: address),
-              (response as? HTTPURLResponse)?.statusCode == 200, data.count <= largest,
-              let scaled = ImagePreparer.scaled(data, to: side * 2) else { return nil }
-        let image = NSImage(cgImage: scaled, size: CGSize(width: scaled.width, height: scaled.height))
-        cache.setObject(image, forKey: address as NSURL)
-        return image
+        let key = "\(address.absoluteString)#\(side)"
+        if let kept = cache.object(forKey: key as NSString) { return kept }
+        guard address.scheme?.lowercased() == "https" else { return nil }
+        return await inFlight.run(key: key) {
+            if let kept = cache.object(forKey: key as NSString) { return kept }
+            guard let (data, response) = try? await session.data(from: address),
+                  (response as? HTTPURLResponse)?.statusCode == 200, data.count <= largest,
+                  MediaLoader.excessPixels(in: data) == nil,
+                  let scaled = ImagePreparer.scaled(data, to: side * 2) else { return nil }
+            let image = NSImage(cgImage: scaled, size: CGSize(width: scaled.width, height: scaled.height))
+            cache.setObject(image, forKey: key as NSString, cost: scaled.width * scaled.height * 4)
+            return image
+        }
+    }
+}
+
+/// Coalesces concurrent async work for the same key so identical media or preview downloads and
+/// decodes run once and share their answer with every waiting view.
+actor InFlightTasks<Key: Hashable & Sendable, Value: Sendable> {
+    private var tasks: [Key: Task<Value, Never>] = [:]
+    private var throwingTasks: [Key: Task<Value, Error>] = [:]
+
+    func run(key: Key, operation: @escaping @Sendable () async -> Value) async -> Value {
+        if let existing = tasks[key] { return await existing.value }
+        let task = Task.detached { await operation() }
+        tasks[key] = task
+        let value = await task.value
+        tasks[key] = nil
+        return value
+    }
+
+    func runThrowing(key: Key, operation: @escaping @Sendable () async throws -> Value) async throws -> Value {
+        if let existing = throwingTasks[key] { return try await existing.value }
+        let task = Task.detached { try await operation() }
+        throwingTasks[key] = task
+        defer { throwingTasks[key] = nil }
+        return try await task.value
     }
 }

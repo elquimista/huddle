@@ -65,6 +65,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     private var content: (ConversationItem) -> AnyView = { _ in AnyView(EmptyView()) }
     /// What changes how every row is drawn (the layout, a message lit up or being edited), as last given.
     private var configuration: AnyHashable?
+    private var lastItemsRevision: AnyHashable?
     /// The transaction of the update going on, if any; otherwise none, and no animation.
     private var transaction = Transaction()
     /// The conversation's environment, which views hosted in the table's cells don't inherit.
@@ -187,9 +188,22 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
 
     // MARK: Updating
 
+    /// Shows these items, building them lazily only when `itemsRevision` has moved on.
+    func update(makeItems: () -> [ConversationItem], itemsRevision: AnyHashable,
+                width newWidth: CGFloat, insets: NSEdgeInsets,
+                configuration newConfiguration: AnyHashable, environment newEnvironment: EnvironmentValues,
+                transaction newTransaction: Transaction = Transaction(),
+                content newContent: @escaping (ConversationItem) -> AnyView) {
+        let resolved = itemsRevision == lastItemsRevision ? items : makeItems()
+        update(items: resolved, itemsRevision: itemsRevision, width: newWidth, insets: insets,
+               configuration: newConfiguration, environment: newEnvironment, transaction: newTransaction,
+               content: newContent)
+    }
+
     /// Shows these items, as `content` draws them, keeping the place (`followsNewest`, or the
     /// row being read) through whatever changed.
-    func update(items newItems: [ConversationItem], width newWidth: CGFloat, insets: NSEdgeInsets,
+    func update(items newItems: [ConversationItem], itemsRevision: AnyHashable? = nil,
+                width newWidth: CGFloat, insets: NSEdgeInsets,
                 configuration newConfiguration: AnyHashable, environment newEnvironment: EnvironmentValues,
                 transaction newTransaction: Transaction = Transaction(),
                 content newContent: @escaping (ConversationItem) -> AnyView) {
@@ -236,30 +250,34 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
             noteAllHeights()
         }
 
-        let oldIDs = items.map(\.id)
-        let newIDs = newItems.map(\.id)
-        if oldIDs != newIDs {
-            let old = items
-            items = newItems
-            reindex()
-            let difference = newIDs.difference(from: oldIDs)
-            table.beginUpdates()
-            for case let .remove(offset, _, _) in difference.removals.reversed() {
-                table.removeRows(at: [offset], withAnimation: [])
+        let itemsMayHaveChanged = itemsRevision == nil || itemsRevision != lastItemsRevision || newItems.count != items.count
+        lastItemsRevision = itemsRevision
+        if itemsMayHaveChanged {
+            let oldIDs = items.map(\.id)
+            let newIDs = newItems.map(\.id)
+            if oldIDs != newIDs {
+                let old = items
+                items = newItems
+                reindex()
+                let difference = newIDs.difference(from: oldIDs)
+                table.beginUpdates()
+                for case let .remove(offset, _, _) in difference.removals.reversed() {
+                    table.removeRows(at: [offset], withAnimation: [])
+                }
+                for case let .insert(offset, _, _) in difference.insertions {
+                    table.insertRows(at: [offset], withAnimation: [])
+                }
+                table.endUpdates()
+                // Rows that stayed but changed (an edit, a reaction, a receipt).
+                let before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                for (index, item) in items.enumerated() where before[item.id].map({ $0 != item }) ?? false {
+                    configureRow(at: index)
+                }
+            } else if newItems != items {
+                let old = items
+                items = newItems
+                for index in items.indices where old[index] != items[index] { configureRow(at: index) }
             }
-            for case let .insert(offset, _, _) in difference.insertions {
-                table.insertRows(at: [offset], withAnimation: [])
-            }
-            table.endUpdates()
-            // Rows that stayed but changed (an edit, a reaction, a receipt).
-            let before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            for (index, item) in items.enumerated() where before[item.id].map({ $0 != item }) ?? false {
-                configureRow(at: index)
-            }
-        } else if newItems != items {
-            let old = items
-            items = newItems
-            for index in items.indices where old[index] != items[index] { configureRow(at: index) }
         }
         if reconfigures, !didReconfigureForWidth { reconfigureAll() }
         orderRowViews()

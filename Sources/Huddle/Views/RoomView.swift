@@ -245,7 +245,7 @@ struct RoomView: View {
 
     private var presenceLine: String {
         guard let user = summary?.directUserID else { return "" }
-        return account.presence.people[user]?.description ?? ""
+        return account.presence.info(for: user)?.description ?? ""
     }
 
     private var title: String {

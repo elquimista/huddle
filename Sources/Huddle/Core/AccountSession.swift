@@ -111,6 +111,24 @@ struct DraftPreview: Equatable {
     }
 }
 
+/// One room's sidebar metadata, observed on its own so a reaction, thread date, draft or due
+/// reminder changing in one room doesn't redraw every visible row across kept space lists.
+@MainActor @Observable
+final class RoomCellState {
+    var reactionPreview: ReactionPreview?
+    var threadReplyDate: Date?
+    var draftPreview: DraftPreview?
+    var hasDueReminder: Bool
+
+    init(reactionPreview: ReactionPreview?, threadReplyDate: Date?, draftPreview: DraftPreview?,
+         hasDueReminder: Bool) {
+        self.reactionPreview = reactionPreview
+        self.threadReplyDate = threadReplyDate
+        self.draftPreview = draftPreview
+        self.hasDueReminder = hasDueReminder
+    }
+}
+
 /// One room's latest summary, observed on its own so an open or kept-drawn room doesn't redraw
 /// whenever any other room in the account receives a message.
 @MainActor @Observable
@@ -384,6 +402,7 @@ final class AccountSession: Identifiable {
         didSet { updateRoomLookups() }
     }
     @ObservationIgnored private var roomSummarySlots: [String: RoomSummarySlot] = [:]
+    @ObservationIgnored private var roomCells: [String: RoomCellState] = [:]
     @ObservationIgnored private(set) var joinedRoomNamesByLink: [String: String] = [:]
     /// Incremented only when a joined room's name, alias or membership changes, so room-link
     /// pills redraw then without subscribing every message to `allRooms`.
@@ -1904,7 +1923,10 @@ final class AccountSession: Identifiable {
                 .first
                 .map { DraftPreview(text: $0, inThread: true) }
         }
-        if draftPreviews[roomID] != preview { draftPreviews[roomID] = preview }
+        if draftPreviews[roomID] != preview {
+            draftPreviews[roomID] = preview
+            roomCells[roomID]?.draftPreview = preview
+        }
     }
 
     /// Who is typing in a room, by name, for its row in the room list.
@@ -2257,14 +2279,44 @@ final class AccountSession: Identifiable {
         }
     }
 
-    private func setThreadReplyDate(_ date: Date?, for roomID: String) {
-        if threadReplyDates[roomID] != date { threadReplyDates[roomID] = date }
+    /// One room's sidebar state, observed on its own so a single room's reaction, thread date,
+    /// draft or due reminder changing doesn't wake every visible row in the room list.
+    func cellState(for roomID: String) -> RoomCellState {
+        if let cell = roomCells[roomID] { return cell }
+        let now = Date()
+        let hasDue = _reminders.contains { $0.roomID == roomID && $0.isDue(at: now) }
+        let cell = RoomCellState(reactionPreview: _reactionPreviews[roomID],
+                                 threadReplyDate: _threadReplyDates[roomID],
+                                 draftPreview: _draftPreviews[roomID],
+                                 hasDueReminder: hasDue)
+        roomCells[roomID] = cell
+        return cell
     }
 
-    /// Only a change: every row of the room list reads these, and each write, even of the same
-    /// preview (as a room's probe starts, coming into sight), had all of them drawn again.
+    func updateDueReminderCellStates(forRooms roomIDs: Set<String>) {
+        guard !roomIDs.isEmpty else { return }
+        let now = Date()
+        for roomID in roomIDs {
+            guard let cell = roomCells[roomID] else { continue }
+            let hasDue = _reminders.contains { $0.roomID == roomID && $0.isDue(at: now) }
+            if cell.hasDueReminder != hasDue { cell.hasDueReminder = hasDue }
+        }
+    }
+
+    private func setThreadReplyDate(_ date: Date?, for roomID: String) {
+        if threadReplyDates[roomID] != date {
+            threadReplyDates[roomID] = date
+            roomCells[roomID]?.threadReplyDate = date
+        }
+    }
+
+    /// Only a change: every row of the room list reads its own cell state, and a write is skipped
+    /// when nothing changed.
     private func setReactionPreview(_ preview: ReactionPreview?, for roomID: String) {
-        if reactionPreviews[roomID] != preview { reactionPreviews[roomID] = preview }
+        if reactionPreviews[roomID] != preview {
+            reactionPreviews[roomID] = preview
+            roomCells[roomID]?.reactionPreview = preview
+        }
     }
 
     /// Called when a room is left for another. A room whose loaded history has grown long (from

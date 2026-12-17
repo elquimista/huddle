@@ -277,6 +277,10 @@ final class RoomTimeline {
     @ObservationIgnored var holdsUnread = false
     /// Changes whenever a name is learned, so text naming people by their ID is drawn again.
     @ObservationIgnored private(set) var nameVersion = 0
+    /// Goes up whenever `rows` or `typists` are rebuilt, so the conversation table can skip `O(N)`
+    /// structural equality diffs when SwiftUI re-evaluates the surrounding view for other reasons.
+    @ObservationIgnored private(set) var rowsRevision = 0
+    @ObservationIgnored private(set) var typistsRevision = 0
     @ObservationIgnored private var profileRebuildTask: Task<Void, Never>?
     /// When this account is to be reminded of its messages, by event ID (Reminders.swift), and
     /// those whose reminders are due: a reminder coming due changes no time, so this says so.
@@ -298,7 +302,9 @@ final class RoomTimeline {
     /// Where a view of this timeline opens instead of at the newest message: where the room
     /// was left, up its history. The view takes it as it opens.
     @ObservationIgnored var returnSpot: ReadingSpot?
-    private(set) var rows: [TimelineRow] = []
+    private(set) var rows: [TimelineRow] = [] {
+        didSet { rowsRevision += 1 }
+    }
     private(set) var isLoading = true
     private(set) var hasMoreHistory = true
     private(set) var isPaginating = false
@@ -368,7 +374,9 @@ final class RoomTimeline {
     /// Told of each change to a member's identity, so what is known of who is verified follows.
     @ObservationIgnored var onIdentityChanges: (([IdentityStatusChange]) -> Void)?
     /// Room timeline only: who else is writing a message here now, as the account hears it.
-    private(set) var typists: [Typist] = []
+    private(set) var typists: [Typist] = [] {
+        didSet { typistsRevision += 1 }
+    }
     @ObservationIgnored private var typingUserIDs: [String] = []
     /// While this account is said to be typing here: when the user last typed.
     @ObservationIgnored private var lastKeystroke: Date?
@@ -462,7 +470,9 @@ final class RoomTimeline {
         let typists = typingUserIDs.map { userID in
             Typist(userID: userID, name: displayName(for: userID), avatarURL: profiles[userID]?.avatarURL)
         }
-        if typists != self.typists { self.typists = typists }
+        if typists != self.typists {
+            self.typists = typists
+        }
     }
 
     /// Tells the room whether this account is writing a message (for each keystroke, or when
