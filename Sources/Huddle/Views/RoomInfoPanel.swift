@@ -475,7 +475,7 @@ private struct RoomInfoContent: View {
     // MARK: Notifications
 
     private var notifications: some View {
-        let summary = account.allRooms.first { $0.id == details.roomID }
+        let summary = account.summary(of: details.roomID)
         return NotificationModeRow(mode: account.notificationModes[details.roomID],
                                    defaultMode: summary.flatMap(account.defaultNotificationMode(for:)),
                                    noun: noun) { mode in
@@ -518,21 +518,31 @@ private struct RoomInfoContent: View {
                     .padding(12)
             } else {
                 let shown = showsAllMembers ? details.members : Array(details.members.prefix(50))
-                ForEach(shown) { member in
-                    MemberRow(account: account, member: member, noun: noun,
-                              identity: account.peopleIdentities[member.userID],
-                              verify: !member.isInvited && account.canVerify(member.userID)
-                                ? { account.verify(person: member.userID, name: member.name) } : nil,
-                              roles: details.roleChoices(for: member),
-                              setRole: { choose($0, for: member) },
-                              remove: details.canRemove(member) ? { removing = member } : nil,
-                              isIgnored: account.isIgnoring(member.userID),
-                              ignore: member.userID == account.userID ? nil : { ignoreOrNot(member) })
+                let initialIdentityIDs = details.members.prefix(50).filter { !$0.isInvited }.map(\.userID)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(shown) { member in
+                        MemberRow(account: account, member: member, noun: noun,
+                                  identity: account.peopleIdentities[member.userID],
+                                  verify: !member.isInvited && account.canVerify(member.userID)
+                                    ? { account.verify(person: member.userID, name: member.name) } : nil,
+                                  roles: details.roleChoices(for: member),
+                                  setRole: { choose($0, for: member) },
+                                  remove: details.canRemove(member) ? { removing = member } : nil,
+                                  isIgnored: account.isIgnoring(member.userID),
+                                  ignore: member.userID == account.userID ? nil : { ignoreOrNot(member) })
+                            .task(id: member.userID) {
+                                // Only query on-screen rows beyond the initial 50-member batch (and skip
+                                // server fan-out in large unencrypted rooms unless already tracked locally).
+                                guard showsAllMembers, !member.isInvited,
+                                      account.peopleIdentities[member.userID] == nil else { return }
+                                await account.refreshIdentities(of: [member.userID], fromServer: details.isEncrypted)
+                            }
+                    }
                 }
-                // Where each of them stands, asking the server about anyone this Mac doesn't keep
-                // track of, so it shows in an unencrypted room too.
-                .task(id: shown.map(\.userID)) {
-                    await account.refreshIdentities(of: shown.filter { !$0.isInvited }.map(\.userID), fromServer: true)
+                // Where the top members stand, asking the server once for the first 50 rather than
+                // firing `/keys/query` for thousands of users on "Show All".
+                .task(id: initialIdentityIDs) {
+                    await account.refreshIdentities(of: initialIdentityIDs, fromServer: true)
                 }
                 if shown.count < details.members.count {
                     Button("Show All \(details.members.count)") { showsAllMembers = true }

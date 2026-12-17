@@ -91,17 +91,20 @@ struct NewMessageSheet: View {
     /// that ID itself.
     private var people: [Person] {
         let chosenIDs = Set(chosen.map(\.userID))
+        let recentPeople = recent
         guard !trimmed.isEmpty else {
             // Those in the room already are left out, rather than shown and not choosable.
-            return Array(recent.filter { !chosenIDs.contains($0.userID) && memberships[$0.userID] == nil }.prefix(30))
+            return Array(recentPeople.filter { !chosenIDs.contains($0.userID) && memberships[$0.userID] == nil }.prefix(30))
         }
-        let matchingRecent = recent.filter {
+        let matchingRecent = recentPeople.filter {
             $0.name.localizedCaseInsensitiveContains(trimmed) || $0.userID.localizedCaseInsensitiveContains(trimmed)
         }
+        let roomByUser = Dictionary(recentPeople.compactMap { p in p.roomID.map { (p.userID, $0) } },
+                                    uniquingKeysWith: { first, _ in first })
         var seen = Set(matchingRecent.map(\.userID))
         var result = matchingRecent
         for var person in found where seen.insert(person.userID).inserted {
-            person.roomID = recent.first { $0.userID == person.userID }?.roomID
+            person.roomID = roomByUser[person.userID]
             result.append(person)
         }
         if let typed = typedUserID, !seen.contains(typed) {

@@ -6,7 +6,7 @@ import MatrixRustSDK
 /// knows what this account may change.
 @MainActor @Observable
 final class RoomDetails {
-    struct Member: Identifiable, Equatable {
+    struct Member: Identifiable, Equatable, Sendable {
         var id: String { userID }
         let userID: String
         let name: String
@@ -47,6 +47,7 @@ final class RoomDetails {
     /// The power level of those given none: a plain member's.
     private(set) var usersDefault: Int64 = 0
     private(set) var members: [Member] = []
+    private(set) var ownPowerLevel: Int64?
     private(set) var membersLoaded = false
     private(set) var joinedCount = 0
     private(set) var invitedCount = 0
@@ -86,7 +87,8 @@ final class RoomDetails {
             (joinedCount, invitedCount) = counts
             userLevels = levels
             // Someone joined, left, was invited or had their role changed: the list is out of date.
-            if membersLoaded { loadMembers() }
+            // In large rooms, coalesce bursts of joins/leaves before draining the full member list.
+            if membersLoaded { loadMembers(debounced: counts.0 + counts.1 > 500) }
         }
         Task { await updatePermissions() }
     }
@@ -111,9 +113,6 @@ final class RoomDetails {
                                              isDirect: isDirect && !isGroup, heroes: nameSource.heroes,
                                              names: names)) ?? name
     }
-
-    /// This account's power level here, once the members are known.
-    var ownPowerLevel: Int64? { members.first { $0.userID == ownUserID }?.powerLevel }
 
     /// The roles someone could be given, or nil if this account can't change theirs. Only those
     /// below this account can be changed (or the account itself, but only downwards), and to
@@ -141,58 +140,73 @@ final class RoomDetails {
     /// Whether this account may take someone out of the room (or withdraw their invitation):
     /// only those below its own power level, and never itself.
     func canRemove(_ member: Member) -> Bool {
-        guard canRemoveMembers, member.userID != ownUserID,
-              let own = members.first(where: { $0.userID == ownUserID }) else { return false }
-        return own.powerLevel > member.powerLevel
+        guard canRemoveMembers, member.userID != ownUserID, let own = ownPowerLevel else { return false }
+        return own > member.powerLevel
     }
 
     /// Everyone in the room or invited to it.
     var memberIDs: Set<String> { Set(members.map(\.userID)) }
 
     /// Everyone joined or invited: owners and admins first, then by name.
-    func loadMembers() {
+    /// Drains `RoomMembersIterator`, cleans names, and sorts off `@MainActor`.
+    func loadMembers(debounced: Bool = false) {
         memberTask?.cancel()
+        let room = room
+        let ownUserID = ownUserID
         memberTask = Task {
-            guard let iterator = try? await room.members() else { return }
-            var result: [Member] = []
-            while let chunk = iterator.nextChunk(chunkSize: 200) {
-                for member in chunk {
-                    let isInvited: Bool
-                    switch member.membership {
-                    case .join: isInvited = false
-                    case .invite: isInvited = true
-                    default: continue
+            if debounced {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { return }
+            }
+            let loaded: (members: [Member], ownLevel: Int64?)? = await Task.detached(priority: .userInitiated) {
+                guard let iterator = try? await room.members() else { return nil }
+                var result: [Member] = []
+                var ownLevel: Int64?
+                while let chunk = iterator.nextChunk(chunkSize: 500) {
+                    if Task.isCancelled { return nil }
+                    for member in chunk {
+                        let isInvited: Bool
+                        switch member.membership {
+                        case .join: isInvited = false
+                        case .invite: isInvited = true
+                        default: continue
+                        }
+                        let role: String? = switch member.suggestedRoleForPowerLevel {
+                        case .creator: "Owner"
+                        case .administrator: "Admin"
+                        case .moderator: "Moderator"
+                        case .user: nil
+                        }
+                        let level: Int64 = switch member.powerLevel {
+                        case .infinite: .max
+                        case .value(let value): value
+                        }
+                        if member.userId == ownUserID { ownLevel = level }
+                        result.append(Member(userID: member.userId,
+                                             name: ShownName.person(member.displayName, userID: member.userId,
+                                                                    isAmbiguous: member.isNameAmbiguous),
+                                             avatarURL: member.avatarUrl, isInvited: isInvited, role: role,
+                                             powerLevel: level))
                     }
-                    let role: String? = switch member.suggestedRoleForPowerLevel {
-                    case .creator: "Owner"
-                    case .administrator: "Admin"
-                    case .moderator: "Moderator"
-                    case .user: nil
-                    }
-                    let level: Int64 = switch member.powerLevel {
-                    case .infinite: .max
-                    case .value(let value): value
-                    }
-                    result.append(Member(userID: member.userId,
-                                         name: ShownName.person(member.displayName, userID: member.userId,
-                                                                isAmbiguous: member.isNameAmbiguous),
-                                         avatarURL: member.avatarUrl, isInvited: isInvited, role: role,
-                                         powerLevel: level))
                 }
-            }
-            guard !Task.isCancelled else { return }
-            let rank: (Member) -> Int = { member in
-                switch member.role {
-                case "Owner": 0
-                case "Admin": 1
-                case "Moderator": 2
-                default: member.isInvited ? 4 : 3
+                if Task.isCancelled { return nil }
+                let rank: (Member) -> Int = { member in
+                    switch member.role {
+                    case "Owner": 0
+                    case "Admin": 1
+                    case "Moderator": 2
+                    default: member.isInvited ? 4 : 3
+                    }
                 }
-            }
-            members = result.sorted {
-                rank($0) != rank($1) ? rank($0) < rank($1)
-                    : $0.name.localizedStandardCompare($1.name) == .orderedAscending
-            }
+                result.sort {
+                    let r0 = rank($0), r1 = rank($1)
+                    return r0 != r1 ? r0 < r1 : $0.name.localizedStandardCompare($1.name) == .orderedAscending
+                }
+                return (result, ownLevel)
+            }.value
+            guard !Task.isCancelled, let loaded else { return }
+            ownPowerLevel = loaded.ownLevel
+            members = loaded.members
             membersLoaded = true
         }
     }

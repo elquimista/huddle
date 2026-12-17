@@ -43,6 +43,16 @@ done
   echo '[patch."https://github.com/ruma/ruma"]'
   grep -B2 'source = "git+https://github.com/ruma/ruma' "$SRC/Cargo.lock" | sed -n 's/^name = "\(.*\)"$/\1/p' | sort -u |
     while read -r crate; do echo "$crate = { path = \"$PWD/$RUMA/crates/$crate\" }"; done
+  cat <<'PROFILE'
+
+# Desktop macOS speed override: keep small-release-stripped's build-override (`strip = "none"`
+# for proc-macros) and xtask's stripped-framework check, while upgrading optimization from iOS's
+# `opt-level = "s"` / 16 codegen units to `opt-level = 3` + fat LTO for crypto, SQLCipher & Tantivy.
+[profile.small-release-stripped]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+PROFILE
 } > .build/.cargo/config.toml
 
 (cd "$SRC" && cargo xtask swift build-framework --release \

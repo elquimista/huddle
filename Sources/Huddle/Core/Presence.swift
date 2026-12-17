@@ -35,15 +35,19 @@ struct PresenceInfo: Equatable {
         }
     }
 
+    private static let relativeFormatter: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        formatter.dateTimeStyle = .named
+        return formatter
+    }()
+
     private static func ago(_ date: Date) -> String {
         let seconds = Date().timeIntervalSince(date)
         if seconds < 60 { return "just now" }
         if seconds < 7 * 24 * 3600 {
             // Words in full ("5 minutes ago"); the abbreviations come with full stops.
-            let formatter = RelativeDateTimeFormatter()
-            formatter.unitsStyle = .full
-            formatter.dateTimeStyle = .named
-            return formatter.localizedString(for: date, relativeTo: Date())
+            return relativeFormatter.localizedString(for: date, relativeTo: Date())
         }
         return "on " + date.formatted(date: .abbreviated, time: .omitted)
     }
@@ -257,6 +261,9 @@ final class OwnPresence {
     /// The last update on its way: each waits for the one before, so one told again can't land
     /// after a change.
     private var sending: Task<Void, Never>?
+    /// Status message last read from the server on a state transition, reused across `.online`
+    /// heartbeats so each 20s tick does one `PUT` rather than `GET` + `PUT`.
+    private let cachedStatusMessage = Locked<String?>(nil)
     /// Within Synapse's half a minute (SYNC_ONLINE_TIMEOUT), its timers being coarse.
     private static let heartbeatInterval: TimeInterval = 20
     /// Away as the user set it (AccountSession.isAway): told the server whatever else happens.
@@ -324,13 +331,14 @@ final class OwnPresence {
     }
 
     /// Tells the SDK, which sends it with every sync from now on, and the server straight away,
-    /// then again every so often while it stands (not offline, which needs no telling again).
+    /// then again every so often while `.online` (not `.offline` or `.unavailable`, which need no
+    /// background HTTP heartbeats while Huddle is inactive).
     private func set(_ state: PresenceState) {
         current = state
         send(state, toSDK: true)
         heartbeat?.cancel()
         heartbeat = nil
-        guard state != .offline else { return }
+        guard state == .online else { return }
         heartbeat = Task { [weak self] in
             while true {
                 try? await Task.sleep(for: .seconds(DevHooks.presenceHeartbeat ?? Self.heartbeatInterval))
@@ -345,6 +353,7 @@ final class OwnPresence {
     private func send(_ state: PresenceState, toSDK: Bool) {
         let client = client
         let previous = sending
+        let cachedStatusMessage = cachedStatusMessage
         sending = Task.detached {
             await previous?.value
             if toSDK { try? await client.setPresence(presence: state, immediate: false) }
@@ -369,9 +378,14 @@ final class OwnPresence {
                 return request
             }
             var body: [String: Any] = ["presence": Self.wireName(state)]
-            if let (data, _) = try? await URLSession.shared.data(for: request("GET")),
-               let current = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-               let message = current["status_msg"] as? String {
+            if toSDK {
+                if let (data, _) = try? await URLSession.shared.data(for: request("GET")),
+                   let current = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                    let message = current["status_msg"] as? String
+                    cachedStatusMessage.value = message
+                    if let message { body["status_msg"] = message }
+                }
+            } else if let message = cachedStatusMessage.value {
                 body["status_msg"] = message
             }
             _ = try? await URLSession.shared.data(for: request("PUT", body))

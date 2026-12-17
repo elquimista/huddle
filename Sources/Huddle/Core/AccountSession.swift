@@ -111,6 +111,22 @@ struct DraftPreview: Equatable {
     }
 }
 
+/// Precomputed badge & unread state for one space (or Home), observed per space so a message
+/// arriving in one space doesn't redraw every other space icon in the rail.
+struct SpaceBadge: Equatable {
+    var count = 0
+    var urgent = 0
+    var hasUnread = false
+    var reminders = 0
+    var hasUnreadRooms = false
+}
+
+@MainActor @Observable
+final class SpaceBadgeSlot {
+    var value: SpaceBadge
+    init(_ value: SpaceBadge = SpaceBadge()) { self.value = value }
+}
+
 /// One room's sidebar metadata, observed on its own so a reaction, thread date, draft or due
 /// reminder changing in one room doesn't redraw every visible row across kept space lists.
 @MainActor @Observable
@@ -408,7 +424,14 @@ final class AccountSession: Identifiable {
     /// pills redraw then without subscribing every message to `allRooms`.
     private(set) var roomNamesVersion = 0
     /// For each space and the spaces in it, the rooms it holds.
-    private(set) var spaceFilters: [SpaceFilter] = []
+    private(set) var spaceFilters: [SpaceFilter] = [] {
+        didSet { rebuildSpaceCaches() }
+    }
+    @ObservationIgnored private var cachedSpaceRoomIDs: [String: Set<String>] = [:]
+    @ObservationIgnored private var cachedInSpaces: Set<String> = []
+    @ObservationIgnored private var spaceBadges: [String: SpaceBadge] = [:]
+    @ObservationIgnored private var spaceBadgeSlots: [String: SpaceBadgeSlot] = [:]
+    @ObservationIgnored private var dirtyKeptSpaces: Set<String> = []
     /// The spaces this account may add rooms to and remove them from.
     private(set) var editableSpaceIDs: Set<String> = []
     /// The space the room list is narrowed to; nil for every room.
@@ -872,11 +895,17 @@ final class AccountSession: Identifiable {
         if result != sections { sections = result }
         let flattened = result.flatMap(\.rooms)
         if flattened != rooms { rooms = flattened }
-        // Each list kept drawn, out of sight or not, sorted, filtered and searched as this one.
+        // Update the visible kept space immediately; mark hidden kept spaces dirty and rebuild
+        // them lazily if they are selected, avoiding `K×` work on every sync tick or search keystroke.
+        let shownKey = shownSpaceKey
         for key in keptSpaceKeys {
-            let list = keptList(key)
-            let kept = key == shownSpaceKey ? result : makeSections(inSpace: key.isEmpty ? nil : key)
-            if list.sections != kept { list.sections = kept }
+            if key == shownKey {
+                let list = keptList(key)
+                if list.sections != result { list.sections = result }
+                dirtyKeptSpaces.remove(key)
+            } else {
+                dirtyKeptSpaces.insert(key)
+            }
         }
     }
 
@@ -986,9 +1015,10 @@ final class AccountSession: Identifiable {
                 // The user's names for people as they are now: a direct chat's name, and who
                 // wrote the newest message.
                 let names = await self?.contactNames ?? [:]
+                let soloDMs = await DirectChats.soloFiledRooms(client: client)
                 for update in updates {
                     diffs.append(await update.diff.map { room in
-                        (room, await RoomSummary.make(from: room, names: names, client: client))
+                        (room, await RoomSummary.make(from: room, names: names, client: client, soloDMs: soloDMs))
                     })
                 }
                 await self?.applyAll(diffs)
@@ -1378,31 +1408,29 @@ final class AccountSession: Identifiable {
 
     /// Every room in a space, including those in the spaces within it.
     func roomIDs(inSpace spaceID: String) -> Set<String> {
-        let filters = Dictionary(spaceFilters.map { ($0.spaceRoom.roomId, $0) }, uniquingKeysWith: { first, _ in first })
-        var result: Set<String> = []
-        var seen: Set<String> = []
-        var queue = [spaceID]
-        while let id = queue.popLast() {
-            guard seen.insert(id).inserted, let filter = filters[id] else { continue }
-            for child in filter.descendants {
-                result.insert(child)
-                if filters[child] != nil { queue.append(child) }
-            }
-        }
-        return result
+        cachedSpaceRoomIDs[spaceID] ?? []
     }
 
     /// Every room in one of the account's spaces, at any depth: the rooms Home leaves out.
     var roomIDsInSpaces: Set<String> {
-        Set(spaceFilters.flatMap(\.descendants))
+        cachedInSpaces
     }
 
     /// The rooms a space's list holds, or with none, Home's: direct chats and rooms in no space,
     /// so a chat filed in a space is in one place and lights up one badge.
     func roomIDs(listedIn spaceID: String?) -> Set<String> {
-        if let spaceID { return roomIDs(inSpace: spaceID) }
-        let inSpaces = roomIDsInSpaces
+        if let spaceID { return cachedSpaceRoomIDs[spaceID] ?? [] }
+        let inSpaces = cachedInSpaces
         return Set(allRooms.lazy.filter { !$0.isSpace && !inSpaces.contains($0.id) }.map(\.id))
+    }
+
+    /// Precomputed badge state for `spaceID` (nil for Home), observed per space.
+    func spaceBadge(for spaceID: String?) -> SpaceBadge {
+        let key = Self.spaceKey(spaceID)
+        if let slot = spaceBadgeSlots[key] { return slot.value }
+        let slot = SpaceBadgeSlot(spaceBadges[key] ?? SpaceBadge())
+        spaceBadgeSlots[key] = slot
+        return slot.value
     }
 
     /// How a space's rooms (Home's, with none) stand, counted as the account's badge counts
@@ -1410,17 +1438,8 @@ final class AccountSession: Identifiable {
     /// has anything unread. A reminder come due in one counts as needing attention, as it does
     /// in the account's badge, so its space says where it is; how many of the count are those.
     func attention(inSpace spaceID: String?) -> (count: Int, urgent: Int, hasUnread: Bool, reminders: Int) {
-        let ids = roomIDs(listedIn: spaceID)
-        var count = 0
-        var urgent = 0
-        var hasUnread = false
-        for room in allRooms where !room.isSpace && ids.contains(room.id) {
-            if room.isHighlighted { count += 1 }
-            if room.isUrgent { urgent += 1 }
-            if room.showsUnread, !room.isLowPriorityActivity { hasUnread = true }
-        }
-        let reminded = dueReminders().count { ids.contains($0.roomID) }
-        return (count + reminded, urgent + reminded, hasUnread, reminded)
+        let badge = spaceBadge(for: spaceID)
+        return (badge.count, badge.urgent, badge.hasUnread, badge.reminders)
     }
 
     /// Marks every room in a space (Home, with none) read.
@@ -1432,8 +1451,91 @@ final class AccountSession: Identifiable {
     }
 
     func hasUnreadRooms(inSpace spaceID: String?) -> Bool {
-        let ids = roomIDs(listedIn: spaceID)
-        return allRooms.contains { ids.contains($0.id) && Self.isUnread($0) }
+        spaceBadge(for: spaceID).hasUnreadRooms
+    }
+
+    private func rebuildSpaceCaches() {
+        let filters = Dictionary(_spaceFilters.map { ($0.spaceRoom.roomId, $0) }, uniquingKeysWith: { first, _ in first })
+        var bySpace: [String: Set<String>] = [:]
+        bySpace.reserveCapacity(filters.count)
+        for spaceID in filters.keys {
+            var result: Set<String> = []
+            var seen: Set<String> = []
+            var queue = [spaceID]
+            while let id = queue.popLast() {
+                guard seen.insert(id).inserted, let filter = filters[id] else { continue }
+                for child in filter.descendants {
+                    result.insert(child)
+                    if filters[child] != nil { queue.append(child) }
+                }
+            }
+            bySpace[spaceID] = result
+        }
+        cachedSpaceRoomIDs = bySpace
+        cachedInSpaces = Set(_spaceFilters.flatMap(\.descendants))
+        rebuildSpaceBadges()
+    }
+
+    private func rebuildSpaceBadges() {
+        let dueRooms = Reminder.due(_reminders).map(\.roomID)
+        let computed = Self.computeSpaceBadges(allRooms: _allRooms, spaceRoomIDs: cachedSpaceRoomIDs,
+                                               inSpaces: cachedInSpaces, dueReminderRoomIDs: dueRooms)
+        spaceBadges = computed
+        for (key, slot) in spaceBadgeSlots {
+            let latest = computed[key] ?? SpaceBadge()
+            if slot.value != latest { slot.value = latest }
+        }
+    }
+
+    /// Single-pass badge calculation for Home (`""`) and every space in `spaceRoomIDs`.
+    nonisolated static func computeSpaceBadges(allRooms: [RoomSummary], spaceRoomIDs: [String: Set<String>],
+                                               inSpaces: Set<String>, dueReminderRoomIDs: [String]) -> [String: SpaceBadge] {
+        var roomToSpaces: [String: [String]] = [:]
+        for (spaceID, members) in spaceRoomIDs {
+            for roomID in members {
+                roomToSpaces[roomID, default: []].append(spaceID)
+            }
+        }
+        var badges: [String: SpaceBadge] = ["": SpaceBadge()]
+        for spaceID in spaceRoomIDs.keys { badges[spaceID] = SpaceBadge() }
+
+        for room in allRooms where !room.isSpace {
+            let highlighted = room.isHighlighted
+            let urgent = room.isUrgent
+            let showsUnread = room.showsUnread && !room.isLowPriorityActivity
+            let unread = isUnread(room)
+            guard highlighted || urgent || showsUnread || unread else { continue }
+            if !inSpaces.contains(room.id) {
+                if highlighted { badges["", default: SpaceBadge()].count += 1 }
+                if urgent { badges["", default: SpaceBadge()].urgent += 1 }
+                if showsUnread { badges["", default: SpaceBadge()].hasUnread = true }
+                if unread { badges["", default: SpaceBadge()].hasUnreadRooms = true }
+            }
+            if let containing = roomToSpaces[room.id] {
+                for spaceID in containing {
+                    if highlighted { badges[spaceID, default: SpaceBadge()].count += 1 }
+                    if urgent { badges[spaceID, default: SpaceBadge()].urgent += 1 }
+                    if showsUnread { badges[spaceID, default: SpaceBadge()].hasUnread = true }
+                    if unread { badges[spaceID, default: SpaceBadge()].hasUnreadRooms = true }
+                }
+            }
+        }
+
+        for roomID in dueReminderRoomIDs {
+            if !inSpaces.contains(roomID) {
+                badges["", default: SpaceBadge()].count += 1
+                badges["", default: SpaceBadge()].urgent += 1
+                badges["", default: SpaceBadge()].reminders += 1
+            }
+            if let containing = roomToSpaces[roomID] {
+                for spaceID in containing {
+                    badges[spaceID, default: SpaceBadge()].count += 1
+                    badges[spaceID, default: SpaceBadge()].urgent += 1
+                    badges[spaceID, default: SpaceBadge()].reminders += 1
+                }
+            }
+        }
+        return badges
     }
 
     /// Whether a room sits in a space itself, rather than in a space within it: only then can
@@ -1600,20 +1702,24 @@ final class AccountSession: Identifiable {
     /// invited, are them and nobody else. Only chats with the right number of members have
     /// their members looked at.
     func existingGroupChat(with userIDs: Set<String>) async -> String? {
+        let ownID = userID
         for summary in allRooms where summary.isDirect && !summary.isInvite && !summary.isSpace {
             guard let room = room(id: summary.id), let info = try? await room.roomInfo(),
-                  info.activeMembersCount == UInt64(userIDs.count + 1),
-                  let members = try? await room.members() else { continue }
-            var others = Set<String>()
-            while let chunk = members.nextChunk(chunkSize: 100) {
-                for member in chunk {
-                    switch member.membership {
-                    case .join, .invite: others.insert(member.userId)
-                    default: break
+                  info.activeMembersCount == UInt64(userIDs.count + 1) else { continue }
+            let others: Set<String>? = await Task.detached(priority: .userInitiated) {
+                guard let members = try? await room.members() else { return nil }
+                var found = Set<String>()
+                while let chunk = members.nextChunk(chunkSize: 100) {
+                    for member in chunk {
+                        switch member.membership {
+                        case .join, .invite: found.insert(member.userId)
+                        default: break
+                        }
                     }
                 }
-            }
-            others.remove(userID)
+                found.remove(ownID)
+                return found
+            }.value
             if others == userIDs { return summary.id }
         }
         return nil
@@ -1633,14 +1739,17 @@ final class AccountSession: Identifiable {
 
     /// Who is in a room or invited to it, and which.
     func memberships(in roomID: String) async -> [String: MembershipState] {
-        guard let room = room(id: roomID), let members = try? await room.members() else { return [:] }
-        var result: [String: MembershipState] = [:]
-        while let chunk = members.nextChunk(chunkSize: 200) {
-            for member in chunk where member.membership == .join || member.membership == .invite {
-                result[member.userId] = member.membership
+        guard let room = room(id: roomID) else { return [:] }
+        return await Task.detached(priority: .userInitiated) {
+            guard let members = try? await room.members() else { return [String: MembershipState]() }
+            var result: [String: MembershipState] = [:]
+            while let chunk = members.nextChunk(chunkSize: 500) {
+                for member in chunk where member.membership == .join || member.membership == .invite {
+                    result[member.userId] = member.membership
+                }
             }
-        }
-        return result
+            return result
+        }.value
     }
 
     /// Invites people to a room, one at a time. Returns those who couldn't be invited, and why.
@@ -1982,23 +2091,30 @@ final class AccountSession: Identifiable {
         let handles = roomHandles
         let names = contactNames
         let client = client
-        Task { [weak self] in
+        Task.detached(priority: .utility) { [weak self] in
+            let soloDMs = await DirectChats.soloFiledRooms(client: client)
             var fresh: [String: RoomSummary] = [:]
+            fresh.reserveCapacity(handles.count)
             for (id, room) in handles {
-                fresh[id] = await RoomSummary.make(from: room, names: names, client: client)
+                fresh[id] = await RoomSummary.make(from: room, names: names, client: client, soloDMs: soloDMs)
             }
-            guard let self, names == self.contactNames else { return }
-            var all = self.allRooms
-            for index in all.indices {
-                guard let summary = fresh[all[index].id] else { continue }
-                // Only what names change: the rest stays as the list last had it.
-                all[index].name = summary.name
-                all[index].lastMessage = summary.lastMessage
-                all[index].lastMessageInThread = summary.lastMessageInThread
-            }
-            self.allRooms = all
-            self.rebuildSections()
+            let finished = fresh
+            await self?.applyRefreshedRoomSummaries(finished, expectedNames: names)
         }
+    }
+
+    private func applyRefreshedRoomSummaries(_ fresh: [String: RoomSummary], expectedNames: [String: String]) {
+        guard expectedNames == contactNames else { return }
+        var all = allRooms
+        for index in all.indices {
+            guard let summary = fresh[all[index].id] else { continue }
+            // Only what names change: the rest stays as the list last had it.
+            all[index].name = summary.name
+            all[index].lastMessage = summary.lastMessage
+            all[index].lastMessageInThread = summary.lastMessageInThread
+        }
+        allRooms = all
+        rebuildSections()
     }
 
     /// A fresh timeline for one thread. The caller owns it and stops it when done.
@@ -2016,9 +2132,7 @@ final class AccountSession: Identifiable {
 
     /// Whether a room has anything unread, as the room list shows it.
     func isUnread(_ roomID: String) -> Bool {
-        guard let room = rooms.first(where: { $0.id == roomID }) ?? allRooms.first(where: { $0.id == roomID })
-        else { return false }
-        return Self.isUnread(room)
+        summary(of: roomID).map(Self.isUnread) ?? false
     }
 
     /// Next Room and Previous Room: the room `step` along the list as it shows, round from one
@@ -2039,7 +2153,7 @@ final class AccountSession: Identifiable {
         }
     }
 
-    static func isUnread(_ room: RoomSummary) -> Bool {
+    nonisolated static func isUnread(_ room: RoomSummary) -> Bool {
         !room.isInvite && !room.isSpace && (room.hasUnread || room.notifications > 0 || room.mentions > 0
             || room.unreadThreads > 0)
     }
@@ -2277,6 +2391,7 @@ final class AccountSession: Identifiable {
             joinedRoomNamesByLink = names
             roomNamesVersion += 1
         }
+        rebuildSpaceBadges()
     }
 
     /// One room's sidebar state, observed on its own so a single room's reaction, thread date,
@@ -2294,13 +2409,15 @@ final class AccountSession: Identifiable {
     }
 
     func updateDueReminderCellStates(forRooms roomIDs: Set<String>) {
-        guard !roomIDs.isEmpty else { return }
-        let now = Date()
-        for roomID in roomIDs {
-            guard let cell = roomCells[roomID] else { continue }
-            let hasDue = _reminders.contains { $0.roomID == roomID && $0.isDue(at: now) }
-            if cell.hasDueReminder != hasDue { cell.hasDueReminder = hasDue }
+        if !roomIDs.isEmpty {
+            let now = Date()
+            for roomID in roomIDs {
+                guard let cell = roomCells[roomID] else { continue }
+                let hasDue = _reminders.contains { $0.roomID == roomID && $0.isDue(at: now) }
+                if cell.hasDueReminder != hasDue { cell.hasDueReminder = hasDue }
+            }
         }
+        rebuildSpaceBadges()
     }
 
     private func setThreadReplyDate(_ date: Date?, for roomID: String) {
@@ -2425,7 +2542,8 @@ extension RoomSummary {
     ///   - client: for whether a direct chat named after one person is filed under them alone,
     ///     or is a group with one other person left (DirectChats). Without it, it's taken to be
     ///     a chat with them.
-    static func make(from room: Room, names: [String: String] = [:], client: Client? = nil) async -> RoomSummary {
+    static func make(from room: Room, names: [String: String] = [:], client: Client? = nil,
+                     soloDMs: [String: String]? = nil) async -> RoomSummary {
         var summary = RoomSummary(id: room.id(), name: ShownName.clean(room.displayName()) ?? room.id())
         // A direct chat with one other person: who wrote its newest message goes without saying.
         // One with more names them, as a room does (and as its notifications do).
@@ -2434,7 +2552,10 @@ extension RoomSummary {
             let roomID = summary.id
             let isGroup = DirectChats.isGroupWithOneLeft(
                 isDirect: info.isDirect, isInvite: info.membership == .invited, heroIDs: info.heroes.map(\.userId),
-                isFiledAlone: { userID in client.map { DirectChats.isFiled(roomID, withOnly: userID, client: $0) } ?? true })
+                isFiledAlone: { userID in
+                    if let soloDMs { return soloDMs[roomID] == userID }
+                    return client.map { DirectChats.isFiled(roomID, withOnly: userID, client: $0) } ?? true
+                })
             summary.isGroupWithOneLeft = isGroup
             isOneToOneChat = info.isDirect && info.joinedMembersCount <= 2 && !isGroup
             summary.name = ShownName.clean(info.displayName) ?? info.canonicalAlias ?? "Empty room"
@@ -2472,13 +2593,16 @@ extension RoomSummary {
         case .remote(let timestamp, let sender, let isOwn, let profile, let content):
             summary.timestamp = Date(matrixTimestamp: timestamp)
             let prefix = isOwn ? "You" : (isOneToOneChat ? nil : names[sender] ?? profile.name(fallback: sender))
-            summary.lastMessage = content.preview(sender: prefix, contactName: { names[$0] })
-            summary.lastMessageInThread = Self.inThread(prefix, content).flatMap { content.preview(sender: $0, contactName: { names[$0] }) }
+            let previews = content.previewPair(sender: prefix, threadSender: Self.inThread(prefix, content),
+                                               contactName: { names[$0] })
+            summary.lastMessage = previews.main
+            summary.lastMessageInThread = previews.inThread
             if case .callInvite = content { summary.lastCallInvite = CallInvitePreview(sender: prefix, isOwn: isOwn) }
         case .local(let timestamp, _, _, let content, _):
             summary.timestamp = Date(matrixTimestamp: timestamp)
-            summary.lastMessage = content.preview(sender: "You")
-            summary.lastMessageInThread = Self.inThread("You", content).flatMap { content.preview(sender: $0) }
+            let previews = content.previewPair(sender: "You", threadSender: Self.inThread("You", content))
+            summary.lastMessage = previews.main
+            summary.lastMessageInThread = previews.inThread
             if case .callInvite = content { summary.lastCallInvite = CallInvitePreview(sender: "You", isOwn: true) }
         case .remoteInvite(let timestamp, let inviter, let profile):
             summary.timestamp = Date(matrixTimestamp: timestamp)

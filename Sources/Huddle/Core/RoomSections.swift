@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MatrixRustSDK
 
@@ -246,8 +247,72 @@ extension AccountSession {
         }
         await migrateHuddleSections()
         while !Task.isCancelled {
-            if sectionWrites == 0 { position = await syncSections(from: position) }
-            try? await Task.sleep(for: .seconds(position == nil ? 10 : 30))
+            if sectionWrites == 0, NSApp.isActive || DevHooks.assumesActive {
+                position = await syncSections(from: position)
+            }
+            // Wait for the next 30s poll (or until Huddle comes back to the front).
+            let delay: Duration = position == nil ? .seconds(10) : .seconds(30)
+            if NSApp.isActive || DevHooks.assumesActive {
+                try? await Task.sleep(for: delay)
+            } else {
+                await Self.waitUntilActive()
+            }
+        }
+    }
+
+    /// Suspends until Huddle becomes active (or the task is cancelled), avoiding 24/7 background
+    /// HTTP polling while the app is inactive.
+    static func waitUntilActive() async {
+        guard !NSApp.isActive, !DevHooks.assumesActive, !Task.isCancelled else { return }
+        final class WaitState: @unchecked Sendable {
+            private let lock = NSLock()
+            private var continuation: CheckedContinuation<Void, Never>?
+            private var observer: NSObjectProtocol?
+            private var done = false
+
+            func install(continuation: CheckedContinuation<Void, Never>, observer: NSObjectProtocol) {
+                var resumeNow = false
+                lock.withLock {
+                    if done {
+                        resumeNow = true
+                    } else {
+                        self.continuation = continuation
+                        self.observer = observer
+                    }
+                }
+                if resumeNow {
+                    NotificationCenter.default.removeObserver(observer)
+                    continuation.resume()
+                }
+            }
+
+            func finish() {
+                let (continuation, observer): (CheckedContinuation<Void, Never>?, NSObjectProtocol?) = lock.withLock {
+                    guard !done else { return (nil, nil) }
+                    done = true
+                    let pair = (self.continuation, self.observer)
+                    self.continuation = nil
+                    self.observer = nil
+                    return pair
+                }
+                if let observer { NotificationCenter.default.removeObserver(observer) }
+                continuation?.resume()
+            }
+        }
+        let state = WaitState()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let observer = NotificationCenter.default.addObserver(
+                    forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+                    state.finish()
+                }
+                state.install(continuation: continuation, observer: observer)
+                if NSApp.isActive || DevHooks.assumesActive || Task.isCancelled {
+                    state.finish()
+                }
+            }
+        } onCancel: {
+            state.finish()
         }
     }
 

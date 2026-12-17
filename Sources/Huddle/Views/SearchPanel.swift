@@ -114,7 +114,7 @@ private struct SearchResultRow: View {
 
     private var roomName: String? {
         guard showsRoom else { return nil }
-        return account.allRooms.first { $0.id == hit.roomID }?.name
+        return account.summary(of: hit.roomID)?.name
     }
 
     var body: some View {
@@ -210,8 +210,16 @@ enum SearchSnippet {
         return result
     }
 
+    private static let patternCache: NSCache<NSString, NSRegularExpression> = {
+        let cache = NSCache<NSString, NSRegularExpression>()
+        cache.countLimit = 64
+        return cache
+    }()
+
     /// Whole words beginning with any searched-for word, or its stem.
     private static func pattern(for query: String) -> NSRegularExpression? {
+        let key = query as NSString
+        if let cached = patternCache.object(forKey: key) { return cached }
         var needles = Set<String>()
         for term in query.lowercased().split(whereSeparator: \.isWhitespace) {
             let word = term.trimmingCharacters(in: CharacterSet(charactersIn: "\"'*+-()"))
@@ -224,8 +232,10 @@ enum SearchSnippet {
         }
         guard !needles.isEmpty else { return nil }
         let alternatives = needles.sorted { $0.count > $1.count }.map(NSRegularExpression.escapedPattern(for:))
-        return try? NSRegularExpression(pattern: "(?<![\\p{L}\\p{N}])(?:\(alternatives.joined(separator: "|")))[\\p{L}\\p{N}]*",
-                                        options: [.caseInsensitive])
+        guard let regex = try? NSRegularExpression(pattern: "(?<![\\p{L}\\p{N}])(?:\(alternatives.joined(separator: "|")))[\\p{L}\\p{N}]*",
+                                                   options: [.caseInsensitive]) else { return nil }
+        patternCache.setObject(regex, forKey: key)
+        return regex
     }
 
     private static func matches(of pattern: NSRegularExpression, in text: String) -> [Range<String.Index>] {

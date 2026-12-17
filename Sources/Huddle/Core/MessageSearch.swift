@@ -125,6 +125,7 @@ final class MessageSearch {
     @ObservationIgnored private let server: ServerSearch
     @ObservationIgnored private var handles: [TaskHandle] = []
     @ObservationIgnored private var localResults: [SearchServiceResult] = []
+    @ObservationIgnored private var cachedLocalHits: [String: SearchHit] = [:]
     @ObservationIgnored private var queryTask: Task<Void, Never>?
 
     /// Enough results in view that the list fills the panel; more load as it scrolls.
@@ -149,11 +150,17 @@ final class MessageSearch {
 
     private func applyLocal(_ updates: [SearchServiceResultsUpdate]) {
         for update in updates { localResults.apply(update.diff) }
+        var kept: [String: SearchHit] = [:]
+        kept.reserveCapacity(localResults.count)
         localHits = localResults.map { result in
             switch result {
-            case .message(let roomID, let message): SearchHit(roomID: roomID, result: message)
+            case .message(let roomID, let message):
+                let hit = cachedLocalHits[message.eventId] ?? SearchHit(roomID: roomID, result: message)
+                kept[message.eventId] = hit
+                return hit
             }
         }
+        cachedLocalHits = kept
         fillIfNeeded()
     }
 

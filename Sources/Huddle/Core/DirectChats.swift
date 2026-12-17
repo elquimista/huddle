@@ -1,3 +1,4 @@
+import Foundation
 import MatrixRustSDK
 
 /// Whether a direct chat is with one other person, or is a group with one other person left.
@@ -34,6 +35,43 @@ enum DirectChats {
     /// Whether the account files a room as a direct chat with this person alone.
     static func isFiled(_ roomID: String, withOnly userID: String, client: Client) -> Bool {
         ((try? client.getDmRooms(userId: userID)) ?? []).contains { $0.id() == roomID }
+    }
+
+    /// Every room filed under *exactly one* person in `m.direct`, mapped `roomID -> userID`.
+    /// Rooms filed under multiple people (group DMs) are omitted.
+    static func soloFiledRooms(from direct: [String: [String]]) -> [String: String] {
+        var owners: [String: String?] = [:]
+        for (userID, roomIDs) in direct {
+            for roomID in roomIDs {
+                if let existing = owners[roomID] {
+                    if existing != userID { owners[roomID] = .some(nil) }
+                } else {
+                    owners[roomID] = .some(userID)
+                }
+            }
+        }
+        var solo: [String: String] = [:]
+        solo.reserveCapacity(owners.count)
+        for (roomID, owner) in owners {
+            if let userID = owner { solo[roomID] = userID }
+        }
+        return solo
+    }
+
+    /// Reads the account's local copy of `m.direct` once so `RoomSummary.make` can check solo-DM
+    /// filing in `O(1)` instead of calling `client.getDmRooms(userId:)` (which locks every joined
+    /// room in Rust) for every direct chat in a sync batch.
+    static func soloFiledRooms(client: Client) async -> [String: String]? {
+        guard let json = try? await client.accountData(eventType: "m.direct"),
+              let raw = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else {
+            return nil
+        }
+        var direct: [String: [String]] = [:]
+        direct.reserveCapacity(raw.count)
+        for (userID, value) in raw {
+            if let rooms = value as? [String] { direct[userID] = rooms }
+        }
+        return soloFiledRooms(from: direct)
     }
 
     /// Which of the rooms filed as direct chats with someone alone is a chat with them: one the
