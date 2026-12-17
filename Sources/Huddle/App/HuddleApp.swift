@@ -150,7 +150,7 @@ struct MainView: View {
                     Divider()
                     RoomListView(account: kept)
                 }
-                .shownAccount(kept.id == account.id)
+                .keptDrawn(shown: kept.id == account.id)
             } }
         }
         // The window's, once, for the account shown (each account's list kept drawn would
@@ -171,7 +171,7 @@ struct MainView: View {
             ZStack {
                 ForEach(kept, id: \.id) { kept in WithPerceptionTracking {
                     AccountDetail(account: kept)
-                        .shownAccount(kept.id == account.id)
+                        .keptDrawn(shown: kept.id == account.id)
                 } }
             }
             // The window's title, once, from what the account shown has open (`ShownTitle`);
@@ -213,6 +213,12 @@ struct MainView: View {
             }
         } detail: {
             detailColumns
+            // The open room's buttons: one set, following the room (`RoomToolbar`).
+            .toolbar {
+                if let roomID = account.roomShowingConversation {
+                    RoomToolbar(account: account, roomID: roomID)
+                }
+            }
         }
         .onChanged(of: account.id, initial: true) {
             if !drawn.contains(account.id) { drawn.append(account.id) }
@@ -247,30 +253,38 @@ struct MainView: View {
     } }
 }
 
-/// An account's main area: the space being browsed, the room open, or neither.
+/// An account's main area: the space being browsed, the room open, or neither. The rooms last
+/// opened stay drawn under the one open, out of sight (`AccountSession.keptRoomIDs`), so that
+/// going back to one shows it as it was, at once, rather than building it anew.
 private struct AccountDetail: View {
     let account: AccountSession
 
     var body: some View { WithPerceptionTracking {
-        if let spaceID = account.browsingSpaceID {
-            SpaceBrowserView(account: account, spaceID: spaceID)
-                .id(spaceID)
-        } else if let roomID = account.selectedRoomID {
-            RoomView(account: account, roomID: roomID)
-                .id(roomID)
-        } else {
-            EmptyState("No Room Selected",
-                       systemImage: "bubble.left.and.bubble.right",
-                       description: Text("Pick a conversation from the list."))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        ZStack {
+            ForEach(account.keptRoomIDs, id: \.self) { roomID in WithPerceptionTracking {
+                RoomView(account: account, roomID: roomID)
+                    .keptDrawn(shown: account.browsingSpaceID == nil && roomID == account.selectedRoomID)
+            } }
+            if let spaceID = account.browsingSpaceID {
+                SpaceBrowserView(account: account, spaceID: spaceID)
+                    .id(spaceID)
+                    .zIndex(2)
+            } else if account.selectedRoomID == nil {
+                EmptyState("No Room Selected",
+                           systemImage: "bubble.left.and.bubble.right",
+                           description: Text("Pick a conversation from the list."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .zIndex(2)
+            }
         }
     } }
 }
 
 extension EnvironmentValues {
-    /// False in an account's columns kept drawn while another account is shown (`MainView`):
-    /// nothing in them is read, has the keyboard, or adds to the window's toolbar.
-    @Entry var isShownAccount = true
+    /// False in what's kept drawn out of sight: an account's columns while another account is
+    /// shown (`MainView`), a room's conversation while another room is open (`AccountDetail`).
+    /// Nothing in them is read, has the keyboard, or adds to the window's toolbar.
+    @Entry var isShown = true
 }
 
 /// The window's title and subtitle, from what the account shown has open (a room, a space): set
@@ -287,9 +301,40 @@ struct ShownTitleKey: PreferenceKey {
     }
 }
 
+/// Shown, or kept drawn out of sight (`keptDrawn`): over the rest, or under it, invisible, taking
+/// no clicks or keys, and not there for VoiceOver. Out of sight inside something itself out of
+/// sight (a room of an account not shown) all the same.
+private struct KeptDrawn: ViewModifier {
+    let isShown: Bool
+    /// Whether what's in it hears of it (`isShown`, and disabled out of sight). Not for a room
+    /// list (`SpaceRoomList`): any change around a list has SwiftUI go over all its rows.
+    let tellsContent: Bool
+    @Environment(\.isShown) private var isInShown
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(isShown ? 1 : 0)
+            .allowsHitTesting(isShown)
+            .disabled(tellsContent && !isShown)
+            .hiddenFromAccessibility(!isShown)
+            .zIndex(isShown ? 1 : 0)
+            .environment(\.isShown, isInShown && (isShown || !tellsContent))
+    }
+}
+
+private extension View {
+    /// Hidden from VoiceOver and the rest, or left as it is. Not `accessibilityHidden(false)`:
+    /// SwiftUI goes by the outermost, so that would show all inside it, what's hidden in it too
+    /// (a room kept out of sight in the account shown). The two are one type of view, so the
+    /// content stays the same views either way.
+    func hiddenFromAccessibility(_ hidden: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
+        hidden ? accessibilityHidden(true) : accessibilityAddTraits([])
+    }
+}
+
 private struct ShownTitleModifier: ViewModifier {
     let title: ShownTitle
-    @Environment(\.isShownAccount) private var isShown
+    @Environment(\.isShown) private var isShown
 
     func body(content: Content) -> some View {
         content.preference(key: ShownTitleKey.self, value: isShown ? title : nil)
@@ -302,15 +347,10 @@ extension View {
         modifier(ShownTitleModifier(title: ShownTitle(title: title, subtitle: subtitle)))
     }
 
-    /// An account's columns, shown or kept drawn out of sight (`MainView`): over the others, or
-    /// under them, invisible, taking no clicks or keys, and not there for VoiceOver.
-    func shownAccount(_ isShown: Bool) -> some View {
-        opacity(isShown ? 1 : 0)
-            .allowsHitTesting(isShown)
-            .disabled(!isShown)
-            .accessibilityHidden(!isShown)
-            .zIndex(isShown ? 1 : 0)
-            .environment(\.isShownAccount, isShown)
+    /// Shown, or kept drawn out of sight: an account's columns (`MainView`), a room's
+    /// conversation (`AccountDetail`).
+    func keptDrawn(shown: Bool, tellsContent: Bool = true) -> some View {
+        modifier(KeptDrawn(isShown: shown, tellsContent: tellsContent))
     }
 }
 

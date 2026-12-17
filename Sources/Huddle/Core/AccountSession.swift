@@ -210,6 +210,7 @@ final class AccountSession: Identifiable {
                 browsingSpaceID = nil
                 lastRoomBySpace[selectedSpaceID ?? ""] = selectedRoomID
                 UserDefaults.standard.set(lastRoomBySpace, forKey: "lastRooms.\(id)")
+                keep(selectedRoomID)
             }
             // Something else was chosen first (by hand, from a notification): that stands.
             roomToReopen = nil
@@ -217,6 +218,8 @@ final class AccountSession: Identifiable {
                 wantsComposerFocus = nil
             }
             guard selectedRoomID != oldValue else { return }
+            if let oldValue { roomSelections[oldValue]?.isOpen = false }
+            if let selectedRoomID { roomSelections[selectedRoomID]?.isOpen = true }
             // The room left: its row says what was being written there.
             if let oldValue { refreshDraftPreview(forRoom: oldValue) }
             // A filter on: the room left, read now, goes; the one opened stays while it's read,
@@ -377,8 +380,39 @@ final class AccountSession: Identifiable {
         didSet {
             guard selectedSpaceID != oldValue else { return }
             UserDefaults.standard.set(selectedSpaceID, forKey: "selectedSpace.\(id)")
+            keepSpace(Self.spaceKey(selectedSpaceID))
             rebuildSections()
         }
+    }
+
+    /// The lists last shown, by space (`spaceKey`), the one showing last: each stays drawn out
+    /// of sight (`RoomListView`), its sections kept up to date (`keptList`), so that going back
+    /// to a space shows its list as it was, at once, rather than building it anew.
+    private(set) var keptSpaceKeys: [String] = []
+    @PerceptionIgnored private var keptLists: [String: KeptRoomList] = [:]
+    private static let keptSpaces = 3
+
+    /// A space's ID as the lists kept drawn know it: "" for Home.
+    static func spaceKey(_ spaceID: String?) -> String { spaceID ?? "" }
+
+    /// The list showing's (`keptSpaceKeys`).
+    var shownSpaceKey: String { Self.spaceKey(selectedSpaceID) }
+
+    /// A kept list's sections, each its own: one list changing, or another showing, leaves the
+    /// rest as they are, rather than each list drawn going over its rows again.
+    func keptList(_ key: String) -> KeptRoomList {
+        if let list = keptLists[key] { return list }
+        let list = KeptRoomList()
+        keptLists[key] = list
+        return list
+    }
+
+    private func keepSpace(_ key: String) {
+        guard keptSpaceKeys.last != key else { return }
+        keptSpaceKeys.removeAll { $0 == key }
+        keptSpaceKeys.append(key)
+        if keptSpaceKeys.count > Self.keptSpaces { keptSpaceKeys.removeFirst(keptSpaceKeys.count - Self.keptSpaces) }
+        for key in keptLists.keys where !keptSpaceKeys.contains(key) { keptLists[key] = nil }
     }
     /// The space whose rooms are being browsed in the main area, in place of a room.
     var browsingSpaceID: String?
@@ -482,11 +516,28 @@ final class AccountSession: Identifiable {
     @PerceptionIgnored private var typingUpdates: AsyncStream<(roomID: String, userIDs: [String])>.Continuation?
     @PerceptionIgnored private var typingTask: Task<Void, Never>?
     @PerceptionIgnored private var visibleRooms: Set<String> = []
+    /// How many rows show each room on screen: a room can be in more than one list kept drawn,
+    /// each telling as its own comes into sight or goes out of it.
+    @PerceptionIgnored private var visibleRowCounts: [String: Int] = [:]
     @PerceptionIgnored private var subscribedRooms: Set<String> = []
     @PerceptionIgnored private var subscriptionTask: Task<Void, Never>?
     @PerceptionIgnored private var timelineOrder: [String] = []
+    /// Each room's row's view of whether it's the open room (`selection(of:)`).
+    @PerceptionIgnored private var roomSelections: [String: RoomSelection] = [:]
 
     private static let maxCachedTimelines = 6
+    /// The rooms last opened, the open one last, whose conversations stay drawn out of sight
+    /// (`AccountDetail`): opening one again shows it as it was, at once, rather than building it
+    /// anew. Their timelines stay in the cache, which holds more.
+    private(set) var keptRoomIDs: [String] = []
+    private static let keptRooms = 4
+
+    private func keep(_ roomID: String) {
+        guard keptRoomIDs.last != roomID else { return }
+        keptRoomIDs.removeAll { $0 == roomID }
+        keptRoomIDs.append(roomID)
+        if keptRoomIDs.count > Self.keptRooms { keptRoomIDs.removeFirst(keptRoomIDs.count - Self.keptRooms) }
+    }
     /// Rooms on screen kept subscribed at once: a full window's worth, with room to spare.
     private static let maxSubscribedRooms = 30
 
@@ -773,12 +824,27 @@ final class AccountSession: Identifiable {
     /// except the account's own made where the list is showing (Home, or that space), so rooms
     /// can be put in them.
     func rebuildSections() {
-        let listed = roomIDs(listedIn: selectedSpaceID)
-        let query = searchText.trimmingCharacters(in: .whitespaces)
-        let filter = activeFilter
         // The room open, matching the filter now (its summary come since it was opened, at
         // launch): kept from here on, until it's left.
         if keptInFilter == nil { keptInFilter = roomMatchingFilter(selectedRoomID) }
+        if keptSpaceKeys.isEmpty { keepSpace(shownSpaceKey) }
+        let result = makeSections(inSpace: selectedSpaceID)
+        if result != sections { sections = result }
+        let flattened = result.flatMap(\.rooms)
+        if flattened != rooms { rooms = flattened }
+        // Each list kept drawn, out of sight or not, sorted, filtered and searched as this one.
+        for key in keptSpaceKeys {
+            let list = keptList(key)
+            let kept = key == shownSpaceKey ? result : makeSections(inSpace: key.isEmpty ? nil : key)
+            if list.sections != kept { list.sections = kept }
+        }
+    }
+
+    /// A list's sections, for a space (nil for Home): see `rebuildSections`.
+    private func makeSections(inSpace spaceID: String?) -> [RoomSection] {
+        let listed = roomIDs(listedIn: spaceID)
+        let query = searchText.trimmingCharacters(in: .whitespaces)
+        let filter = activeFilter
         var buckets: [String: [RoomSummary]] = [:]
         var elsewhere: [RoomSummary] = []
         for room in allRooms where !room.isSpace {
@@ -819,7 +885,7 @@ final class AccountSession: Identifiable {
                     add(RoomSection.roomsID, showsPeopleSection ? "Rooms" : "Chats", .rooms)
                 default:
                     guard let section = sectionData[tag] else { continue }
-                    add(tag, section.name, .custom, keepEmpty: query.isEmpty && filter == .all && isShowingSpace(of: section))
+                    add(tag, section.name, .custom, keepEmpty: query.isEmpty && filter == .all && isMade(section, inSpace: spaceID))
                 }
             }
             add(RoomSection.lowPriorityID, "Low Priority", .lowPriority)
@@ -828,9 +894,7 @@ final class AccountSession: Identifiable {
             result.append(RoomSection(id: RoomSection.elsewhereID, kind: .elsewhere, title: "Elsewhere",
                                       rooms: roomOrder.ordered(elsewhere)))
         }
-        if result != sections { sections = result }
-        let flattened = result.flatMap(\.rooms)
-        if flattened != rooms { rooms = flattened }
+        return result
     }
 
     /// The filter narrowing the list now: none while searching, which finds any room.
@@ -840,9 +904,10 @@ final class AccountSession: Identifiable {
 
     /// Whether the list shows where a section was made: its space, or the whole list for one
     /// made there (or in a space since left).
-    private func isShowingSpace(of section: CustomSection) -> Bool {
+    /// Whether an own section was made in a space's list (nil: Home's).
+    private func isMade(_ section: CustomSection, inSpace spaceID: String?) -> Bool {
         let madeIn = section.spaceID.flatMap { $0 == ElementSections.homeSpace ? nil : $0 }
-        if let selectedSpaceID { return madeIn == selectedSpaceID }
+        if let spaceID { return madeIn == spaceID }
         return madeIn == nil || !spaces.contains { $0.roomId == madeIn }
     }
 
@@ -1676,7 +1741,7 @@ final class AccountSession: Identifiable {
         }
         guard let room = room(id: roomID) else { return nil }
         let timeline = prepared(RoomTimeline(room: room))
-        timeline.onLatestReaction = { [weak self] preview in self?.reactionPreviews[roomID] = preview }
+        timeline.onLatestReaction = { [weak self] preview in self?.setReactionPreview(preview, for: roomID) }
         timeline.onIdentityChanges = { [weak self] changes in self?.applyIdentityChanges(changes) }
         timeline.onRead = { [weak self] in self?.noteRead(roomID: roomID, thread: nil) }
         timeline.setTypingUserIDs(typingUserIDs[roomID] ?? [])
@@ -2035,12 +2100,15 @@ final class AccountSession: Identifiable {
 
     /// A room row scrolled into view in the list.
     func roomBecameVisible(_ roomID: String) {
+        visibleRowCounts[roomID, default: 0] += 1
         guard visibleRooms.insert(roomID).inserted else { return }
         updateSubscriptions()
     }
 
     func roomBecameHidden(_ roomID: String) {
-        guard visibleRooms.remove(roomID) != nil else { return }
+        let count = (visibleRowCounts[roomID] ?? 1) - 1
+        visibleRowCounts[roomID] = count > 0 ? count : nil
+        guard count <= 0, visibleRooms.remove(roomID) != nil else { return }
         updateSubscriptions()
     }
 
@@ -2105,7 +2173,7 @@ final class AccountSession: Identifiable {
             guard let room = room(id: roomID) else { continue }
             let probe = RoomPreviewProbe(room: room) { [weak self] preview in
                 guard let self, self.timelines[roomID] == nil else { return }
-                self.reactionPreviews[roomID] = preview
+                self.setReactionPreview(preview, for: roomID)
             } reportThreadReply: { [weak self] date in
                 self?.setThreadReplyDate(date, for: roomID)
             } reportThreads: { [weak self] activity in
@@ -2117,8 +2185,24 @@ final class AccountSession: Identifiable {
         }
     }
 
+    /// Whether a room is the one open, for its row in the room list to read alone: read from
+    /// `selectedRoomID`, every row was drawn again with each room opened, in every list kept drawn.
+    func selection(of roomID: String) -> RoomSelection {
+        if let selection = roomSelections[roomID] { return selection }
+        // Its storage, not the property: read here, it would have the row follow every change.
+        let selection = RoomSelection(isOpen: _selectedRoomID == roomID)
+        roomSelections[roomID] = selection
+        return selection
+    }
+
     private func setThreadReplyDate(_ date: Date?, for roomID: String) {
         if threadReplyDates[roomID] != date { threadReplyDates[roomID] = date }
+    }
+
+    /// Only a change: every row of the room list reads these, and each write, even of the same
+    /// preview (as a room's probe starts, coming into sight), had all of them drawn again.
+    private func setReactionPreview(_ preview: ReactionPreview?, for roomID: String) {
+        if reactionPreviews[roomID] != preview { reactionPreviews[roomID] = preview }
     }
 
     /// Called when a room is left for another. A room whose loaded history has grown long (from
@@ -2188,7 +2272,9 @@ final class AccountSession: Identifiable {
         timelineOrder.removeAll { $0 == roomID }
         timelineOrder.append(roomID)
         while timelineOrder.count > Self.maxCachedTimelines {
-            let evicted = timelineOrder.removeFirst()
+            // Not a kept room's, whose conversation is drawn with it (`keptRoomIDs`).
+            guard let evicted = timelineOrder.first(where: { !keptRoomIDs.contains($0) }) else { break }
+            timelineOrder.removeAll { $0 == evicted }
             timelines.removeValue(forKey: evicted)?.stop()
             stopWatchingEmojiPacks(in: evicted)
             dropBannerPins(for: evicted)
@@ -2203,6 +2289,7 @@ final class AccountSession: Identifiable {
 
     func leave(roomID: String) async throws {
         try await room(id: roomID)?.leave()
+        keptRoomIDs.removeAll { $0 == roomID }
         timelines.removeValue(forKey: roomID)?.stop()
         stopWatchingEmojiPacks(in: roomID)
         readingSpots[roomID] = nil
@@ -2381,5 +2468,21 @@ enum AccountSheet: Identifiable, Equatable {
         case .emojiSet: "emojiSet"
         case .roomEmojiSets(let roomID): "roomEmojiSets-\(roomID)"
         }
+    }
+}
+
+/// The sections of a space's list kept drawn (`AccountSession.keptList`), which its list alone follows.
+@MainActor @Perceptible
+final class KeptRoomList {
+    var sections: [RoomSection] = []
+}
+
+/// Whether a room is the one open, as its row in the room list reads it (`AccountSession.selection(of:)`).
+@MainActor @Perceptible
+final class RoomSelection {
+    var isOpen: Bool
+
+    init(isOpen: Bool) {
+        self.isOpen = isOpen
     }
 }

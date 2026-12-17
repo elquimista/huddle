@@ -10,8 +10,6 @@ struct RoomListView: View {
     @State private var renaming: RoomSection?
     @State private var deleting: RoomSection?
     @State private var failure: Failure?
-    /// The row the pointer is on, which shows a wash.
-    @State private var hover = RoomListHover()
     @AppSetting(RoomListStyle.key) private var rowStyle = RoomListStyle.standard
     @AppSetting(RoomListFilter.key) private var filter = RoomListFilter.all
     @AppSetting(RoomListSort.key) private var sort = RoomListSort.activity
@@ -36,60 +34,20 @@ struct RoomListView: View {
             .onChanged(of: sort) { account.roomOrder = sort }
     } }
 
+    /// The list of each space shown lately, the one showing over the others, which stay drawn
+    /// out of sight (`AccountSession.keptSpaceKeys`): going back to a space shows its list at
+    /// once, as it was, rather than SwiftUI working out the change from one to the other.
     private var list: some View {
-        ScrollViewReader { proxy in WithPerceptionTracking {
-            List(selection: $account.selectedRoomID) { WithPerceptionTracking {
-                // Under the search field, as Element's room list has its filters: a row of the
-                // list's own, which can't be chosen, rather than over it.
-                RoomListFilters(account: account, filter: $filter, sort: $sort)
-                ForEach(account.sections) { section in WithPerceptionTracking {
-                    RoomListSection(account: account, section: section, actions: actions)
-                } }
+        ZStack {
+            ForEach(account.keptSpaceKeys, id: \.self) { key in WithPerceptionTracking {
+                SpaceRoomList(account: account, spaceKey: key, list: account.keptList(key),
+                              filter: $filter, sort: $sort, actions: actions, rowStyle: rowStyle)
+                    .equatable()
+                    .keptDrawn(shown: key == account.shownSpaceKey, tellsContent: false)
             } }
-            // A room chosen some other way (Next Room, a notification) is brought into view. One
-            // chosen from a search's Elsewhere takes the list to the space it's in (or Home).
-            .onChanged(of: account.selectedRoomID) { _, roomID in
-                guard let roomID else { return }
-                if !account.searchText.isEmpty { account.showInList(roomID) }
-                proxy.scrollTo(roomID)
-            }
-            .environment(\.roomListHover, hover)
-            .environment(\.roomListStyle, rowStyle)
-            .background(RoomListPointerArea(hover: hover))
-            // Rooms changing places under a still pointer: the wash goes to the row now there.
-            .onChanged(of: account.sections.flatMap { $0.rooms.map(\.id) }) { hover.rowsMoved() }
-        } }
-        .listStyle(.sidebar)
-        // Its search field is the window's, for the account shown (`MainView`).
-        .overlay {
-            if account.sections.isEmpty {
-                if !account.searchText.isEmpty {
-                    SearchEmptyState(text: account.searchText)
-                } else if account.activeFilter != .all, account.hasLoadedRooms {
-                    EmptyState {
-                        if account.activeFilter == .mentions {
-                            Label("No Mentions", systemImage: "at")
-                        } else {
-                            Label("No Unread Rooms", systemImage: "checkmark.circle")
-                        }
-                    } description: {
-                        Text(account.activeFilter == .mentions
-                             ? "Nobody has mentioned you since you last read \(account.selectedSpaceID == nil ? "your rooms" : "this space")."
-                             : account.selectedSpaceID == nil ? "You’re all caught up." : "Everything in this space is read.")
-                    } actions: {
-                        Button("Show All Rooms") { filter = .all }
-                    }
-                } else if let space = account.selectedSpaceID, account.hasLoadedRooms {
-                    SpaceEmptyList(account: account, spaceID: space)
-                } else if account.hasLoadedRooms {
-                    EmptyState("No Rooms Yet",
-                                           systemImage: "tray",
-                                           description: Text("Invitations and rooms you join will appear here."))
-                } else if account.syncState == .running || account.syncState == .idle {
-                    ProgressView()
-                }
-            }
         }
+        // Its search field is the window's, for the account shown (`MainView`).
+        .overlay { RoomListEmptyState(account: account, filter: $filter) }
         .safeAreaInset(edge: .top, spacing: 0) {
             if let space = account.selectedSpaceID {
                 SpaceListHeader(account: account, spaceID: space)
@@ -397,15 +355,172 @@ private struct SectionHeaderKeeper: NSViewRepresentable {
     }
 }
 
+/// What the room list says when nothing is in it: nothing found, nothing unread, an empty space.
+/// Its own view: what it reads of the list (the sections showing) changes with every space.
+private struct RoomListEmptyState: View {
+    let account: AccountSession
+    @Binding var filter: RoomListFilter
+
+    var body: some View { WithPerceptionTracking {
+        if account.sections.isEmpty {
+            if !account.searchText.isEmpty {
+                SearchEmptyState(text: account.searchText)
+            } else if account.activeFilter != .all, account.hasLoadedRooms {
+                EmptyState {
+                    if account.activeFilter == .mentions {
+                        Label("No Mentions", systemImage: "at")
+                    } else {
+                        Label("No Unread Rooms", systemImage: "checkmark.circle")
+                    }
+                } description: {
+                    Text(account.activeFilter == .mentions
+                         ? "Nobody has mentioned you since you last read \(account.selectedSpaceID == nil ? "your rooms" : "this space")."
+                         : account.selectedSpaceID == nil ? "You’re all caught up." : "Everything in this space is read.")
+                } actions: {
+                    Button("Show All Rooms") { filter = .all }
+                }
+            } else if let space = account.selectedSpaceID, account.hasLoadedRooms {
+                SpaceEmptyList(account: account, spaceID: space)
+            } else if account.hasLoadedRooms {
+                EmptyState("No Rooms Yet",
+                           systemImage: "tray",
+                           description: Text("Invitations and rooms you join will appear here."))
+            } else if account.syncState == .running || account.syncState == .idle {
+                ProgressView()
+            }
+        }
+    } }
+}
+
+/// A space's list of rooms (or Home's): shown, or kept drawn out of sight (`RoomListView.list`).
+/// Another space showing changes nothing it reads, so it isn't drawn again for it: its sections
+/// are its own (`KeptRoomList`), and whether it's the one showing is asked as it acts, not as it's
+/// drawn. Drawn again, SwiftUI would go over all its rows (a tenth of a second, for Home's).
+private struct SpaceRoomList: View, Equatable {
+    let account: AccountSession
+    let spaceKey: String
+    let list: KeptRoomList
+    @Binding var filter: RoomListFilter
+    @Binding var sort: RoomListSort
+    let actions: RoomListSection.Actions
+    let rowStyle: RoomListStyle
+    /// The row the pointer is on, which shows a wash.
+    @State private var hover = RoomListHover()
+    /// Its rows on screen, told the account while it's the one showing.
+    @State private var onScreen = RoomListRowsOnScreen()
+
+    /// The same list, drawn the same way: the actions, made anew with each drawing of the room
+    /// list, do the same.
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.account === b.account && a.spaceKey == b.spaceKey && a.list === b.list
+            && a.filter == b.filter && a.sort == b.sort && a.rowStyle == b.rowStyle
+    }
+
+    private var isShowing: Bool { account.shownSpaceKey == spaceKey }
+
+    var body: some View { WithPerceptionTracking {
+        let sections = list.sections
+        ScrollViewReader { proxy in WithPerceptionTracking {
+            List(selection: selection) { WithPerceptionTracking {
+                // Under the search field, as Element's room list has its filters: a row of the
+                // list's own, which can't be chosen, rather than over it.
+                RoomListFilters(account: account, filter: $filter, sort: $sort)
+                ForEach(sections) { section in WithPerceptionTracking {
+                    RoomListSection(account: account, section: section, actions: actions)
+                } }
+            } }
+            // A room chosen some other way (Next Room, a notification) is brought into view. One
+            // chosen from a search's Elsewhere takes the list to the space it's in (or Home).
+            .onChanged(of: account.selectedRoomID) { _, roomID in
+                guard isShowing, let roomID else { return }
+                if !account.searchText.isEmpty { account.showInList(roomID) }
+                proxy.scrollTo(roomID)
+            }
+            .environment(\.roomListHover, hover)
+            .environment(\.roomListStyle, rowStyle)
+            .environment(\.roomListRowsOnScreen, onScreen)
+            .background(RoomListPointerArea(hover: hover))
+            .background(ShownWatcher(hover: hover, onScreen: onScreen, account: account, spaceKey: spaceKey))
+            // Rooms changing places under a still pointer: the wash goes to the row now there.
+            .onChanged(of: sections.flatMap { $0.rooms.map(\.id) }) { hover.rowsMoved() }
+        } }
+        .listStyle(.sidebar)
+    } }
+
+    /// The room open. Out of sight, the list only follows it: it doesn't change it, as AppKit
+    /// would, unselecting a room it hasn't.
+    private var selection: Binding<String?> {
+        // Read as the list is drawn, where it's tracked (macOS 13), not when SwiftUI asks.
+        Binding(get: { [selected = account.selectedRoomID] in selected }, set: { [account, spaceKey] in
+            if account.shownSpaceKey == spaceKey { account.selectedRoomID = $0 }
+        })
+    }
+
+    /// Tells the list's hover and its rows on screen whether the list is in sight: its space the
+    /// one showing, in the account shown (`KeptDrawn`). A view of its own, drawn again for that alone.
+    private struct ShownWatcher: View {
+        let hover: RoomListHover
+        let onScreen: RoomListRowsOnScreen
+        let account: AccountSession
+        let spaceKey: String
+        @Environment(\.isShown) private var isAccountShown
+
+        var body: some View { WithPerceptionTracking {
+            let isShown = isAccountShown && account.shownSpaceKey == spaceKey
+            Color.clear
+                .onChanged(of: isShown, initial: true) {
+                    hover.isShown = isShown
+                    onScreen.account = account
+                    onScreen.isShown = isShown
+                }
+        } }
+    }
+}
+
+/// A list's rows on screen (`SpaceRoomList`), told the account (`roomBecameVisible`) while its
+/// list is in sight, and not while it's kept drawn out of sight.
+@MainActor
+final class RoomListRowsOnScreen {
+    weak var account: AccountSession?
+    private var rows: Set<String> = []
+    var isShown = false {
+        didSet {
+            guard isShown != oldValue else { return }
+            for id in rows { tell(id, isOnScreen: isShown) }
+        }
+    }
+
+    func appeared(_ roomID: String) {
+        guard rows.insert(roomID).inserted, isShown else { return }
+        tell(roomID, isOnScreen: true)
+    }
+
+    func disappeared(_ roomID: String) {
+        guard rows.remove(roomID) != nil, isShown else { return }
+        tell(roomID, isOnScreen: false)
+    }
+
+    private func tell(_ roomID: String, isOnScreen: Bool) {
+        if isOnScreen { account?.roomBecameVisible(roomID) } else { account?.roomBecameHidden(roomID) }
+    }
+}
+
+extension EnvironmentValues {
+    /// The rows on screen of the list a row is in (`RoomListRowsOnScreen`).
+    @Entry var roomListRowsOnScreen: RoomListRowsOnScreen?
+}
+
 /// A room in the list, with its menu: read state, where it's kept, and its space.
 private struct RoomListRow: View {
     let account: AccountSession
     let room: RoomSummary
     let actions: RoomListSection.Actions
     @Environment(\.roomListHover) private var hover
+    /// Its list's rows on screen, told the account while the list is in sight.
+    @Environment(\.roomListRowsOnScreen) private var onScreen
 
     var body: some View { WithPerceptionTracking {
-        let isSelected = account.selectedRoomID == room.id
+        let isSelected = account.selection(of: room.id).isOpen
         let isPointedAt = hover?.row(room.id).isPointedAt == true || DevHooks.hoveredNames.contains(room.name)
         RoomRow(room: room, media: account.media, reaction: account.reactionPreviews[room.id],
                 threadReply: account.threadReplyDates[room.id],
@@ -443,8 +558,9 @@ private struct RoomListRow: View {
             // checks across every room each time any row is drawn.
             .contextMenu { WithPerceptionTracking { RoomRowMenu(account: account, room: room, actions: actions) } }
             .accessibilityActions { placeActions }
-            .onAppear { account.roomBecameVisible(room.id) }
-            .onDisappear { account.roomBecameHidden(room.id) }
+            // On screen while its list is in sight (`RoomListRowsOnScreen`).
+            .onAppear { onScreen?.appeared(room.id) }
+            .onDisappear { onScreen?.disappeared(room.id) }
     } }
 
     /// Everywhere the room can be put, in the list's order.

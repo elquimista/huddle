@@ -130,9 +130,10 @@ struct TimelineView: View {
     /// Which message shows its hover actions.
     @State private var hoverState = MessageHoverState()
     @Environment(\.controlActiveState) private var windowState
-    /// False while another account is shown, this one kept drawn out of sight (`MainView`): then
-    /// nothing here is read, and the keyboard and its keys are the account shown's.
-    @Environment(\.isShownAccount) private var isShownAccount
+    /// False while this is kept drawn out of sight, another room open or another account shown
+    /// (`AccountDetail`, `MainView`): then nothing here is read, and the keyboard and its keys are
+    /// the room shown's.
+    @Environment(\.isShown) private var isShown
     /// The names' width while it is being dragged; saved for the room when the drag ends.
     @State private var draggedNameWidth: CGFloat?
     @FocusState private var composerFocused: Bool
@@ -185,14 +186,14 @@ struct TimelineView: View {
     /// Settings in front, the Mac locked, a picture being looked at, a sheet over the room) stay
     /// unread until it is.
     private var isInFrontOfUser: Bool {
-        isShownAccount && (windowState == .key || DevHooks.assumesActive) && isWindowVisible
+        isShown && (windowState == .key || DevHooks.assumesActive) && isWindowVisible
             && ImageViewerState.shared.item == nil
     }
 
     /// The same, from AppKit as things are this moment, for checks made after SwiftUI's own
     /// update (`windowState` is as the view was last drawn).
     private var isInFrontNow: Bool {
-        guard isShownAccount, let window = place.scrollView?.window else { return false }
+        guard isShown, let window = place.scrollView?.window else { return false }
         return (DevHooks.assumesActive || (NSApp.isActive && window.isKeyWindow))
             && window.occlusionState.contains(.visible) && ImageViewerState.shared.item == nil
     }
@@ -286,21 +287,7 @@ struct TimelineView: View {
             // row stays highlighted and the arrows carry on through it (typing and ⌘V still land
             // here, by way of `typeToCompose`). Coming back to the account, or a room chosen in Go
             // to Room, goes to the one composer meant (`wantsComposerFocus`), key or click.
-            let wanted = account?.composerToFocus
-            let event = NSApp.currentEvent
-            let takesKeyboard = wanted.map { $0 == draftKey }
-                ?? (event?.type != .keyDown && !Self.isClickInRoomList(event))
-            if takesKeyboard {
-                composerFocused = true
-                // A click elsewhere can leave the keyboard where it was for a moment.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { composerFocused = true }
-                // A draft put back is carried on with where it was left, not typed over: a field
-                // taking the keyboard selects all it holds.
-                if !draft.isEmpty {
-                    let left = account?.composerSelections[draftKey]
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { putCursorBack(left) }
-                }
-            }
+            takeKeyboardIfMeant()
             if timeline.threadRoot == nil {
                 typeToCompose.focus = { composerFocused = true }
                 typeToCompose.placeCursor = { [account, draftKey] editor in
@@ -397,28 +384,11 @@ struct TimelineView: View {
             let timeline = timeline
             Task { await timeline.leave() }
         }
-        // Another account shown, this one kept drawn out of sight (`MainView`): out of its way,
-        // as if gone, and back as it was when shown again, the composer taking the keyboard as on
-        // coming back to an account (`returnToComposer`).
-        .onChanged(of: isShownAccount) { _, shown in
-            if shown {
-                input.start()
-                pasteInterceptor.start()
-                if timeline.threadRoot == nil { typeToCompose.start() }
-                if account?.composerToFocus == draftKey {
-                    composerFocused = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { composerFocused = true }
-                }
-            } else {
-                composerFocused = false
-                ComposerFormat.shared.composer(draftKey, isFocused: false)
-                input.stop()
-                pasteInterceptor.stop()
-                typeToCompose.stop()
-                AudioPlayback.shared.stop(owner: timeline)
-                VideoPlayback.shared.stop(owner: timeline)
-                timeline.setTyping(false)
-            }
+        // Another room opened, or another account shown, this kept drawn out of sight
+        // (`AccountDetail`, `MainView`): left as a room is left, and back as it was when shown
+        // again, the composer taking the keyboard as on opening a room.
+        .onChanged(of: isShown) { _, shown in
+            if shown { cameBackIntoSight() } else { wentOutOfSight() }
         }
     } }
 
@@ -710,6 +680,61 @@ struct TimelineView: View {
                 if visible != isWindowVisible { isWindowVisible = visible }
                 if visible { cameToFront(proxy) }
             }
+    }
+
+    /// The composer takes the keyboard, as the room comes up, unless the room was reached with the
+    /// arrow keys or a click in the room list (see `onAppear`); or, coming back to the account or
+    /// a room chosen in Go to Room, if it's the one meant (`wantsComposerFocus`).
+    private func takeKeyboardIfMeant() {
+        let wanted = account?.composerToFocus
+        let event = NSApp.currentEvent
+        let takesKeyboard = wanted.map { $0 == draftKey }
+            ?? (event?.type != .keyDown && !Self.isClickInRoomList(event))
+        guard takesKeyboard else { return }
+        composerFocused = true
+        // A click elsewhere can leave the keyboard where it was for a moment.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { composerFocused = true }
+        // A draft put back is carried on with where it was left, not typed over: a field
+        // taking the keyboard selects all it holds.
+        if !draft.isEmpty {
+            let left = account?.composerSelections[draftKey]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { putCursorBack(left) }
+        }
+    }
+
+    /// Out of sight, kept drawn: what leaving the room does (`onDisappear`), but for what only
+    /// its view going for good needs.
+    private func wentOutOfSight() {
+        composerFocused = false
+        ComposerFormat.shared.composer(draftKey, isFocused: false)
+        // The room list says what was being written.
+        keepDraft()
+        input.stop()
+        pasteInterceptor.stop()
+        typeToCompose.stop()
+        AudioPlayback.shared.stop(owner: timeline)
+        VideoPlayback.shared.stop(owner: timeline)
+        // A recording going on here stops and waits here, for coming back to, and the room list
+        // says it's waiting.
+        let key = draftKey
+        let account = account
+        Task {
+            await VoiceRecorder.shared.stop(key)
+            account?.voiceRecordingChanged(forDraftKey: key)
+        }
+        timeline.setTyping(false)
+        // Read to the end, the "New" line moves to the end.
+        let timeline = timeline
+        Task { await timeline.leave() }
+    }
+
+    /// Back in sight, as it was left.
+    private func cameBackIntoSight() {
+        restoreDraft()
+        input.start()
+        pasteInterceptor.start()
+        if timeline.threadRoot == nil { typeToCompose.start() }
+        takeKeyboardIfMeant()
     }
 
     /// The conversation: the AppKit table, or in Huddle Dev with HUDDLE_DEV_SCROLL_VIEW, SwiftUI's
