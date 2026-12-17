@@ -2,7 +2,7 @@ import Foundation
 import MatrixRustSDK
 
 /// Someone who can be mentioned, or the whole room; or (after a "#") a room to link to.
-struct MentionCandidate: Identifiable, Equatable {
+struct MentionCandidate: Identifiable, Equatable, Sendable {
     static let room = MentionCandidate(id: "@room", name: "room", avatarURL: nil)
 
     /// The user ID, "@room", or a room's ID.
@@ -13,11 +13,67 @@ struct MentionCandidate: Identifiable, Equatable {
     /// if it has one.
     var link: String? = nil
     var address: String? = nil
+    /// Precomputed lowercase search keys so `@` autocomplete avoids per-keystroke allocations.
+    let lowercasedName: String
+    let lowercasedLocalpart: String
+
+    init(id: String, name: String, avatarURL: String?, link: String? = nil, address: String? = nil) {
+        self.id = id
+        self.name = name
+        self.avatarURL = avatarURL
+        self.link = link
+        self.address = address
+        self.lowercasedName = name.lowercased()
+        self.lowercasedLocalpart = id.matrixLocalpart.lowercased()
+    }
 
     /// "@room": everyone in this room.
     var isRoom: Bool { id == "@room" }
     /// A room to link to ("#").
     var isRoomLink: Bool { link != nil }
+
+    /// Up to `limit` candidates matching `query`, prefix matches before substring matches,
+    /// without copying `members` or allocating temporary search arrays per member.
+    static func match(query: String, members: [MentionCandidate], limit: Int = 6,
+                      contactName: (String) -> String?) -> [MentionCandidate] {
+        guard limit > 0 else { return [] }
+        if query.isEmpty {
+            if members.count >= limit { return Array(members.prefix(limit)) }
+            var out = members
+            out.append(.room)
+            return Array(out.prefix(limit))
+        }
+        let needle = query.lowercased()
+        var starts: [MentionCandidate] = []
+        var contains: [MentionCandidate] = []
+        starts.reserveCapacity(limit)
+        contains.reserveCapacity(limit)
+
+        @inline(__always)
+        func check(_ candidate: MentionCandidate) -> Bool {
+            let contact = contactName(candidate.id)?.lowercased()
+            if candidate.lowercasedName.hasPrefix(needle)
+                || candidate.lowercasedLocalpart.hasPrefix(needle)
+                || (contact?.hasPrefix(needle) == true) {
+                starts.append(candidate)
+                return starts.count >= limit
+            } else if starts.count + contains.count < limit,
+                      candidate.lowercasedName.contains(needle)
+                        || candidate.lowercasedLocalpart.contains(needle)
+                        || (contact?.contains(needle) == true) {
+                contains.append(candidate)
+            }
+            return false
+        }
+
+        for member in members {
+            if check(member) { return starts }
+        }
+        _ = check(.room)
+        if starts.count >= limit { return starts }
+        let remaining = limit - starts.count
+        return starts + contains.prefix(remaining)
+    }
 }
 
 /// A mention picked from the suggestions while writing. It counts only if its label is still

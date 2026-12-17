@@ -24,7 +24,10 @@ if [ "$(git -C "$TMP/source" rev-parse HEAD)" != "$COMMIT" ]; then
 fi
 rm -rf "$OUT"
 mkdir -p "$OUT"
-rsync -a --exclude '*.map' "$TMP/source/Sources/dist/" "$OUT/dist/"
+# Exclude source maps, webcam background-blur MediaPipe WASM/TFLite (Huddle is voice-only),
+# legacy .woff fonts (macOS 14+ uses .woff2), and unused .ogg soundboard files (~13 MB saved).
+rsync -a --exclude '*.map' --exclude 'vision_wasm_internal*' --exclude 'selfie_segmenter*' \
+  --exclude '*.woff' --exclude '*.ogg' "$TMP/source/Sources/dist/" "$OUT/dist/"
 {
   echo "Element Call $VERSION, the call screen, bundled from https://github.com/element-hq/element-call-swift"
   echo "Its source: https://github.com/element-hq/element-call/tree/v$VERSION"

@@ -78,18 +78,22 @@ private struct LiveWaveform: View {
     var body: some View {
         Canvas { context, size in
             // A bar a tenth of a second: two of the recorder's loudness readings, the louder.
-            let bars = stride(from: 0, to: levels.count, by: 2).map { index in
-                max(levels[index], index + 1 < levels.count ? levels[index + 1] : 0)
-            }
+            // Only stride the trailing `room` bars that fit on screen instead of mapping all levels.
             let step = Self.barWidth + Self.gap
             let room = max(Int((size.width + Self.gap) / step), 1)
-            let shown = bars.suffix(room)
-            for (offset, level) in shown.enumerated() {
+            let totalBars = (levels.count + 1) / 2
+            let firstBar = max(totalBars - room, 0)
+            let corner = CGSize(width: Self.barWidth / 2, height: Self.barWidth / 2)
+            var path = Path()
+            for offset in 0..<(totalBars - firstBar) {
+                let index = (firstBar + offset) * 2
+                let level = max(levels[index], index + 1 < levels.count ? levels[index + 1] : 0)
                 let height = max(2.5, CGFloat(level) * size.height)
                 let bar = CGRect(x: CGFloat(offset) * step, y: (size.height - height) / 2,
                                  width: Self.barWidth, height: height)
-                context.fill(Path(roundedRect: bar, cornerRadius: Self.barWidth / 2), with: .color(.accentColor))
+                path.addRoundedRect(in: bar, cornerSize: corner)
             }
+            context.fill(path, with: .color(.accentColor))
         }
     }
 }

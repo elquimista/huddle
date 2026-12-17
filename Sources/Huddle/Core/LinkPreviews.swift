@@ -394,7 +394,8 @@ enum WebPictures {
         cache.totalCostLimit = 32 * 1024 * 1024
         return cache
     }()
-    private static let inFlight = InFlightTasks<String, NSImage?>()
+    private struct Box: @unchecked Sendable { let image: NSImage? }
+    private static let inFlight = InFlightTasks<String, Box>()
     static let largest = 4 * 1024 * 1024
 
     static func picture(at address: URL, side: Int) async -> NSImage? {
@@ -402,15 +403,15 @@ enum WebPictures {
         if let kept = cache.object(forKey: key as NSString) { return kept }
         guard address.scheme?.lowercased() == "https" else { return nil }
         return await inFlight.run(key: key) {
-            if let kept = cache.object(forKey: key as NSString) { return kept }
+            if let kept = cache.object(forKey: key as NSString) { return Box(image: kept) }
             guard let (data, response) = try? await session.data(from: address),
                   (response as? HTTPURLResponse)?.statusCode == 200, data.count <= largest,
                   MediaLoader.excessPixels(in: data) == nil,
-                  let scaled = ImagePreparer.scaled(data, to: side * 2) else { return nil }
+                  let scaled = ImagePreparer.scaled(data, to: side * 2) else { return Box(image: nil) }
             let image = NSImage(cgImage: scaled, size: CGSize(width: scaled.width, height: scaled.height))
             cache.setObject(image, forKey: key as NSString, cost: scaled.width * scaled.height * 4)
-            return image
-        }
+            return Box(image: image)
+        }.image
     }
 }
 

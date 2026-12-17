@@ -41,24 +41,33 @@ extension AccountSession {
         typingSettingTask?.cancel()
         typingSettingTask = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.readTypingSetting()
-                await self?.readElementPreferences()
-                await self?.readLabel()
-                await self?.readContactNames()
-                try? await Task.sleep(for: .seconds(15))
+                await self?.refreshAccountSettings()
+                if NSApp.isActive || DevHooks.assumesActive {
+                    try? await Task.sleep(for: .seconds(15))
+                } else {
+                    await Self.waitUntilActive()
+                }
             }
         }
         if typingSettingObserver == nil {
             typingSettingObserver = NotificationCenter.default.addObserver(
                 forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
-                    await self?.readTypingSetting()
-                    await self?.readElementPreferences()
-                    await self?.readLabel()
-                    await self?.readContactNames()
+                    await self?.refreshAccountSettings()
                 }
             }
         }
+    }
+
+    /// Reads Element's settings JSON once per tick (instead of twice) alongside account label and
+    /// contact names.
+    private func refreshAccountSettings() async {
+        if let settings = try? await elementSettings() {
+            applyTypingSetting(from: settings)
+            applyElementPreferences(from: settings)
+        }
+        await readLabel()
+        await readContactNames()
     }
 
     func stopFollowingTypingSetting() {
@@ -68,8 +77,7 @@ extension AccountSession {
         typingSettingObserver = nil
     }
 
-    private func readTypingSetting() async {
-        guard let settings = try? await elementSettings() else { return }
+    private func applyTypingSetting(from settings: [String: Any]) {
         let shares = !((settings[dontSendTypingKey] as? Bool) ?? false)
         // Just changed here: the account's copy says so only once sync brings the change back.
         if let saved = typingSettingSaved {

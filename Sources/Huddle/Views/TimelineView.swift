@@ -2483,20 +2483,7 @@ struct TimelineView: View {
     private var suggestions: [MentionCandidate] {
         if roomQuery != nil { return roomSuggestions }
         guard let query = mentionQuery, "@" + query != dismissedQuery else { return [] }
-        let needle = query.lowercased()
-        var starts: [MentionCandidate] = []
-        var contains: [MentionCandidate] = []
-        for member in timeline.members + [.room] {
-            // By their own name, their user ID, or the user's name for them (ContactNames.swift).
-            let names = [member.name, member.id.matrixLocalpart, timeline.contactName(member.id)]
-                .compactMap { $0?.lowercased() }
-            if needle.isEmpty || names.contains(where: { $0.hasPrefix(needle) }) {
-                starts.append(member)
-            } else if names.contains(where: { $0.contains(needle) }) {
-                contains.append(member)
-            }
-        }
-        return Array((starts + contains).prefix(6))
+        return MentionCandidate.match(query: query, members: timeline.members, contactName: timeline.contactName)
     }
 
     /// The rooms (not direct chats, nor spaces) this account is in whose name or address
@@ -2788,13 +2775,21 @@ struct TimelineView: View {
         let typedDraft = draft
         Task {
             do {
-                var userIDs: [String] = []
+                let userIDs: [String]
                 if command.pool == .ignored {
                     userIDs = account?.ignoredUserIDs ?? []
-                } else if let iterator = try? await room.members() {
-                    while let chunk = iterator.nextChunk(chunkSize: 500) {
-                        userIDs += chunk.filter { command.pool.includes($0.membership) }.map(\.userId)
-                    }
+                } else {
+                    let pool = command.pool
+                    userIDs = await Task.detached(priority: .userInitiated) {
+                        guard let iterator = try? await room.members() else { return [String]() }
+                        var ids: [String] = []
+                        while let chunk = iterator.nextChunk(chunkSize: 500) {
+                            for member in chunk where pool.includes(member.membership) {
+                                ids.append(member.userId)
+                            }
+                        }
+                        return ids
+                    }.value
                 }
                 let userID: String
                 switch SlashCommand.match(typed, among: userIDs) {
@@ -3029,24 +3024,27 @@ struct TimelineView: View {
             let room = timeline.room
             let ownUserID = timeline.ownUserID
             runCommand("Couldn’t list who’s in this room.") {
-                var names: [String] = []
-                var invited = 0
-                var isIn = false
-                if let iterator = try? await room.members() {
-                    while let chunk = iterator.nextChunk(chunkSize: 500) {
-                        for member in chunk {
-                            if member.membership == .invite { invited += 1 }
-                            guard member.membership == .join else { continue }
-                            if member.userId == ownUserID {
-                                isIn = true
-                            } else {
-                                names.append(ShownName.clean(member.displayName) ?? member.userId)
+                let (names, invited) = await Task.detached(priority: .userInitiated) {
+                    var names: [String] = []
+                    var invited = 0
+                    var isIn = false
+                    if let iterator = try? await room.members() {
+                        while let chunk = iterator.nextChunk(chunkSize: 500) {
+                            for member in chunk {
+                                if member.membership == .invite { invited += 1 }
+                                guard member.membership == .join else { continue }
+                                if member.userId == ownUserID {
+                                    isIn = true
+                                } else {
+                                    names.append(ShownName.clean(member.displayName) ?? member.userId)
+                                }
                             }
                         }
                     }
-                }
-                names.sort { $0.localizedStandardCompare($1) == .orderedAscending }
-                if isIn { names.insert("you", at: 0) }
+                    names.sort { $0.localizedStandardCompare($1) == .orderedAscending }
+                    if isIn { names.insert("you", at: 0) }
+                    return (names, invited)
+                }.value
                 commandNotice = CommandNotice(text: SlashCommand.whoIsHere(names, invited: invited), isProblem: false, draft: "")
             }
             return

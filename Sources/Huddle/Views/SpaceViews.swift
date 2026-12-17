@@ -110,16 +110,16 @@ private struct RailSpaceButton: View {
 
     var body: some View { WithPerceptionTracking {
         let isInvite = if case .invite = kind { true } else { false }
-        let state = isInvite ? nil : account.attention(inSpace: spaceID)
+        let badge = isInvite ? nil : account.spaceBadge(for: spaceID)
         RailIcon(kind: kind,
                  shortcut: shortcut,
                  media: account.media,
                  isSelected: isSelected,
-                 attention: state.map {
+                 attention: badge.map {
                      RailIcon.Attention(count: $0.count, urgent: $0.urgent, hasUnread: $0.hasUnread, reminders: $0.reminders)
                  },
                  canEdit: spaceID.map { account.editableSpaceIDs.contains($0) } ?? false,
-                 hasUnreadRooms: !isInvite && account.hasUnreadRooms(inSpace: spaceID),
+                 hasUnreadRooms: badge?.hasUnreadRooms ?? false,
                  actions: actions)
             .equatable()
     } }

@@ -1134,41 +1134,87 @@ final class RoomTimeline {
         let room = room
         let roomID = roomID
         Task {
-            var joined: [String] = []
-            if count <= NameColors.largestRoom, let iterator = try? await room.members() {
-                while let chunk = iterator.nextChunk(chunkSize: 50) {
-                    joined += chunk.filter { $0.membership == .join }.map(\.userId)
-                }
+            let joined: [String]
+            if count <= NameColors.largestRoom {
+                joined = await Task.detached(priority: .utility) {
+                    guard let iterator = try? await room.members() else { return [String]() }
+                    var ids: [String] = []
+                    while let chunk = iterator.nextChunk(chunkSize: 50) {
+                        for member in chunk where member.membership == .join {
+                            ids.append(member.userId)
+                        }
+                    }
+                    return ids
+                }.value
+            } else {
+                joined = []
             }
             // A bigger room, with none: Element's colours as they are.
             NameColors.shared.setMembers(joined, ofRoom: roomID)
         }
     }
 
-    func loadMembers() async {
-        guard !membersRequested else { return }
-        membersRequested = true
-        guard let iterator = try? await room.members() else {
-            membersRequested = false
-            return
-        }
+    private nonisolated static func drainMembers(_ iterator: RoomMembersIterator, ownUserID: String)
+        -> (candidates: [MentionCandidate], profiles: [(id: String, name: String, avatar: String?)]) {
         var found: [MentionCandidate] = []
+        var learned: [(id: String, name: String, avatar: String?)] = []
         while let chunk = iterator.nextChunk(chunkSize: 500) {
             for member in chunk where member.membership == .join && member.userId != ownUserID {
-                // Suggestions show each one's Matrix ID beside the name.
+                let cleaned = ShownName.clean(member.displayName)
                 found.append(MentionCandidate(id: member.userId,
-                                              name: ShownName.clean(member.displayName) ?? member.userId.matrixLocalpart,
+                                              name: cleaned ?? member.userId.matrixLocalpart,
                                               avatarURL: member.avatarUrl))
-                if profiles[member.userId] == nil, ShownName.clean(member.displayName) != nil {
-                    profiles[member.userId] = (ShownName.person(member.displayName, userID: member.userId,
-                                                                isAmbiguous: member.isNameAmbiguous), member.avatarUrl)
-                    if requestedProfiles.contains(member.userId) || requestedMentionNames.contains(member.userId) {
-                        nameVersion += 1
-                    }
+                if cleaned != nil {
+                    learned.append((member.userId,
+                                    ShownName.person(member.displayName, userID: member.userId,
+                                                     isAmbiguous: member.isNameAmbiguous),
+                                    member.avatarUrl))
                 }
             }
         }
-        members = found.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        found.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        return (found, learned)
+    }
+
+    func loadMembers() async {
+        guard !membersRequested else { return }
+        membersRequested = true
+        let room = room
+        let ownUserID = ownUserID
+
+        func apply(_ batch: (candidates: [MentionCandidate], profiles: [(id: String, name: String, avatar: String?)])) {
+            var updatedRequested = false
+            for entry in batch.profiles where profiles[entry.id] == nil {
+                profiles[entry.id] = (entry.name, entry.avatar)
+                if requestedProfiles.contains(entry.id) || requestedMentionNames.contains(entry.id) {
+                    updatedRequested = true
+                }
+            }
+            if updatedRequested { nameVersion += 1 }
+            members = batch.candidates
+        }
+
+        // First drain locally cached members off the main thread for instant `@` autocomplete,
+        // then sync full membership off-main-thread and merge if needed.
+        if let cached = await Task.detached(priority: .userInitiated, operation: {
+            guard let iterator = try? await room.membersNoSync() else {
+                return nil as (candidates: [MentionCandidate], profiles: [(id: String, name: String, avatar: String?)])?
+            }
+            return Self.drainMembers(iterator, ownUserID: ownUserID)
+        }).value, !cached.candidates.isEmpty {
+            apply(cached)
+        }
+
+        guard let synced = await Task.detached(priority: .userInitiated, operation: {
+            guard let iterator = try? await room.members() else {
+                return nil as (candidates: [MentionCandidate], profiles: [(id: String, name: String, avatar: String?)])?
+            }
+            return Self.drainMembers(iterator, ownUserID: ownUserID)
+        }).value else {
+            if members.isEmpty { membersRequested = false }
+            return
+        }
+        apply(synced)
     }
 
     /// - Parameter replyTo: the event this message answers, to send it as a reply.
@@ -1864,6 +1910,20 @@ extension MessageContent {
 }
 
 extension TimelineItemContent {
+    /// Formats both the main-timeline preview and the thread-reply preview in a single pass,
+    /// avoiding a redundant `MessageFormatter.plainText` HTML/mention parse when `threadSender` is set.
+    func previewPair(sender: String?, threadSender: String?,
+                     contactName: (String) -> String? = { _ in nil }) -> (main: String?, inThread: String?) {
+        guard let threadSender, case .msgLike(let content) = self else {
+            return (preview(sender: sender, contactName: contactName), nil)
+        }
+        if case .message(let message) = content.kind, case .emote = message.msgType {
+            return (preview(sender: sender, contactName: contactName), nil)
+        }
+        guard let body = preview(sender: nil, contactName: contactName) else { return (nil, nil) }
+        return (sender.map { "\($0): \(body)" } ?? body, "\(threadSender): \(body)")
+    }
+
     /// One-line description used for room list previews and state events.
     /// `contactName` gives the user's own name for someone, for whoever joined, left or was
     /// invited.

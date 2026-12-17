@@ -61,6 +61,10 @@ extension AccountSession {
     /// back, or for a minute.
     func readElementPreferences() async {
         guard let settings = try? await elementSettings() else { return }
+        applyElementPreferences(from: settings)
+    }
+
+    func applyElementPreferences(from settings: [String: Any]) {
         var read: [ElementPreference: Bool] = [:]
         for setting in ElementPreference.allCases {
             var value = settings[setting.rawValue] as? Bool ?? setting.defaultValue

@@ -27,7 +27,11 @@ let package = Package(
             ],
             path: "Sources/Huddle",
             // Sparkle.framework goes in the app's Frameworks folder (Scripts/build-app.sh).
-            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
+            // Release builds export only `_main`, dropping ~17k unused Rust/Swift dynamic symbols.
+            linkerSettings: [
+                .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"]),
+                .unsafeFlags(["-Xlinker", "-exported_symbol", "-Xlinker", "_main"], .when(configuration: .release)),
+            ]
         ),
         // swift test: what can be checked without a server, the security fixes above all.
         // Tests use temporary folders only: run outside the app, Huddle takes itself for the

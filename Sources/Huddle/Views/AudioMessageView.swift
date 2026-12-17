@@ -218,10 +218,11 @@ struct AudioMessageView: View {
         GeometryReader { geometry in WithPerceptionTracking {
             Canvas { context, size in
                 let split = size.width * CGFloat(min(max(fraction, 0), 1))
-                draw(in: context, size: size, color: Color.primary.opacity(0.26))
+                let shape = waveformPath(in: size)
+                context.fill(shape, with: .color(Color.primary.opacity(0.26)))
                 var played = context
                 played.clip(to: Path(CGRect(x: 0, y: 0, width: split, height: size.height)))
-                draw(in: played, size: size, color: .accentColor)
+                played.fill(shape, with: .color(.accentColor))
 
                 // A plain track gets a handle; a waveform shows the position well enough itself.
                 if audio.waveform.isEmpty, showsKnob {
@@ -244,21 +245,24 @@ struct AudioMessageView: View {
         .frame(width: scrubberWidth, height: audio.waveform.isEmpty ? 16 : isEmbedded ? 18 : 26)
     }
 
-    /// The sound's shape as bars, or a plain rounded track when the sender gave no waveform.
-    private func draw(in context: GraphicsContext, size: CGSize, color: Color) {
+    /// The sound's shape as one combined path of bars (drawn twice: unplayed + clipped played),
+    /// or a plain rounded track when the sender gave no waveform.
+    private func waveformPath(in size: CGSize) -> Path {
         guard !audio.waveform.isEmpty else {
             let track = CGRect(x: 0, y: (size.height - 4) / 2, width: size.width, height: 4)
-            context.fill(Path(roundedRect: track, cornerRadius: 2), with: .color(color))
-            return
+            return Path(roundedRect: track, cornerRadius: 2)
         }
         let step = size.width / CGFloat(audio.waveform.count)
         let width = max(step - 2, 1.5)
+        let corner = CGSize(width: width / 2, height: width / 2)
+        var path = Path()
         for (index, level) in audio.waveform.enumerated() {
             let height = max(3, CGFloat(level) * size.height)
             let bar = CGRect(x: CGFloat(index) * step + (step - width) / 2, y: (size.height - height) / 2,
                              width: width, height: height)
-            context.fill(Path(roundedRect: bar, cornerRadius: width / 2), with: .color(color))
+            path.addRoundedRect(in: bar, cornerSize: corner)
         }
+        return path
     }
 
     private func seek(to fraction: Double) {

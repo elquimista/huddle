@@ -15,6 +15,7 @@ final class OggOpusEncoder {
 
     private let converter: AVAudioConverter
     private let opusFormat: AVAudioFormat
+    private let outputBuffer: AVAudioCompressedBuffer
     private var packets: [Data] = []
     /// Samples given, at 48 kHz.
     private(set) var sampleCount = 0
@@ -30,6 +31,8 @@ final class OggOpusEncoder {
         converter.bitRate = bitRate
         self.converter = converter
         opusFormat = opus
+        outputBuffer = AVAudioCompressedBuffer(format: opus, packetCapacity: 32,
+                                               maximumPacketSize: max(converter.maximumOutputPacketSize, 1500))
     }
 
     /// Takes more sound, in `inputFormat`.
@@ -50,11 +53,11 @@ final class OggOpusEncoder {
     /// Encodes what has been given so far, as far as whole packets go; with `ending`, the rest
     /// too, padded out.
     private func drain(ending: Bool) {
-        let largest = max(converter.maximumOutputPacketSize, 1500)
         while true {
-            let output = AVAudioCompressedBuffer(format: opusFormat, packetCapacity: 32, maximumPacketSize: largest)
+            outputBuffer.packetCount = 0
+            outputBuffer.byteLength = 0
             var error: NSError?
-            let status = converter.convert(to: output, error: &error) { [self] _, inputStatus in
+            let status = converter.convert(to: outputBuffer, error: &error) { [self] _, inputStatus in
                 if let buffer = pending {
                     pending = nil
                     inputStatus.pointee = .haveData
@@ -63,10 +66,10 @@ final class OggOpusEncoder {
                 inputStatus.pointee = ending ? .endOfStream : .noDataNow
                 return nil
             }
-            if let descriptions = output.packetDescriptions {
-                for index in 0..<Int(output.packetCount) {
+            if let descriptions = outputBuffer.packetDescriptions {
+                for index in 0..<Int(outputBuffer.packetCount) {
                     let description = descriptions[index]
-                    packets.append(Data(bytes: output.data.advanced(by: Int(description.mStartOffset)),
+                    packets.append(Data(bytes: outputBuffer.data.advanced(by: Int(description.mStartOffset)),
                                         count: Int(description.mDataByteSize)))
                 }
             }
