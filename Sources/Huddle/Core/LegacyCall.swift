@@ -79,7 +79,7 @@ final class LegacyCall: HuddleCall {
     @PerceptionIgnored let media = CallMedia()
     /// What the caller hears while the other person is rung.
     @PerceptionIgnored private let ringback = Ringback()
-    var page: WKWebView? { media.webView }
+    var page: WKWebView? { isEnded ? nil : media.webView }
     @PerceptionIgnored private let signals = CallSignals()
     @PerceptionIgnored private var offerSDP: String?
     /// The other side's device in the call: the caller's, or the one that answered.
@@ -793,7 +793,13 @@ final class CallMedia: NSObject, WKNavigationDelegate, WKUIDelegate {
     var onCandidate: (([String: Any]) -> Void)?
     var onConnection: ((String) -> Void)?
 
-    private(set) lazy var webView: WKWebView = makeWebView()
+    private var activeWebView: WKWebView?
+    var webView: WKWebView {
+        if let activeWebView { return activeWebView }
+        let view = makeWebView()
+        activeWebView = view
+        return view
+    }
     private var isLoaded = false
     private var loading: [CheckedContinuation<Void, Never>] = []
     private var isClosed = false
@@ -848,13 +854,27 @@ final class CallMedia: NSObject, WKNavigationDelegate, WKUIDelegate {
     func close() {
         guard !isClosed else { return }
         isClosed = true
-        guard isLoaded else { return }
-        webView.evaluateJavaScript("huddle.close()")
+        let waiting = loading
+        loading = []
+        for continuation in waiting { continuation.resume() }
+        guard let view = activeWebView else { return }
+        if isLoaded {
+            view.evaluateJavaScript("huddle.close()")
+        }
+        view.pauseAllMediaPlayback(completionHandler: nil)
+        view.stopLoading()
+        view.configuration.userContentController.removeAllScriptMessageHandlers()
+        view.configuration.userContentController.removeAllUserScripts()
+        view.navigationDelegate = nil
+        view.uiDelegate = nil
+        view.loadHTMLString("", baseURL: nil)
+        activeWebView = nil
     }
 
     private func run(_ body: String, _ arguments: [String: Any] = [:]) async throws -> Any? {
         await load()
-        return try await webView.callAsyncJavaScript(body, arguments: arguments, contentWorld: .page)
+        guard let view = activeWebView, !isClosed else { throw CallSignals.Failure.notConnected }
+        return try await view.callAsyncJavaScript(body, arguments: arguments, contentWorld: .page)
     }
 
     private func load() async {

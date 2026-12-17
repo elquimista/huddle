@@ -71,7 +71,7 @@ struct FileMessageView: View {
                     .foregroundStyle(.red)
             }
         }
-        .task(id: file.media?.source.url()) {
+        .task(id: file.media?.url) {
             // Dev testing: each file shown is saved where HUDDLE_DEV_DOWNLOAD_TO says.
             if let folder = DevHooks.fileDownloadFolder, let source = file.media, sendState == nil {
                 try? await media.download(source, mimetype: file.mimetype,

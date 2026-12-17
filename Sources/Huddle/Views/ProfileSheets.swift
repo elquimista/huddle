@@ -39,11 +39,13 @@ struct ProfileSheet: View {
             HStack(alignment: .center, spacing: 16) {
                 EditableAvatar(canChange: capabilities.canSetPicture, isBusy: false, hasPicture: hasPicture,
                                chooseMessage: "Choose a picture for your profile") { url in
-                    do {
-                        picture = .new(try AvatarImage(contentsOf: url))
-                        failure = nil
-                    } catch {
-                        failure = error.localizedDescription
+                    Task {
+                        do {
+                            picture = .new(try await AvatarImage.load(contentsOf: url))
+                            failure = nil
+                        } catch {
+                            failure = error.localizedDescription
+                        }
                     }
                 } remove: {
                     picture = .removed

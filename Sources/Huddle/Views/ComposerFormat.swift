@@ -393,12 +393,27 @@ final class ComposerFormat {
     /// second space is typed, and no switch of the field's turns it off: this is to undo it.
     static func doubleSpacePeriodInCode(from old: String, to new: String) -> NSRange? {
         let old = old as NSString, new = new as NSString
-        guard new.length == old.length + 1 else { return nil }
-        var index = 0
-        while index < old.length, old.character(at: index) == new.character(at: index) { index += 1 }
-        guard index > 0, index < old.length, old.character(at: index) == 0x20,
-              new.substring(with: NSRange(location: index, length: 2)) == ". ",
-              new.substring(from: index + 2) == old.substring(from: index + 1),
+        guard new.length == old.length + 1, old.length > 0 else { return nil }
+        // Most typing is at the end of the draft: step back from the end first so ordinary
+        // keystrokes bail out in a couple of comparisons without scanning the whole message.
+        var oldEnd = old.length, newEnd = new.length
+        while oldEnd > 0, old.character(at: oldEnd - 1) == new.character(at: newEnd - 1) {
+            oldEnd -= 1
+            newEnd -= 1
+        }
+        if newEnd > 0 {
+            let inserted = new.character(at: newEnd - 1)
+            while oldEnd < old.length, newEnd < new.length, new.character(at: newEnd) == inserted {
+                oldEnd += 1
+                newEnd += 1
+            }
+        }
+        let index = oldEnd
+        guard index > 0, index < old.length, index + 1 < new.length,
+              old.character(at: index) == 0x20,
+              new.character(at: index) == 0x2E,
+              new.character(at: index + 1) == 0x20,
+              old.substring(to: index) == new.substring(to: index),
               isInCode(index, in: new) else { return nil }
         return NSRange(location: index, length: 2)
     }

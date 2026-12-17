@@ -75,10 +75,11 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
 
     /// Each row's height as it last told it, at `width`.
     private var heights: [String: CGFloat] = [:]
-    /// Heights told at another width, kept for guessing until the rows tell them again.
-    private var earlierHeights: [String: CGFloat] = [:]
-    private var earlierWidth: CGFloat = 0
+    /// Heights told at an earlier width, paired with the width each was measured at, kept for
+    /// guessing across multi-step resizes until the rows tell them again.
+    private var earlierHeights: [String: (width: CGFloat, height: CGFloat)] = [:]
     private(set) var width: CGFloat = 0
+    private var isShown = true
 
     /// Following the newest message: it stays at the foot whatever changes.
     var followsNewest = true
@@ -122,7 +123,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     /// so that scrolling within it needs nothing redrawn.
     private var receiptsPage = NSRect.zero
 
-    struct PlacedReceipt: Identifiable {
+    struct PlacedReceipt: Identifiable, Equatable {
         let id: String
         let message: MessageRow
         /// Where its receipts go, in the layer.
@@ -200,27 +201,38 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         let place = currentPlace()
         content = newContent
         environment = newEnvironment
-        let reconfigures = newConfiguration != configuration
+        let visibilityChanged = newEnvironment.isShown != isShown
+        isShown = newEnvironment.isShown
+        let reconfigures = newConfiguration != configuration || visibilityChanged
         configuration = newConfiguration
 
         if !NSEdgeInsetsEqual(insets, scrollView.contentInsets) {
             scrollView.contentInsets = insets
         }
         let newWidth = newWidth > 0 ? newWidth : clip.bounds.width
-        if Self.traces, abs(newWidth - width) > 0.5 { trace("width \(Int(width)) -> \(Int(newWidth)), keeping \(place)") }
-        if newWidth > 0, abs(newWidth - width) > 0.5 {
+        // Hidden kept-drawn rooms hold off re-wrapping through every step of a window drag and
+        // catch up in a single pass as soon as they come back into sight.
+        let measuresNow = newEnvironment.isShown || width == 0
+        if Self.traces, measuresNow, abs(newWidth - width) > 0.5 {
+            trace("width \(Int(width)) -> \(Int(newWidth)), keeping \(place)")
+        }
+        var didReconfigureForWidth = false
+        if measuresNow, newWidth > 0, abs(newWidth - width) > 0.5 {
             // The rows re-wrap: what they said at the old width is a guess at the new one, until
             // each says again. Those already made (in view, and a view's height either side) say
             // it now, so that none is drawn at a guess.
             if width > 0 {
-                earlierHeights.merge(heights) { new, _ in new }
-                earlierWidth = width
+                let oldWidth = width
+                for (id, height) in heights {
+                    earlierHeights[id] = (oldWidth, height)
+                }
             }
             heights = [:]
             width = newWidth
             column.width = newWidth
             table.frame.size.width = newWidth
             reconfigureAll()
+            didReconfigureForWidth = true
             measureRowsMade()
             noteAllHeights()
         }
@@ -250,7 +262,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
             items = newItems
             for index in items.indices where old[index] != items[index] { configureRow(at: index) }
         }
-        if reconfigures { reconfigureAll() }
+        if reconfigures, !didReconfigureForWidth { reconfigureAll() }
         orderRowViews()
         restore(place)
         refreshReceipts(force: true)
@@ -272,10 +284,10 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
 
     private func height(of item: ConversationItem) -> CGFloat {
         if let height = heights[item.id] { return height }
-        if let earlier = earlierHeights[item.id], earlierWidth > 0 {
+        if let earlier = earlierHeights[item.id], earlier.width > 0, width > 0 {
             // Text re-wraps about in proportion; pictures and the rest keep their height.
-            guard case .row(let row) = item, row.isMessage else { return earlier }
-            return max(24, (earlier * min(2, earlierWidth / width)).rounded())
+            guard case .row(let row) = item, row.isMessage else { return earlier.height }
+            return max(24, (earlier.height * min(2, earlier.width / width)).rounded())
         }
         return estimate(item, width)
     }
@@ -644,8 +656,9 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
             }
             trace("receipts \(placed.count) placed, read: \(read.suffix(3))")
         }
-        receiptsHost.hitFrames = placed.map(\.frame)
-        receiptsLayout.placed = placed
+        let hitFrames = placed.map(\.frame)
+        if receiptsHost.hitFrames != hitFrames { receiptsHost.hitFrames = hitFrames }
+        if receiptsLayout.placed != placed { receiptsLayout.placed = placed }
         receiptsHost.layer?.zPosition = CGFloat(items.count + 1)
     }
 
@@ -758,6 +771,7 @@ struct HostedEnvironment<Content: View>: View {
     var body: some View {
         content()
             .environment(\.accountSession, environment.accountSession)
+            .environment(\.isShown, environment.isShown)
             .environment(\.timelineWidth, environment.timelineWidth)
             .environment(\.nameColorRoom, environment.nameColorRoom)
             .environment(\.codeBlockPreferences, environment.codeBlockPreferences)
@@ -871,6 +885,11 @@ final class ConversationRowView: NSTableRowView {
             placeHost()
         } else {
             host.removeFromSuperview()
+            // Drop the hosted view's content when the row leaves the table for the reuse pool so
+            // media players, GIF timers and tasks inside it tear down immediately.
+            itemID = nil
+            cell?.id = ""
+            cell?.view = AnyView(EmptyView())
         }
     }
 

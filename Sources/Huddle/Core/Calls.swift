@@ -308,6 +308,25 @@ final class CallSession {
         }
     }
 
+    private func tearDown() {
+        participantsHandle?.cancel()
+        participantsHandle = nil
+        for task in tasks { task.cancel() }
+        tasks = []
+        driver = nil
+        if let webView {
+            webView.pauseAllMediaPlayback(completionHandler: nil)
+            webView.stopLoading()
+            webView.configuration.userContentController.removeAllScriptMessageHandlers()
+            webView.configuration.userContentController.removeAllUserScripts()
+            webView.navigationDelegate = nil
+            webView.uiDelegate = nil
+            webView.loadHTMLString("", baseURL: nil)
+        }
+        webView = nil
+        page = nil
+    }
+
     private func end() {
         guard !hasEnded else { return }
         // FaceTime's chime once someone had been in it with you, or you stopped it yourself (or
@@ -317,19 +336,13 @@ final class CallSession {
             (isRinging && !anyoneCame && !hungUpHere ? CallSound.busy : .ended).play()
         }
         hasEnded = true
-        participantsHandle?.cancel()
-        participantsHandle = nil
-        for task in tasks { task.cancel() }
-        tasks = []
-        driver = nil
-        webView?.stopLoading()
-        webView?.loadHTMLString("", baseURL: nil)
-        page = nil
+        tearDown()
         onEnded?()
     }
 
     private func fail(_ message: String) {
         failure = message
+        tearDown()
     }
 
     /// The room's call has someone more or fewer in it. Once this device has joined: whether

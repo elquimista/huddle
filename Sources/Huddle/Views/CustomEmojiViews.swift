@@ -48,7 +48,7 @@ final class CustomEmojiImages {
                 if picture.isMoving { animations[source] = EmojiAnimation(picture) }
                 images[source] = first
                 if picture.isMoving { startClock() }
-            } else {
+            } else if !Task.isCancelled {
                 failed.insert(source)
             }
         }
@@ -287,13 +287,15 @@ struct CustomEmojiText: View {
     let sources: [String]
     /// The text, given whether those that move are drawn over it.
     let text: (_ movingDrawnOver: Bool) -> Text
+    @Environment(\.isShown) private var isShown
     @Environment(\.playsAnimatedImages) private var playsAnimatedImages
 
     var body: some View { WithPerceptionTracking {
         if #available(macOS 15, *), !sources.isEmpty {
-            let shown = text(playsAnimatedImages)
+            let plays = isShown && playsAnimatedImages
+            let shown = text(plays)
             shown.overlay {
-                EmojiOverText(text: shown, sources: sources, plays: playsAnimatedImages)
+                EmojiOverText(text: shown, sources: sources, plays: plays)
             }
         } else {
             text(false)
@@ -311,19 +313,20 @@ private struct EmojiOverText: View {
     @State private var places = EmojiPlaces()
 
     var body: some View { WithPerceptionTracking {
+        let frames = plays ? CustomEmojiImages.shared.frames(for: sources) : [:]
+        let moving = plays ? sources.filter(CustomEmojiImages.shared.moves) : []
         text
-            .textRenderer(EmojiFrameRenderer(frames: plays ? CustomEmojiImages.shared.frames(for: sources) : [:],
-                                             places: places))
+            .textRenderer(EmojiFrameRenderer(frames: frames, places: places))
             .textSelection(.disabled)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .overlay { EmojiNames(places: places) }
-            .task(id: sources) {
-                guard plays else { return }
-                CustomEmojiImages.shared.play(sources)
-                // Shown until the task is cancelled: gone from the screen, or showing others.
+            .task(id: moving) {
+                guard !moving.isEmpty else { return }
+                CustomEmojiImages.shared.play(moving)
+                // Shown until the task is cancelled: gone from the screen, hidden in a kept room, or showing others.
                 while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
-                CustomEmojiImages.shared.pause(sources)
+                CustomEmojiImages.shared.pause(moving)
             }
     } }
 }
@@ -440,13 +443,14 @@ struct EmoticonImage: View {
     /// What loads it, if not the one the view is given.
     var media: MediaLoader?
     @Environment(\.mediaLoader) private var environmentMedia
+    @Environment(\.isShown) private var isShown
     @Environment(\.playsAnimatedImages) private var playsAnimatedImages
 
     var body: some View { WithPerceptionTracking {
         Group {
             if let picture = CustomEmojiImages.shared.images[url] {
                 if CustomEmojiImages.shared.moves(url) {
-                    EmojiLayer(source: url, plays: playsAnimatedImages)
+                    EmojiLayer(source: url, plays: isShown && playsAnimatedImages)
                 } else {
                     Image(decorative: picture, scale: 1)
                         .resizable()

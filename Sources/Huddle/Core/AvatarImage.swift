@@ -5,19 +5,35 @@ import UniformTypeIdentifiers
 
 /// A picture made ready to be a room's or a person's: the middle square of it, scaled to 512
 /// pixels across (or less, if smaller), as JPEG, or PNG if it has see-through parts.
-struct AvatarImage {
+struct AvatarImage: @unchecked Sendable {
     let data: Data
     let mimeType: String
     let info: ImageInfo
     /// For showing before it's uploaded.
     let preview: NSImage
 
+    static func load(contentsOf url: URL) async throws -> AvatarImage {
+        try await Task.detached(priority: .userInitiated) {
+            try AvatarImage(contentsOf: url)
+        }.value
+    }
+
     init(contentsOf url: URL) throws {
-        let file = try Data(contentsOf: url)
-        guard let source = CGImageSourceCreateWithData(file as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+            throw AvatarImageError.unreadable
+        }
+        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = properties[kCGImagePropertyPixelWidth] as? Int,
+           let height = properties[kCGImagePropertyPixelHeight] as? Int {
+            let (pixels, overflow) = width.multipliedReportingOverflow(by: height)
+            if overflow || pixels > MediaLoader.largestShownPixels {
+                throw AvatarImageError.tooLarge
+            }
+        }
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true,
                   kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceShouldCacheImmediately: true,
                   kCGImageSourceThumbnailMaxPixelSize: 1024,
               ] as CFDictionary),
               let square = Self.squared(image, side: 512) else {
@@ -56,10 +72,12 @@ struct AvatarImage {
 
 enum AvatarImageError: LocalizedError {
     case unreadable
+    case tooLarge
 
     var errorDescription: String? {
         switch self {
         case .unreadable: "That picture couldn’t be read. Try a JPEG, PNG or HEIC image."
+        case .tooLarge: "That picture is too large to open. Try a smaller image."
         }
     }
 }

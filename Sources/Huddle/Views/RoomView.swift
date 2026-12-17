@@ -45,7 +45,7 @@ struct RoomView: View {
     }
 
     private var summary: RoomSummary? {
-        account.rooms.first { $0.id == roomID }
+        account.summary(of: roomID)
     }
 
     var body: some View { WithPerceptionTracking {

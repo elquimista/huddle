@@ -331,20 +331,56 @@ enum ImagePasteboard {
         return [.data(data, name: "Pasted image.\(fileExtension)")]
     }
 
-    /// Puts a picture on the general pasteboard, as other apps expect to find one. One too large
-    /// for Huddle to show goes as the file is, in its own format, as putting it there as an image
-    /// would decode it whole (MediaLoader.largestShownPixels).
+    /// Puts a picture on the general pasteboard, as other apps expect to find one. Its own
+    /// compressed bytes go straight on without decoding; PNG and TIFF are promised lazily so
+    /// copying a large photo doesn't stall the main thread transcoding it upfront, and one too
+    /// large for Huddle to show is never decoded at all (MediaLoader.largestShownPixels).
     @MainActor
     static func copy(_ data: Data) {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let type = CGImageSourceGetType(source) as String? else { return }
+        NSPasteboard.general.clearContents()
+        let native = NSPasteboard.PasteboardType(type)
         if MediaLoader.excessPixels(in: data, limit: MediaLoader.largestShownPixels) != nil {
-            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  let type = CGImageSourceGetType(source) as String? else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setData(data, forType: NSPasteboard.PasteboardType(type))
+            NSPasteboard.general.setData(data, forType: native)
             return
         }
-        guard let image = NSImage(data: data) else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects([image])
+        let item = NSPasteboardItem()
+        item.setData(data, forType: native)
+        var lazyTypes: [NSPasteboard.PasteboardType] = []
+        if native != .png { lazyTypes.append(.png) }
+        if native != .tiff { lazyTypes.append(.tiff) }
+        if !lazyTypes.isEmpty {
+            let provider = LazyImagePasteboardProvider(data: data)
+            Self.activeProvider = provider
+            item.setDataProvider(provider, forTypes: lazyTypes)
+        }
+        NSPasteboard.general.writeObjects([item])
+    }
+
+    /// Kept alive while its item is on the pasteboard (`NSPasteboardItem` holds a weak reference
+    /// to its data provider).
+    @MainActor private static var activeProvider: LazyImagePasteboardProvider?
+}
+
+private final class LazyImagePasteboardProvider: NSObject, NSPasteboardItemDataProvider {
+    private let data: Data
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+                    provideDataForType type: NSPasteboard.PasteboardType) {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return }
+        if type == .png, let png = ImagePreparer.encode(image, as: .png, quality: 1) {
+            item.setData(png, forType: .png)
+        } else if type == .tiff {
+            let nsImage = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+            if let tiff = nsImage.tiffRepresentation {
+                item.setData(tiff, forType: .tiff)
+            }
+        }
     }
 }

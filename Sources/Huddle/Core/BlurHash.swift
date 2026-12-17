@@ -11,6 +11,7 @@ enum BlurHash {
 
     /// The blur a hash stands for, as a small image to be scaled up. Nil if the hash is malformed.
     static func image(from hash: String, width: Int = 32, height: Int = 32) -> CGImage? {
+        guard width > 0, height > 0 else { return nil }
         let characters = Array(hash)
         guard characters.count >= 6, let sizeFlag = decode(characters[0..<1]),
               let quantisedMaximum = decode(characters[1..<2]) else { return nil }
@@ -20,6 +21,7 @@ enum BlurHash {
         let maximum = Float(quantisedMaximum + 1) / 166
 
         var colours: [(Float, Float, Float)] = []
+        colours.reserveCapacity(componentsX * componentsY)
         for index in 0..<componentsX * componentsY {
             if index == 0 {
                 guard let value = decode(characters[2..<6]) else { return nil }
@@ -31,23 +33,81 @@ enum BlurHash {
             }
         }
 
-        var pixels = [UInt8](repeating: 255, count: width * height * 4)
-        for y in 0..<height {
-            for x in 0..<width {
-                var (r, g, b): (Float, Float, Float) = (0, 0, 0)
-                for j in 0..<componentsY {
-                    for i in 0..<componentsX {
-                        let basis = cos(.pi * Float(x) * Float(i) / Float(width)) * cos(.pi * Float(y) * Float(j) / Float(height))
-                        let colour = colours[i + j * componentsX]
-                        r += colour.0 * basis
-                        g += colour.1 * basis
-                        b += colour.2 * basis
+        // Separable 2-pass transform: sum along x once for each (x, j), then combine along y.
+        let cosX = (0..<width * componentsX).map { index in
+            cos(.pi * Float(index / componentsX) * Float(index % componentsX) / Float(width))
+        }
+        let cosY = (0..<height * componentsY).map { index in
+            cos(.pi * Float(index / componentsY) * Float(index % componentsY) / Float(height))
+        }
+
+        var horizontal = [(Float, Float, Float)](repeating: (0, 0, 0), count: width * componentsY)
+        horizontal.withUnsafeMutableBufferPointer { hBuf in
+            cosX.withUnsafeBufferPointer { cxBuf in
+                colours.withUnsafeBufferPointer { cBuf in
+                    var x = 0
+                    while x < width {
+                        let xBase = x * componentsX
+                        let hRow = x * componentsY
+                        var j = 0
+                        while j < componentsY {
+                            let colourRow = j * componentsX
+                            var (r, g, b): (Float, Float, Float) = (0, 0, 0)
+                            var i = 0
+                            while i < componentsX {
+                                let cx = cxBuf[xBase + i]
+                                let colour = cBuf[colourRow + i]
+                                r += colour.0 * cx
+                                g += colour.1 * cx
+                                b += colour.2 * cx
+                                i += 1
+                            }
+                            hBuf[hRow + j] = (r, g, b)
+                            j += 1
+                        }
+                        x += 1
                     }
                 }
-                let offset = (y * width + x) * 4
-                pixels[offset] = UInt8(sRGB(r))
-                pixels[offset + 1] = UInt8(sRGB(g))
-                pixels[offset + 2] = UInt8(sRGB(b))
+            }
+        }
+
+        var pixels = [UInt8](repeating: 255, count: width * height * 4)
+        pixels.withUnsafeMutableBufferPointer { pBuf in
+            horizontal.withUnsafeBufferPointer { hBuf in
+                cosY.withUnsafeBufferPointer { cyBuf in
+                    sRGBTable.withUnsafeBufferPointer { lut in
+                        @inline(__always) func toByte(_ value: Float) -> UInt8 {
+                            if value <= 0 { return 0 }
+                            if value >= 1 { return 255 }
+                            return lut[Int(value * 4095 + 0.5)]
+                        }
+                        var y = 0
+                        while y < height {
+                            let yBase = y * componentsY
+                            let rowPixels = y * width * 4
+                            var x = 0
+                            while x < width {
+                                let hRow = x * componentsY
+                                var (r, g, b): (Float, Float, Float) = (0, 0, 0)
+                                var j = 0
+                                while j < componentsY {
+                                    let cy = cyBuf[yBase + j]
+                                    let stripe = hBuf[hRow + j]
+                                    r += stripe.0 * cy
+                                    g += stripe.1 * cy
+                                    b += stripe.2 * cy
+                                    j += 1
+                                }
+                                let offset = rowPixels + x * 4
+                                pBuf[offset] = toByte(r)
+                                pBuf[offset + 1] = toByte(g)
+                                pBuf[offset + 2] = toByte(b)
+                                x += 1
+                            }
+                            y += 1
+                        }
+                    }
+                }
             }
         }
         guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
@@ -70,17 +130,37 @@ enum BlurHash {
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
 
+        let cosX = (0..<componentsX * width).map { index in
+            cos(.pi * Float(index / width) * Float(index % width) / Float(width))
+        }
+        let cosY = (0..<componentsY * height).map { index in
+            cos(.pi * Float(index / height) * Float(index % height) / Float(height))
+        }
+        var linearPixels = [(Float, Float, Float)]()
+        linearPixels.reserveCapacity(width * height)
+        for index in 0..<width * height {
+            let offset = index * 4
+            linearPixels.append((linear(Int(pixels[offset])),
+                                 linear(Int(pixels[offset + 1])),
+                                 linear(Int(pixels[offset + 2]))))
+        }
+
         var factors: [(Float, Float, Float)] = []
+        factors.reserveCapacity(componentsX * componentsY)
         for j in 0..<componentsY {
+            let yBase = j * height
             for i in 0..<componentsX {
+                let xBase = i * width
                 var (r, g, b): (Float, Float, Float) = (0, 0, 0)
                 for y in 0..<height {
+                    let cy = cosY[yBase + y]
+                    let pixelRow = y * width
                     for x in 0..<width {
-                        let basis = cos(.pi * Float(i) * Float(x) / Float(width)) * cos(.pi * Float(j) * Float(y) / Float(height))
-                        let offset = (y * width + x) * 4
-                        r += basis * linear(Int(pixels[offset]))
-                        g += basis * linear(Int(pixels[offset + 1]))
-                        b += basis * linear(Int(pixels[offset + 2]))
+                        let basis = cosX[xBase + x] * cy
+                        let pixel = linearPixels[pixelRow + x]
+                        r += basis * pixel.0
+                        g += basis * pixel.1
+                        b += basis * pixel.2
                     }
                 }
                 let scale = (i == 0 && j == 0 ? 1 : 2) / Float(width * height)
@@ -133,10 +213,24 @@ enum BlurHash {
         return result
     }
 
-    /// A stored colour value (0…255) as an amount of light (0…1).
-    private static func linear(_ value: Int) -> Float {
+    private static let linearTable: [Float] = (0..<256).map { value in
         let v = Float(value) / 255
         return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+    }
+
+    /// A stored colour value (0…255) as an amount of light (0…1).
+    private static func linear(_ value: Int) -> Float {
+        linearTable[max(0, min(255, value))]
+    }
+
+    private static let sRGBTable: [UInt8] = (0..<4096).map { index in
+        UInt8(sRGB(Float(index) / 4095))
+    }
+
+    private static func sRGBByte(_ value: Float) -> UInt8 {
+        if value <= 0 { return 0 }
+        if value >= 1 { return 255 }
+        return sRGBTable[Int(value * 4095 + 0.5)]
     }
 
     /// An amount of light as a stored colour value.
