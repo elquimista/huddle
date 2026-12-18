@@ -217,6 +217,11 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         environment = newEnvironment
         let visibilityChanged = newEnvironment.isShown != isShown
         isShown = newEnvironment.isShown
+        // Hide the AppKit scroll view while out of sight so NSToolTipManager ignores hidden rooms'
+        // and hidden accounts' message tooltips stacked at the same window coordinates.
+        if scrollView.isHidden != !isShown {
+            scrollView.isHidden = !isShown
+        }
         let reconfigures = newConfiguration != configuration || visibilityChanged
         configuration = newConfiguration
 
