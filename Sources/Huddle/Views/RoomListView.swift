@@ -425,6 +425,7 @@ private struct SpaceRoomList: View, Equatable {
                 // Under the search field, as Element's room list has its filters: a row of the
                 // list's own, which can't be chosen, rather than over it.
                 RoomListFilters(account: account, filter: $filter, sort: $sort)
+                    .background(RoomListScrollViewProbe(hover: hover))
                 ForEach(sections) { section in WithPerceptionTracking {
                     RoomListSection(account: account, section: section, actions: actions)
                 } }
@@ -844,7 +845,12 @@ private struct RoomRow: View {
         // around instead.) The whole row its shape, or the help shows only over what's drawn
         // in it, its name and badges, not the space between.
         .contentShape(Rectangle())
-        .help(typing ?? draft.map { ($0.inThread ? "Draft in thread: " : "Draft: ") + $0.text } ?? preview)
+        .help(compactHelp)
+    }
+
+    private var compactHelp: String {
+        let text = typing ?? draft.map { ($0.inThread ? "Draft in thread: " : "Draft: ") + $0.text } ?? preview
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : text
     }
 
     /// Accept and Decline, on an invitation's row, as Element X has them: in place of its

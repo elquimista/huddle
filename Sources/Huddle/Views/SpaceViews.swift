@@ -37,6 +37,7 @@ struct SpaceRail: View {
 /// A plain plus, with a light background while pointed at.
 private struct NewSpaceButton: View {
     let action: () -> Void
+    @Environment(\.isShown) private var isShown
     @State private var isHovering = false
 
     var body: some View { WithPerceptionTracking {
@@ -53,7 +54,7 @@ private struct NewSpaceButton: View {
         }
         .buttonStyle(.plain)
         .onHoverInFrontWindow { isHovering = $0 }
-        .help("New space")
+        .help(isShown ? "New space" : "")
         .accessibilityLabel("New Space")
     } }
 }
@@ -61,6 +62,7 @@ private struct NewSpaceButton: View {
 private struct RailSpaceButton: View {
     let account: AccountSession
     let kind: Kind
+    @Environment(\.isShown) private var isShown
 
     enum Kind: Equatable {
         case home
@@ -115,6 +117,7 @@ private struct RailSpaceButton: View {
                  shortcut: shortcut,
                  media: account.media,
                  isSelected: isSelected,
+                 isShown: isShown,
                  attention: badge.map {
                      RailIcon.Attention(count: $0.count, urgent: $0.urgent, hasUnread: $0.hasUnread, reminders: $0.reminders)
                  },
@@ -186,6 +189,7 @@ private struct RailIcon: View, Equatable {
     let shortcut: String?
     let media: MediaLoader
     let isSelected: Bool
+    let isShown: Bool
     /// Its rooms' unread state; nil for an invitation.
     let attention: Attention?
     /// Whether the account may add rooms to the space.
@@ -194,7 +198,8 @@ private struct RailIcon: View, Equatable {
     let actions: Actions
 
     static func == (lhs: RailIcon, rhs: RailIcon) -> Bool {
-        lhs.kind == rhs.kind && lhs.shortcut == rhs.shortcut && lhs.media === rhs.media && lhs.isSelected == rhs.isSelected
+        lhs.kind == rhs.kind && lhs.shortcut == rhs.shortcut && lhs.media === rhs.media
+            && lhs.isSelected == rhs.isSelected && lhs.isShown == rhs.isShown
             && lhs.attention == rhs.attention && lhs.canEdit == rhs.canEdit && lhs.hasUnreadRooms == rhs.hasUnreadRooms
     }
 
@@ -237,7 +242,7 @@ private struct RailIcon: View, Equatable {
             .onAppear { if DevHooks.hoveredNames.contains(name) { isHovering = true } }
             .padding(RailBadge.overhang)
             .onTapGesture(perform: actions.select)
-            .help(help)
+            .help(isShown ? help : "")
             .contextMenu { WithPerceptionTracking { menu } }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(accessibilityLabel)
@@ -342,6 +347,7 @@ private struct RailIcon: View, Equatable {
 struct SpaceListHeader: View {
     let account: AccountSession
     let spaceID: String
+    @Environment(\.isShown) private var isShown
     @State private var isHovering = false
 
     private var space: SpaceRoom? { account.spaces.first { $0.roomId == spaceID } }
@@ -371,7 +377,7 @@ struct SpaceListHeader: View {
             }
             .buttonStyle(.plain)
             .onHoverInFrontWindow { isHovering = $0 }
-            .help("Browse every room in this space")
+            .help(isShown ? "Browse every room in this space" : "")
             .accessibilityHint("Shows every room in this space, including ones you haven’t joined")
             Menu { WithPerceptionTracking {
                 Button("Browse Rooms") { account.browse(space: spaceID) }
@@ -395,7 +401,7 @@ struct SpaceListHeader: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("More for this space")
+            .help(isShown ? "More for this space" : "")
             .accessibilityLabel("More for \(account.spaceName(spaceID))")
         }
         .padding(.leading, 10)
