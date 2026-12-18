@@ -24,10 +24,10 @@
     <li><strong>Sign in</strong> with your Matrix account. Add more accounts any time from the Account menu.</li>
   </ol>
   {{^notarized}}
-  <div class="notice"><div><strong>The first time you open it,</strong> macOS may say it can’t check Huddle, because Huddle isn’t notarized by Apple yet. Open <strong>System Settings ▸ Privacy &amp; Security</strong>, click <strong>Open Anyway</strong> beside Huddle, and confirm. You only need to do this once: updates install without asking again.</div></div>
+  <div class="notice"><div><strong>The first time you open it,</strong> macOS may say it can’t check Huddle, because Huddle isn’t notarized by Apple yet. Open <strong>{{dl_settings_path}}</strong>, click <strong>Open Anyway</strong> beside Huddle, and confirm. You only need to do this once: updates install without asking again.</div></div>
   {{/notarized}}
 
-  <p class="back"><a href="{{root}}releases/">What’s new in {{dl_version}}</a><a href="{{root}}">Back to Huddle</a></p>
+  <p class="back"><a href="{{root}}releases/{{dl_notes_anchor}}">What’s new in {{dl_version}}</a><a href="{{root}}">Back to Huddle</a></p>
 </main>
 
 {{> footer}}

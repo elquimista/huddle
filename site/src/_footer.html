@@ -18,7 +18,7 @@
         <h2>Download</h2>
         <ul>
           <li><a href="{{root}}download/">Huddle {{version}}</a></li>
-          {{#older}}<li><a href="{{root}}{{older_path}}">For {{older_macos}}</a></li>{{/older}}
+          {{#older}}{{footer_older_links_html}}{{/older}}
           <li><a href="{{releases_url}}">Every release</a></li>
         </ul>
       </div>

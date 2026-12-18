@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""Builds Huddle's website, with the newest release's version and download written in.
+"""Builds Huddle's website, with the newest releases' versions and downloads written in.
 
   site/build.py [--appcast <appcast.xml>] [--out <folder>]
 
-The version comes from the appcast the app itself checks for updates (appcast.xml in the releases
+The versions come from the appcast the app itself checks for updates (appcast.xml in the releases
 repository, read through GitHub's API so a release published a moment ago is already there), or
 from a local copy with --appcast. Of its releases, the site offers:
 
   - the newest one for current Macs: not in the beta channel, and with no maximumSystemVersion (the
-    macOS 13 line's releases have one, 13.99, and are made after main's, so the appcast's first item
-    is no guide);
-  - and, for older Macs, the newest release that has a maximumSystemVersion.
+    macOS 13 and macOS 12 lines' releases have one, 13.99 and 12.99, and are made after main's, so
+    the appcast's first item is no guide);
+  - and, for each older macOS line (grouped by minimumSystemVersion major, newest macOS first — e.g.
+    macOS 13 Ventura, then macOS 12 Monterey), its newest stable release and recent history.
 
 Every file in site/src is copied to the output folder (build/site by default). Text files have their
 {{name}} placeholders filled in, HTML-escaped (a name ending in _html is put in as it is), and
@@ -34,11 +35,14 @@ import sys
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
+from collections import defaultdict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 TEXT_FILES = (".html", ".css", ".txt", ".xml", ".json", ".webmanifest")
 MACOS_NAMES = {11: "Big Sur", 12: "Monterey", 13: "Ventura", 14: "Sonoma", 15: "Sequoia", 26: "Tahoe"}
+EXPANDED_CURRENT_RELEASES = 6
+OLDER_LINE_HISTORY_LIMIT = 6
 
 
 def fail(message):
@@ -102,16 +106,23 @@ class Release:
 
 
 def pick_releases(appcast, repo):
-    """The stable releases for current Macs and for older ones, each newest first."""
+    """The stable releases for current Macs, and each older macOS line (newest macOS first)."""
     items = ET.fromstring(appcast).find("channel").findall("item")
     releases = [Release(item, repo) for item in items]
     stable = [r for r in releases if r.valid and not r.channel]
     current = [r for r in stable if r.maximum is None or r.maximum[0] >= 14]
-    older = [r for r in stable if r.maximum is not None and r.maximum[0] < 14]
+    older_by_major = defaultdict(list)
+    for r in stable:
+        if r.maximum is not None and r.maximum[0] < 14:
+            older_by_major[r.minimum[0]].append(r)
     if not current:
         fail("the appcast has no stable release for current macOS")
     newest_first = lambda found: sorted(found, key=lambda r: r.build, reverse=True)
-    return newest_first(current), newest_first(older)
+    older_lines = [
+        (major, newest_first(group))
+        for major, group in sorted(older_by_major.items(), key=lambda pair: pair[0], reverse=True)
+    ]
+    return newest_first(current), older_lines
 
 
 def read_titles(repo):
@@ -175,9 +186,17 @@ def notes_html(notes):
 
 
 def macos(version):
-    major = version[0]
+    major = version[0] if isinstance(version, tuple) else version
     name = MACOS_NAMES.get(major)
     return f"macOS {major} {name}" if name else f"macOS {major}"
+
+
+def format_date(date):
+    return f"{date:%B} {date.day}, {date.year}" if date else ""
+
+
+def format_short_date(date):
+    return f"{date:%b} {date.day}" if date else ""
 
 
 def release_values(prefix, release):
@@ -187,7 +206,7 @@ def release_values(prefix, release):
         f"{prefix}url": release.url,
         f"{prefix}release_page": release.release_page,
         f"{prefix}size": f"{round(release.length / 1_000_000)}\u00a0MB",
-        f"{prefix}date": f"{release.date:%B} {release.date.day}, {release.date.year}" if release.date else "",
+        f"{prefix}date": format_date(release.date),
         f"{prefix}date_iso": f"{release.date:%Y-%m-%d}" if release.date else "",
         f"{prefix}macos": macos(release.minimum),
         f"{prefix}macos_major": str(major),
@@ -195,27 +214,204 @@ def release_values(prefix, release):
     }
 
 
-def release_history_html(releases, titles, limit=None):
-    """The release notes page's list: each release with its date, title, notes and links."""
+def unique_anchor(version, seen, fallback_prefix=None):
+    base = "v" + version.replace(".", "-")
+    anchor = base
+    if anchor in seen and fallback_prefix:
+        anchor = f"{fallback_prefix}-{base}"
+    suffix = 2
+    while anchor in seen:
+        anchor = f"{base}-{suffix}"
+        suffix += 1
+    seen.add(anchor)
+    return anchor
+
+
+def render_release_article(release, anchor, titles):
+    date = format_date(release.date)
+    iso = f"{release.date:%Y-%m-%d}" if release.date else ""
+    heading = subtitle(titles.get(release.tag, ""))
+    notes = notes_html(release.notes) or "<p>Fixes and improvements.</p>"
+    return (
+        f'<article class="release" id="{anchor}">'
+        f'<div class="release-meta"><h3><a href="#{anchor}">{html.escape(release.version)}</a></h3>'
+        f'<p><time datetime="{iso}">{html.escape(date)}</time></p></div>'
+        f'<div class="release-body">'
+        + (f'<p class="release-title">{html.escape(heading)}</p>' if heading else "")
+        + f'<div class="notes">{notes}</div>'
+        f'<p class="release-links"><a href="{html.escape(release.release_page)}">On GitHub</a>'
+        f'<a href="{html.escape(release.url)}">Download {html.escape(release.version)}'
+        f' ({round(release.length / 1_000_000)}\u00a0MB)</a></p>'
+        f'</div></article>'
+    )
+
+
+def render_release_compact(release, anchor, titles):
+    """A scannable, one-line expandable release row so long histories stay easy to browse."""
+    date = format_date(release.date)
+    iso = f"{release.date:%Y-%m-%d}" if release.date else ""
+    heading = subtitle(titles.get(release.tag, ""))
+    notes = notes_html(release.notes) or "<p>Fixes and improvements.</p>"
+    summary_title = f'<span class="release-compact-title">{html.escape(heading)}</span>' if heading else ""
+    return (
+        f'<details class="release-compact" id="{anchor}">'
+        f'<summary>'
+        f'<span class="release-compact-ver">{html.escape(release.version)}</span>'
+        f'{summary_title}'
+        f'<time class="release-compact-date" datetime="{iso}">{html.escape(date)}</time>'
+        f'</summary>'
+        f'<div class="release-compact-body">'
+        f'<div class="notes">{notes}</div>'
+        f'<p class="release-links"><a href="#{anchor}">Link</a>'
+        f'<a href="{html.escape(release.release_page)}">On GitHub</a>'
+        f'<a href="{html.escape(release.url)}">Download {html.escape(release.version)}'
+        f' ({round(release.length / 1_000_000)}\u00a0MB)</a></p>'
+        f'</div></details>'
+    )
+
+
+def build_releases_page_parts(currents, older_lines, titles, releases_url):
+    """Builds the chips, sticky TOC, expanded current releases, compact earlier releases,
+    and per-macOS older-line sections for site/src/releases/index.html."""
+    seen_anchors = set()
+    current_latest = currents[0]
+
+    # Assign unique anchors up front so TOC and body match 1-to-1.
+    current_entries = [(r, unique_anchor(r.version, seen_anchors)) for r in currents]
+    older_entries = []
+    for major, line_releases in older_lines:
+        shown = line_releases[:OLDER_LINE_HISTORY_LIMIT]
+        entries = [(r, unique_anchor(r.version, seen_anchors, fallback_prefix=f"macos-{major}")) for r in shown]
+        older_entries.append((major, line_releases, entries))
+
+    # 1. Hero quick-jump chips
+    chips = [f'<a href="#current">{html.escape(macos(current_latest.minimum))}+ ({html.escape(current_latest.version)})</a>']
+    for major, line_releases, _ in older_entries:
+        newest = line_releases[0]
+        chips.append(f'<a href="#macos-{major}">{html.escape(macos(major))} ({html.escape(newest.version)})</a>')
+    if len(current_entries) > EXPANDED_CURRENT_RELEASES:
+        chips.append('<a href="#earlier">Earlier versions</a>')
+    chips_html = "\n      ".join(chips)
+
+    # 2. Main current-line section (first N expanded, rest compact <details>)
+    recent = current_entries[:EXPANDED_CURRENT_RELEASES]
+    earlier = current_entries[EXPANDED_CURRENT_RELEASES:]
+    current_parts = [render_release_article(r, anchor, titles) for r, anchor in recent]
+    if earlier:
+        count = len(earlier)
+        label = "1 earlier release" if count == 1 else f"{count} earlier releases"
+        compact_rows = "\n".join(render_release_compact(r, anchor, titles) for r, anchor in earlier)
+        current_parts.append(
+            f'<div class="earlier-releases" id="earlier">'
+            f'<div class="earlier-head"><h3>Earlier versions</h3>'
+            f'<p>{label} — select any version to expand its notes.</p></div>'
+            f'<div class="release-compact-list">{compact_rows}</div>'
+            f'</div>'
+        )
+    current_history_html = "\n".join(current_parts)
+
+    # 3. Older macOS lines (each with its own section, Download CTA, newest expanded + prior compact)
+    older_sections = []
+    for major, line_releases, entries in older_entries:
+        newest = line_releases[0]
+        path = f"download/macos-{major}/"
+        first_html = render_release_article(entries[0][0], entries[0][1], titles)
+        rest_html = ""
+        if len(entries) > 1:
+            rows = "\n".join(render_release_compact(r, anchor, titles) for r, anchor in entries[1:])
+            rest_html = f'<div class="release-compact-list">{rows}</div>'
+        older_sections.append(
+            f'<section class="older-line" id="macos-{major}" aria-labelledby="older-title-{major}">'
+            f'<div class="older-line-head">'
+            f'<div><p class="eyebrow eyebrow-accent">{html.escape(macos(major))}</p>'
+            f'<h2 id="older-title-{major}">Huddle for {html.escape(macos(major))}.</h2>'
+            f'<p class="older-line-copy">A version of Huddle for Macs that can’t run {html.escape(macos(current_latest.minimum))}, updated alongside the main line.</p></div>'
+            f'<a class="button" href="../{path}">Download {html.escape(newest.version)}</a>'
+            f'</div>'
+            f'{first_html}'
+            f'{rest_html}'
+            f'<p class="release-links"><a href="{html.escape(releases_url)}">All {html.escape(macos(major))} releases, on GitHub</a></p>'
+            f'</section>'
+        )
+    older_lines_html = "\n".join(older_sections)
+
+    # 4. Version index (used in sticky sidebar on desktop and collapsible jumper on mobile)
+    toc_groups = []
+    recent_links = "\n".join(
+        f'<li><a href="#{anchor}"><span>{html.escape(r.version)}</span>'
+        f'<span class="toc-date">{html.escape(format_short_date(r.date))}</span></a></li>'
+        for r, anchor in recent
+    )
+    earlier_toc = ""
+    if earlier:
+        earlier_links = "\n".join(
+            f'<li><a href="#{anchor}"><span>{html.escape(r.version)}</span>'
+            f'<span class="toc-date">{html.escape(format_short_date(r.date))}</span></a></li>'
+            for r, anchor in earlier
+        )
+        earlier_toc = (
+            f'<details class="toc-more">'
+            f'<summary>Earlier ({len(earlier)})</summary>'
+            f'<ul>{earlier_links}</ul>'
+            f'</details>'
+        )
+    toc_groups.append(
+        f'<div class="toc-group">'
+        f'<a class="toc-heading" href="#current">{html.escape(macos(current_latest.minimum))}+</a>'
+        f'<ul>{recent_links}</ul>'
+        f'{earlier_toc}'
+        f'</div>'
+    )
+    for major, _, entries in older_entries:
+        links = "\n".join(
+            f'<li><a href="#{anchor}"><span>{html.escape(r.version)}</span>'
+            f'<span class="toc-date">{html.escape(format_short_date(r.date))}</span></a></li>'
+            for r, anchor in entries
+        )
+        toc_groups.append(
+            f'<div class="toc-group">'
+            f'<a class="toc-heading" href="#macos-{major}">{html.escape(macos(major))}</a>'
+            f'<ul>{links}</ul>'
+            f'</div>'
+        )
+    toc_inner_html = "\n".join(toc_groups) + '\n<a class="toc-top" href="#top">Back to top ↑</a>'
+
+    return chips_html, toc_inner_html, current_history_html, older_lines_html
+
+
+def join_prose(items):
+    if len(items) <= 1:
+        return "".join(items)
+    if len(items) == 2:
+        return f"{items[0]} or {items[1]}"
+    return ", ".join(items[:-1]) + f", or {items[-1]}"
+
+
+def hero_older_links_html(older_lines):
     parts = []
-    for release in releases[:limit]:
-        anchor = "v" + release.version.replace(".", "-")
-        date = f"{release.date:%B} {release.date.day}, {release.date.year}" if release.date else ""
-        iso = f"{release.date:%Y-%m-%d}" if release.date else ""
-        heading = subtitle(titles.get(release.tag, ""))
-        notes = notes_html(release.notes) or "<p>Fixes and improvements.</p>"
+    for major, line_releases in older_lines:
+        newest = line_releases[0]
         parts.append(
-            f'<article class="release" id="{anchor}">'
-            f'<div class="release-meta"><h3><a href="#{anchor}">{html.escape(release.version)}</a></h3>'
-            f'<p><time datetime="{iso}">{html.escape(date)}</time></p></div>'
-            f'<div class="release-body">'
-            + (f'<p class="release-title">{html.escape(heading)}</p>' if heading else "")
-            + f'<div class="notes">{notes}</div>'
-            f'<p class="release-links"><a href="{html.escape(release.release_page)}">On GitHub</a>'
-            f'<a href="{html.escape(release.url)}">Download {html.escape(release.version)}'
-            f' ({round(release.length / 1_000_000)}\u00a0MB)</a></p>'
-            f'</div></article>')
-    return "\n".join(parts)
+            f'<a href="download/macos-{major}/">{html.escape(macos(major))} ({html.escape(newest.version)})</a>'
+        )
+    return " · ".join(parts)
+
+
+def get_older_links_html(older_lines):
+    parts = []
+    for major, line_releases in older_lines:
+        newest = line_releases[0]
+        parts.append(
+            f'<a href="download/macos-{major}/">Huddle {html.escape(newest.version)}</a> for {html.escape(macos(major))}'
+        )
+    return join_prose(parts)
+
+
+def footer_older_links_html(older_lines, root):
+    return "\n          ".join(
+        f'<li><a href="{root}download/macos-{major}/">For {html.escape(macos(major))}</a></li>'
+        for major, _ in older_lines
+    )
 
 
 def structured_data(config, current):
@@ -288,9 +484,14 @@ def main():
         config = json.load(f)
     # As the release workflow has it: the UPDATES_REPO variable, else the configured one.
     repo = os.environ.get("UPDATES_REPO") or config["releases_repo"]
-    currents, olders = pick_releases(read_appcast(args.appcast, repo), repo)
-    current, older = currents[0], (olders[0] if olders else None)
+    currents, older_lines = pick_releases(read_appcast(args.appcast, repo), repo)
+    current = currents[0]
     titles = read_titles(repo)
+    releases_url = f"https://github.com/{repo}/releases"
+
+    chips_html, toc_html, current_history_html, older_lines_html = build_releases_page_parts(
+        currents, older_lines, titles, releases_url
+    )
 
     src = os.path.join(HERE, "src")
     with open(os.path.join(src, "style.css"), "rb") as f:
@@ -299,20 +500,25 @@ def main():
         "base_url": config["base_url"],
         "description": config["description"],
         "source_url": f"https://github.com/{config['source_repo']}",
-        "releases_url": f"https://github.com/{repo}/releases",
+        "releases_url": releases_url,
         "style_hash": style_hash,
         "year": f"{current.date.year}" if current.date else "",
         "structured_data_html": structured_data(config, current),
-        "older_path": f"download/macos-{older.minimum[0]}/" if older else "",
         "version_short": ".".join(current.version.split(".")[:2]),
         "release_title": subtitle(titles.get(current.tag, "")),
-        "release_history_html": release_history_html(currents, titles),
-        "older_history_html": release_history_html(olders, titles, limit=6) if older else "",
+        "releases_chips_html": chips_html,
+        "releases_toc_html": toc_html,
+        "release_history_html": current_history_html,
+        "older_lines_html": older_lines_html,
+        "hero_older_links_html": hero_older_links_html(older_lines),
+        "get_older_links_html": get_older_links_html(older_lines),
         **release_values("", current),
-        **(release_values("older_", older) if older else {}),
     }
-    flags = {"older": older is not None, "notarized": config["notarized"],
-             "release_title": bool(values["release_title"])}
+    flags = {
+        "older": bool(older_lines),
+        "notarized": config["notarized"],
+        "release_title": bool(values["release_title"]),
+    }
 
     out = os.path.abspath(args.out)
     if os.path.exists(out):
@@ -324,12 +530,26 @@ def main():
                 continue
             source = os.path.join(folder, file)
             pages.append((source, os.path.relpath(source, src), values))
-    # The download page, once for each release offered.
+
+    # The download page, once for the current line and once for each older macOS line.
     template = os.path.join(src, "download", "_page.html")
-    pages.append((template, "download/index.html", {**values, **release_values("dl_", current), "dl_older": ""}))
-    if older:
-        pages.append((template, f"{values['older_path']}index.html",
-                      {**values, **release_values("dl_", older), "dl_older": "true"}))
+    pages.append((template, "download/index.html", {
+        **values,
+        **release_values("dl_", current),
+        "dl_older": "",
+        "dl_settings_path": "System Settings ▸ Privacy & Security",
+        "dl_notes_anchor": "#v" + current.version.replace(".", "-"),
+    }))
+    for major, line_releases in older_lines:
+        newest = line_releases[0]
+        settings_path = "System Preferences ▸ Security & Privacy" if major <= 12 else "System Settings ▸ Privacy & Security"
+        pages.append((template, f"download/macos-{major}/index.html", {
+            **values,
+            **release_values("dl_", newest),
+            "dl_older": "true",
+            "dl_settings_path": settings_path,
+            "dl_notes_anchor": f"#macos-{major}",
+        }))
 
     for source, relative, page_values in pages:
         target = os.path.join(out, relative)
@@ -344,14 +564,22 @@ def main():
         depth = relative.count("/")
         root = "/" if relative == "404.html" else ("../" * depth or "./")
         section = relative.split("/")[0] if depth else "home"
-        page_flags = {**flags, "dl_older": bool(page_values.get("dl_older")),
-                      **{f"in_{name}": section == name for name in SECTIONS}}
+        page_flags = {
+            **flags,
+            "dl_older": bool(page_values.get("dl_older")),
+            **{f"in_{name}": section == name for name in SECTIONS},
+        }
+        full_values = {
+            **page_values,
+            "root": root,
+            "footer_older_links_html": footer_older_links_html(older_lines, root),
+        }
         with open(target, "w", encoding="utf-8") as f:
-            f.write(render(text, {**page_values, "root": root}, page_flags, relative))
+            f.write(render(text, full_values, page_flags, relative))
 
     summary = f"Huddle {current.version} ({macos(current.minimum)} or later)"
-    if older:
-        summary += f", and {older.version} for {macos(older.minimum)}"
+    for major, line_releases in older_lines:
+        summary += f", {line_releases[0].version} ({macos(major)})"
     print(f"Built the site in {out}: {summary}")
 
 

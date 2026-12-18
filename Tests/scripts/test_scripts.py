@@ -141,5 +141,77 @@ class ElementCallPolicyTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
 
 
+class SiteBuildTests(unittest.TestCase):
+    def _load_site_build(self):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "site", "build.py")
+        spec = importlib.util.spec_from_file_location("site_build", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_multiple_older_macos_lines_and_release_navigation(self):
+        site_build = self._load_site_build()
+        repo = "elquimista/huddle-releases"
+        items = []
+        # 8 main-line releases (macOS 14+) so both expanded and compact earlier rows are exercised
+        for i in range(8):
+            ver = f"1.{10 - i}.0"
+            bld = 1245 - i
+            items.append(
+                f"<item><title>Huddle {ver}</title>"
+                f"<pubDate>Thu, 17 Dec 2026 12:00:00 +0000</pubDate>"
+                f"<sparkle:version>{bld}</sparkle:version>"
+                f"<sparkle:shortVersionString>{ver}</sparkle:shortVersionString>"
+                f"<sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>"
+                f"<description>&lt;p&gt;Changes in {ver}.&lt;/p&gt;</description>"
+                f'<enclosure url="https://github.com/{repo}/releases/download/v{ver}/Huddle-{ver}.zip" length="50000000" type="application/octet-stream"/></item>'
+            )
+        # macOS 13 Ventura (build 238) and macOS 12 Monterey (higher build 239)
+        items.append(
+            f"<item><title>Huddle 0.13.21</title>"
+            f"<pubDate>Thu, 17 Dec 2026 12:00:00 +0000</pubDate>"
+            f"<sparkle:version>238</sparkle:version>"
+            f"<sparkle:shortVersionString>0.13.21</sparkle:shortVersionString>"
+            f"<sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>"
+            f"<sparkle:maximumSystemVersion>13.99</sparkle:maximumSystemVersion>"
+            f"<description>&lt;p&gt;Ventura build.&lt;/p&gt;</description>"
+            f'<enclosure url="https://github.com/{repo}/releases/download/v0.13.21/Huddle-0.13.21.zip" length="50000000" type="application/octet-stream"/></item>'
+        )
+        items.append(
+            f"<item><title>Huddle 0.12.1</title>"
+            f"<pubDate>Thu, 17 Dec 2026 12:00:00 +0000</pubDate>"
+            f"<sparkle:version>239</sparkle:version>"
+            f"<sparkle:shortVersionString>0.12.1</sparkle:shortVersionString>"
+            f"<sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>"
+            f"<sparkle:maximumSystemVersion>12.99</sparkle:maximumSystemVersion>"
+            f"<description>&lt;p&gt;Monterey build.&lt;/p&gt;</description>"
+            f'<enclosure url="https://github.com/{repo}/releases/download/v0.12.1/Huddle-0.12.1.zip" length="50000000" type="application/octet-stream"/></item>'
+        )
+        xml_bytes = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">'
+            f"<channel>{''.join(items)}</channel></rss>"
+        ).encode("utf-8")
+
+        currents, older_lines = site_build.pick_releases(xml_bytes, repo)
+        self.assertEqual(currents[0].version, "1.10.0")
+        self.assertEqual([m for m, _ in older_lines], [13, 12])
+        self.assertEqual(older_lines[0][1][0].version, "0.13.21")
+        self.assertEqual(older_lines[1][1][0].version, "0.12.1")
+
+        chips, toc, history, older_html = site_build.build_releases_page_parts(
+            currents, older_lines, {}, f"https://github.com/{repo}/releases"
+        )
+        self.assertIn("#macos-13", chips)
+        self.assertIn("#macos-12", chips)
+        self.assertIn("#earlier", chips)
+        self.assertIn("macOS 13 Ventura", older_html)
+        self.assertIn("macOS 12 Monterey", older_html)
+        self.assertIn('id="earlier"', history)
+        self.assertIn('class="release-compact"', history)
+        self.assertIn("#macos-13", toc)
+        self.assertIn("#macos-12", toc)
+
+
 if __name__ == "__main__":
     unittest.main()

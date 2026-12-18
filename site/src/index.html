@@ -26,7 +26,8 @@
       <a class="button" href="download/"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.75v11.5m0 0-4.5-4.5m4.5 4.5 4.5-4.5M5 19.75h14"/></svg>Download for Mac</a>
       <a class="more" href="features/">See every feature</a>
     </div>
-    <p class="hero-meta">Free · Version {{version}} · {{macos}} or later · Apple silicon and Intel{{#older}} · On {{older_macos}}? <a href="{{older_path}}">Get {{older_version}}</a>{{/older}}</p>
+    <p class="hero-meta">Free · Version {{version}} · {{macos}} or later · Apple silicon and Intel</p>
+    {{#older}}<p class="hero-meta hero-older">Older Macs: {{hero_older_links_html}}</p>{{/older}}
     <figure class="shot hero-shot">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="images/main-dark-1x.webp 1392w, images/main-dark-2x.webp 2784w" sizes="(min-width: 1240px) 1224px, 100vw">
@@ -243,7 +244,7 @@
         <div class="spec"><h3>Works with</h3><p>Matrix servers with native sliding sync, as Element&nbsp;X needs</p></div>
       </div>
       <p class="get-note">Huddle checks for updates once a day and shows what’s new before it installs one, checked against its signing key.</p>
-      {{#older}}<p class="get-note">Still on {{older_macos}}? <a href="{{older_path}}">Huddle {{older_version}}</a> is made for it, and is updated alongside this one.</p>{{/older}}
+      {{#older}}<p class="get-note">Still on an older macOS? {{get_older_links_html}}, updated alongside this one.</p>{{/older}}
     </div>
   </section>
 </main>

@@ -9,7 +9,7 @@
 <meta property="og:description" content="What’s new in every version of Huddle. The newest is {{version}}.">
 <meta property="og:url" content="{{base_url}}releases/">
 </head>
-<body>
+<body id="top">
 {{> icons}}
 {{> nav}}
 
@@ -26,21 +26,33 @@
       </div>
       <a class="button" href="../download/">Download</a>
     </div>
+    <nav class="chips" aria-label="Jump to release line">
+      {{releases_chips_html}}
+    </nav>
   </section>
 
-  <div class="wrap releases">
-    {{release_history_html}}
+  <div class="wrap-wide releases-layout">
+    <aside class="releases-toc" aria-label="Release versions">
+      <p class="toc-label">Versions</p>
+      {{releases_toc_html}}
+    </aside>
 
-    {{#older}}
-    <section class="older-line" id="macos-13" aria-labelledby="older-title">
-      <div class="detail-head">
-        <h2 id="older-title">Huddle for {{older_macos}}.</h2>
-        <p>A version of Huddle for Macs that can’t run {{macos}}, released alongside the versions above. <a href="../{{older_path}}">Download {{older_version}}</a></p>
+    <details class="releases-toc-mobile">
+      <summary>Jump to a version</summary>
+      <div class="releases-toc-mobile-body">
+        {{releases_toc_html}}
       </div>
-      {{older_history_html}}
-      <p class="release-links"><a href="{{releases_url}}">Earlier versions, on GitHub</a></p>
-    </section>
-    {{/older}}
+    </details>
+
+    <div class="releases-main">
+      <section id="current" aria-label="Huddle for {{macos}} or later">
+        {{release_history_html}}
+      </section>
+
+      {{#older}}
+      {{older_lines_html}}
+      {{/older}}
+    </div>
   </div>
 </main>
 
