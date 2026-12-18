@@ -73,4 +73,49 @@ final class TooltipRepairTests: XCTestCase {
         send(turnOn, to: window)
         XCTAssertTrue(tooltipsShow(in: window))
     }
+
+    /// Out-of-sight kept-drawn room lists must hide their AppKit `NSScrollView` so
+    /// `NSToolTipManager` ignores their rows' tooltip tracking areas while preserving scroll state.
+    func testRoomListHoverHidesScrollViewWhenNotShown() {
+        let window = makeWindow()
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let documentView = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 500))
+        let rowProbe = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 28))
+        documentView.addSubview(rowProbe)
+        scrollView.documentView = documentView
+        window.contentView?.addSubview(scrollView)
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: 120))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+
+        let hover = RoomListHover()
+        hover.attachScrollView(of: rowProbe)
+        XCTAssertFalse(scrollView.isHidden)
+        XCTAssertFalse(rowProbe.isHiddenOrHasHiddenAncestor)
+
+        hover.isShown = false
+        XCTAssertTrue(scrollView.isHidden)
+        XCTAssertTrue(rowProbe.isHiddenOrHasHiddenAncestor)
+
+        hover.isShown = true
+        XCTAssertFalse(scrollView.isHidden)
+        XCTAssertFalse(rowProbe.isHiddenOrHasHiddenAncestor)
+        XCTAssertEqual(scrollView.contentView.bounds.origin.y, 120, accuracy: 0.5)
+    }
+
+    /// If a room list's scroll view attaches while the list is already out of sight, it hides at once.
+    func testRoomListHoverHidesScrollViewAttachedWhileHidden() {
+        let window = makeWindow()
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let documentView = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+        let rowProbe = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 28))
+        documentView.addSubview(rowProbe)
+        scrollView.documentView = documentView
+        window.contentView?.addSubview(scrollView)
+
+        let hover = RoomListHover()
+        hover.isShown = false
+        hover.attachScrollView(of: rowProbe)
+        XCTAssertTrue(scrollView.isHidden)
+        XCTAssertTrue(rowProbe.isHiddenOrHasHiddenAncestor)
+    }
 }

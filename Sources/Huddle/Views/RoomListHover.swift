@@ -26,11 +26,18 @@ final class RoomListHover: NSObject {
     private var active: String?
     private weak var window: NSWindow?
     private weak var clipView: NSClipView?
+    private weak var scrollView: NSScrollView?
     private var isResolving = false
     /// False while its list is kept drawn out of sight (`SpaceRoomList`): the pointer is the
-    /// list showing's. Coming into sight, it looks where the pointer is.
+    /// list showing's, and the list's AppKit scroll view is hidden so `NSToolTipManager` does not
+    /// fire tooltip tracking areas from out-of-sight spaces or accounts sitting at the same
+    /// coordinates. Coming into sight, it unhides and looks where the pointer is.
     var isShown = true {
-        didSet { if isShown != oldValue { resolveSoon() } }
+        didSet {
+            guard isShown != oldValue else { return }
+            syncScrollViewVisibility()
+            resolveSoon()
+        }
     }
 
     /// Where the pointer is taken to be, in window coordinates, for tests that can't move the real
@@ -71,15 +78,36 @@ final class RoomListHover: NSObject {
         resolveSoon()
     }
 
+    /// Captures the list's `NSScrollView` from any view inside it (a row probe, or the filters row
+    /// when the space has no rooms) and aligns `isHidden` with `isShown`.
+    func attachScrollView(of view: NSView) {
+        watch(view)
+    }
+
+    private func syncScrollViewVisibility() {
+        guard let scrollView else { return }
+        let hidden = !isShown
+        if scrollView.isHidden != hidden {
+            scrollView.isHidden = hidden
+        }
+    }
+
     /// The list's scrolling, and its window coming to the front and going behind, found from a
     /// row drawn in it.
     private func watch(_ probe: NSView) {
         let center = NotificationCenter.default
-        if let clip = probe.enclosingScrollView?.contentView, clip !== clipView {
-            if let clipView { center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: clipView) }
-            clipView = clip
-            clip.postsBoundsChangedNotifications = true
-            center.addObserver(self, selector: #selector(changed), name: NSView.boundsDidChangeNotification, object: clip)
+        if let enclosing = probe.enclosingScrollView {
+            if enclosing !== scrollView {
+                scrollView = enclosing
+            }
+            let clip = enclosing.contentView
+            if clip !== clipView {
+                if let clipView { center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: clipView) }
+                clipView = clip
+                clip.postsBoundsChangedNotifications = true
+                center.addObserver(self, selector: #selector(changed), name: NSView.boundsDidChangeNotification, object: clip)
+            }
+            syncScrollViewVisibility()
         }
         if let window = probe.window, window !== self.window {
             if let old = self.window {
@@ -216,5 +244,37 @@ struct RoomListPointerArea: NSViewRepresentable {
         override func mouseMoved(with event: NSEvent) { hover?.resolveSoon() }
         override func mouseEntered(with event: NSEvent) { hover?.resolveSoon() }
         override func mouseExited(with event: NSEvent) { hover?.resolveSoon() }
+    }
+}
+
+/// Captures a `SpaceRoomList`'s enclosing `NSScrollView` even when the space has no rooms (via the
+/// filters row at the top of the list), so its tooltips stay hidden when another space is shown.
+struct RoomListScrollViewProbe: NSViewRepresentable {
+    let hover: RoomListHover
+
+    func makeNSView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.hover = hover
+        return view
+    }
+
+    func updateNSView(_ view: ProbeView, context: Context) {
+        view.hover = hover
+        view.attach()
+    }
+
+    final class ProbeView: NSView {
+        weak var hover: RoomListHover?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        func attach() {
+            if window != nil { hover?.attachScrollView(of: self) }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            attach()
+        }
     }
 }
