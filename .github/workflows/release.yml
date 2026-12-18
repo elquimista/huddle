@@ -317,7 +317,7 @@ jobs:
             git -C "$updates" fetch -q origin || return
             git -C "$updates" reset -q --hard '@{upstream}' || return
             Scripts/appcast.py "$updates/appcast.xml" --version "$version" --build "$build" \
-              --minimum-system "$minimum" --maximum-system 13.99 \
+              --minimum-system "$minimum" --maximum-system 12.99 \
               --url "https://github.com/$UPDATES_REPO/releases/download/$GITHUB_REF_NAME/$zip" \
               --length "$length" --signature "$signature" --notes "$RUNNER_TEMP/notes.md" $beta || return
             git -C "$updates" add appcast.xml || return

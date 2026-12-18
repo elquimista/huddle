@@ -116,7 +116,7 @@ final class PresenceTracker {
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 self?.poll()
-                try? await Task.sleep(for: .seconds(min(5, DevHooks.presenceInterval ?? 5)))
+                try? await Task.sleep(seconds: min(5, DevHooks.presenceInterval ?? 5))
             }
         }
         let center = NotificationCenter.default
@@ -210,8 +210,9 @@ final class PresenceTracker {
         guard let session = try? client.session(), let base = URL(string: session.homeserverUrl) else { return .failed }
         var allowed = CharacterSet.urlPathAllowed
         allowed.remove(charactersIn: "/?#")
-        guard let encoded = user.addingPercentEncoding(withAllowedCharacters: allowed) else { return .failed }
-        var request = URLRequest(url: base.appending(path: "_matrix/client/v3/presence/\(encoded)/status", directoryHint: .notDirectory))
+        guard let encoded = user.addingPercentEncoding(withAllowedCharacters: allowed),
+              let url = URL(string: base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/_matrix/client/v3/presence/\(encoded)/status") else { return .failed }
+        var request = URLRequest(url: url)
         request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
         request.timeoutInterval = 20
         guard let (data, response) = try? await URLSession.shared.data(for: request),
@@ -323,7 +324,7 @@ final class OwnPresence {
         } else {
             // Not straight away: switching to another app for a moment isn't being away.
             awayTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(120))
+                try? await Task.sleep(seconds: 120)
                 guard !Task.isCancelled else { return }
                 self?.set(.unavailable)
             }
@@ -341,7 +342,7 @@ final class OwnPresence {
         guard state == .online else { return }
         heartbeat = Task { [weak self] in
             while true {
-                try? await Task.sleep(for: .seconds(DevHooks.presenceHeartbeat ?? Self.heartbeatInterval))
+                try? await Task.sleep(seconds: DevHooks.presenceHeartbeat ?? Self.heartbeatInterval)
                 guard !Task.isCancelled, let self, self.current == state else { return }
                 self.send(state, toSDK: false)
             }
@@ -364,8 +365,8 @@ final class OwnPresence {
             guard let session = try? client.session(), let base = URL(string: session.homeserverUrl) else { return }
             var allowed = CharacterSet.urlPathAllowed
             allowed.remove(charactersIn: "/?#")
-            guard let user = session.userId.addingPercentEncoding(withAllowedCharacters: allowed) else { return }
-            let url = base.appending(path: "_matrix/client/v3/presence/\(user)/status", directoryHint: .notDirectory)
+            guard let user = session.userId.addingPercentEncoding(withAllowedCharacters: allowed),
+                  let url = URL(string: base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/_matrix/client/v3/presence/\(user)/status") else { return }
             func request(_ method: String, _ body: [String: Any]? = nil) -> URLRequest {
                 var request = URLRequest(url: url)
                 request.httpMethod = method

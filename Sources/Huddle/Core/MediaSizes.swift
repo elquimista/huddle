@@ -80,7 +80,7 @@ actor MediaSizes {
         while base.hasSuffix("/") { base.removeLast() }
         guard var url = URL(string: base + "/_matrix/client/v1/media/\(endpoint)/" + escaped(parts[0]) + "/" + escaped(parts[1])),
               url.scheme == "https" || url.scheme == "http" else { return nil }
-        if !query.isEmpty { url.append(queryItems: query) }
+        if !query.isEmpty { url.appendCompatQueryItems(query) }
         var request = URLRequest(url: url)
         request.httpMethod = "HEAD"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

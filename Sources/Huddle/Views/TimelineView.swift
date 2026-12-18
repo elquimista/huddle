@@ -441,7 +441,7 @@ struct TimelineView: View {
                     pinnedBanner(proxy)
                 }
                 .animation(.snappy(duration: 0.25), value: room?.isMarkedUnread)
-                .onGeometryChange(for: CGFloat.self, of: \.size.height) { height in
+                .compatOnGeometryChange(for: CGFloat.self, of: \.size.height) { height in
                     let changed = height != place.topInset
                     place.topInset = height
                     // A banner arriving (the room's pins load a moment after it opens; the
@@ -541,7 +541,7 @@ struct TimelineView: View {
                 }
             }
             .task {
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(seconds: 1)
                 bannerAnimates = true
             }
             .onAppear {
@@ -560,7 +560,7 @@ struct TimelineView: View {
                     scrollToBottom(proxy)
                 }
             }
-            .onGeometryChange(for: CGFloat.self, of: \.size.height) { place.viewport = $0 }
+            .compatOnGeometryChange(for: CGFloat.self, of: \.size.height) { place.viewport = $0 }
             .onChanged(of: messagesWidth) { old, new in
                 if isShown, old != nil, old != new { messagesWillRewrap(proxy) }
             }
@@ -609,7 +609,7 @@ struct TimelineView: View {
                     // layout caught up, the edge would still look in view, and a room opening with
                     // a few messages loaded would draw a hundred or more, scrolling itself all the
                     // while.
-                    try? await Task.sleep(for: .milliseconds(120))
+                    try? await Task.sleep(milliseconds: 120)
                     guard !Task.isCancelled, historyEdgeVisible else { return }
                     // Filling a room that doesn't reach the top of the view: only while the edge
                     // is really in view, and only so far. The reader scrolling up to it asks for
@@ -621,7 +621,7 @@ struct TimelineView: View {
                     // it then would move it from under the view as it gets there.
                     let wait = showingRowUntil.timeIntervalSinceNow
                     if wait > 0 {
-                        try? await Task.sleep(for: .seconds(wait))
+                        try? await Task.sleep(seconds: wait)
                         guard !Task.isCancelled, historyEdgeVisible else { return }
                     }
                     if hasUndrawnRows {
@@ -641,7 +641,7 @@ struct TimelineView: View {
                 while timeline.focusedEvent != nil, isAtBottom, timeline.hasMoreNewer, !Task.isCancelled {
                     await timeline.loadNewer()
                     // The newer messages take their place before the end is looked at again.
-                    try? await Task.sleep(for: .milliseconds(120))
+                    try? await Task.sleep(milliseconds: 120)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
@@ -698,7 +698,7 @@ struct TimelineView: View {
                     }
                 }
                 .animation(.snappy(duration: 0.2), value: identityWarning?.userID)
-                .onGeometryChange(for: CGFloat.self, of: \.size.height) { place.bottomInset = $0 }
+                .compatOnGeometryChange(for: CGFloat.self, of: \.size.height) { place.bottomInset = $0 }
             }
             // The window coming to the front, or back into view (the Mac unlocked, the display
             // awake): what arrived meanwhile is read if the room is at its newest message.
@@ -792,8 +792,8 @@ struct TimelineView: View {
                         .controlSize(.small)
                         .frame(maxWidth: .infinity)
                         .padding(12)
-                        .onGeometryChange(for: Bool.self, of: { Self.isOnScreen($0, viewport: viewport) }) { historyEdgeChanged(onScreen: $0) }
-                        .onGeometryChange(for: Bool.self, of: { Self.isInView($0, viewport: viewport) }) { historyEdgeInView = $0 }
+                        .compatOnGeometryChange(for: Bool.self, of: { Self.isOnScreen($0, viewport: viewport) }) { historyEdgeChanged(onScreen: $0) }
+                        .compatOnGeometryChange(for: Bool.self, of: { Self.isInView($0, viewport: viewport) }) { historyEdgeInView = $0 }
                 }
                 ForEach(shownRows) { row in WithPerceptionTracking {
                     TimelineRowView(row: row, timeline: timeline, media: media,
@@ -815,11 +815,11 @@ struct TimelineView: View {
                                     receipts: receipts)
                         .equatable()
                         .id(row.id)
-                        .onGeometryChange(for: CGRect?.self) { proxy in
+                        .compatOnGeometryChange(for: CGRect?.self, of: { proxy in
                             guard let visible = ScrollSpace.visibleBounds(proxy, viewport: viewport) else { return nil }
                             let frame = proxy.frame(in: .local)
                             return visible.intersects(frame) ? frame.offsetBy(dx: 0, dy: -visible.minY) : nil
-                        } action: { frame in
+                        }) { frame in
                             place.rows[row.id] = frame
                             if row.id == place.anchor?.id { readingRowMoved(proxy) }
                         }
@@ -846,7 +846,7 @@ struct TimelineView: View {
                     .frame(height: 1)
                     .background { ScrollViewProbe(place: place) }
                     .id(Self.bottomID)
-                    .onGeometryChange(for: EndPlace.self, of: { Self.endPlace($0, viewport: viewport) }) { endChanged($0, proxy) }
+                    .compatOnGeometryChange(for: EndPlace.self, of: { Self.endPlace($0, viewport: viewport) }) { endChanged($0, proxy) }
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
@@ -881,7 +881,7 @@ struct TimelineView: View {
             // Rows keep changing height after they first appear: messages decrypt, reactions
             // and thread summaries arrive, more batches load. Whenever the content's height
             // changes while following the newest message, go back to the end.
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.height.rounded() }) { _ in
+            .compatOnGeometryChange(for: CGFloat.self, of: { $0.size.height.rounded() }) { _ in
                 if let settling, Date() < settling.until, !input.hasInput(since: settling.since) {
                     // Back to the middle, once this layout has taken its place.
                     DispatchQueue.main.async { recentre(proxy) }
@@ -919,7 +919,7 @@ struct TimelineView: View {
         // Under the banners and the composer, as a scroll view runs on under them; told how
         // much of it they cover.
         .ignoresSafeArea(.container, edges: .vertical)
-        .onGeometryChange(for: EdgeInsets.self, of: { $0.safeAreaInsets }) { tableInsets = $0 }
+        .compatOnGeometryChange(for: EdgeInsets.self, of: { $0.safeAreaInsets }) { tableInsets = $0 }
         .overlay(alignment: .topLeading) {
             if forcedLayout ?? chosenLayout == .irc {
                 NameColumnHandle(width: nameWidth, dragged: $draggedNameWidth, fitted: fittedNameWidth) { width in
@@ -1598,9 +1598,16 @@ struct TimelineView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     // Whether what's typed here will be encrypted, at a glance, where it's typed.
                     EncryptionGlyph(encryption: timeline.encryption, showInfo: room?.showInfo)
-                    TextField(composerPlaceholder, text: draftBinding, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .lineLimit(1...8)
+                    CompatMultilineField(
+                        title: composerPlaceholder,
+                        text: draftBinding,
+                        prompt: composerPlaceholder,
+                        minLines: 1,
+                        maxLines: 8,
+                        bordered: false,
+                        onSubmit: { send(proxy) },
+                        externalFocus: Binding(get: { composerFocused }, set: { composerFocused = $0 })
+                    )
                         .focused($composerFocused)
                         .accessibilityHint(composerKeysHint)
                         .onSubmit { send(proxy) }
@@ -2156,7 +2163,7 @@ struct TimelineView: View {
             withAnimation(.easeOut(duration: 0.2)) { highlightedRow = rowID }
         }
         Task {
-            try? await Task.sleep(for: .seconds(1.8))
+            try? await Task.sleep(seconds: 1.8)
             if highlightedRow == rowID {
                 withAnimation(.easeOut(duration: 0.6)) { highlightedRow = nil }
             }
@@ -3427,7 +3434,7 @@ private struct MessageView: View {
                 // only while the row is drawn in the layout these were laid out in. Switched from
                 // Bubbles to Modern, say, the Bubbles ones can be worked out once more after the
                 // Modern ones, and would put them back beside the bubble.
-                .onGeometryChange(for: CGRect.self, of: { [rowID, layout, drawnLayout] proxy in
+                .compatOnGeometryChange(for: CGRect.self, of: { [rowID, layout, drawnLayout] proxy in
                     let frame = proxy.frame(in: .named(ConversationCell.space))
                     if drawnLayout.layout == layout { receiptPlacement.note(rowID, frame) }
                     return frame
@@ -3884,43 +3891,42 @@ private struct MessageView: View {
                         Color.clear.frame(width: Bubble.avatarSize, height: 1)
                     }
                 }
-                WidthCap(maxWidth: contentWidth + Bubble.tailWidth + Bubble.textInset.leading + Bubble.textInset.trailing) {
-                    VStack(alignment: side, spacing: 3) {
-                        if hasMarks {
-                            MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue)
-                                .padding(bubbleSide, Bubble.tailWidth + Bubble.textInset.leading)
-                        }
-                        bubbleBody
-                            .alignmentGuide(.bubbleFoot) { $0[.bottom] }
-                            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(Self.bubbleRowSpace)) }) { bubbleFrame = $0 }
-                            // Read receipts and ticks beside the last bubble, on its open side, level
-                            // with its last line (a picture's caption's, not the picture's edge):
-                            // taking no room, they move from message to message without
-                            // shifting anything.
-                            .overlay(alignment: Alignment(horizontal: message.isOwn ? .lastBubbleLeading : .lastBubbleTrailing,
-                                                          vertical: .receiptLine)) {
-                                receiptMarks()
-                                    .fixedSize()
-                                    .onGeometryChange(for: CGFloat.self, of: \.size.width) { receiptsWidth = $0 }
-                                    // Just outside the bubble's edge, either side. (From the
-                                    // width: a guide set first would move the other.)
-                                    .alignmentGuide(.lastBubbleLeading) { $0.width + 6 }
-                                    .alignmentGuide(.lastBubbleTrailing) { _ in -6 }
-                                    .alignmentGuide(.receiptLine) { $0[VerticalAlignment.center] }
-                            }
-                            .overlay(alignment: message.isOwn ? .leading : .trailing) {
-                                if showsActions { bubbleActions }
-                            }
-                        linkPreview(maxWidth: contentWidth + Bubble.textInset.leading + Bubble.textInset.trailing)
-                            .padding(bubbleSide, Bubble.tailWidth)
-                        underneath
-                            .padding(bubbleSide, Bubble.tailWidth)
+                VStack(alignment: side, spacing: 3) {
+                    if hasMarks {
+                        MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue)
+                            .padding(bubbleSide, Bubble.tailWidth + Bubble.textInset.leading)
                     }
+                    bubbleBody
+                        .alignmentGuide(.bubbleFoot) { $0[.bottom] }
+                        .compatOnGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(Self.bubbleRowSpace)) }) { bubbleFrame = $0 }
+                        // Read receipts and ticks beside the last bubble, on its open side, level
+                        // with its last line (a picture's caption's, not the picture's edge):
+                        // taking no room, they move from message to message without
+                        // shifting anything.
+                        .overlay(alignment: Alignment(horizontal: message.isOwn ? .lastBubbleLeading : .lastBubbleTrailing,
+                                                      vertical: .receiptLine)) {
+                            receiptMarks()
+                                .fixedSize()
+                                .compatOnGeometryChange(for: CGFloat.self, of: \.size.width) { receiptsWidth = $0 }
+                                // Just outside the bubble's edge, either side. (From the
+                                // width: a guide set first would move the other.)
+                                .alignmentGuide(.lastBubbleLeading) { $0.width + 6 }
+                                .alignmentGuide(.lastBubbleTrailing) { _ in -6 }
+                                .alignmentGuide(.receiptLine) { $0[VerticalAlignment.center] }
+                        }
+                        .overlay(alignment: message.isOwn ? .leading : .trailing) {
+                            if showsActions { bubbleActions }
+                        }
+                    linkPreview(maxWidth: contentWidth + Bubble.textInset.leading + Bubble.textInset.trailing)
+                        .padding(bubbleSide, Bubble.tailWidth)
+                    underneath
+                        .padding(bubbleSide, Bubble.tailWidth)
                 }
+                .widthCap(contentWidth + Bubble.tailWidth + Bubble.textInset.leading + Bubble.textInset.trailing)
                 if !message.isOwn { Spacer(minLength: 56) }
             }
             .coordinateSpace(name: Self.bubbleRowSpace)
-            .onGeometryChange(for: CGFloat.self, of: \.size.width) { bubbleRowWidth = $0 }
+            .compatOnGeometryChange(for: CGFloat.self, of: \.size.width) { bubbleRowWidth = $0 }
         }
     }
 
@@ -3946,7 +3952,7 @@ private struct MessageView: View {
                 moreButton
             }
         }
-        .onGeometryChange(for: CGFloat.self, of: \.size.width) { bubbleActionsWidth = $0 }
+        .compatOnGeometryChange(for: CGFloat.self, of: \.size.width) { bubbleActionsWidth = $0 }
         .offset(x: message.isOwn ? -outwards : outwards,
                 y: fits ? 0 : -(bubbleFrame.height / 2 + 13 - Bubble.textInset.top + 1))
         // Nothing until the row has been measured, rather than a moment on top of the bubble.
@@ -4181,7 +4187,7 @@ private struct MessageView: View {
                 opened.spoilers.insert(spoiler)
                 return .handled
             })
-            .accessibilityActions {
+            .compatAccessibilityActions {
                 if spoilerCount > shownSpoilers.count {
                     Button("Show Spoilers") { opened.spoilers = Set(0..<spoilerCount) }
                 }
@@ -4371,7 +4377,7 @@ private struct CommandSuggestions: View {
             // Exactly so many rows tall, its margin outside it, so that scrolling to the one
             // picked stops on a whole row, leaving no sliver of the one above or below.
             .frame(height: CGFloat(min(commands.count, Self.mostShown)) * Self.rowHeight)
-            .scrollIndicators(commands.count > Self.mostShown ? .automatic : .never)
+            .compatScrollIndicatorsHidden(commands.count <= Self.mostShown)
             .onChanged(of: selected) { proxy.scrollTo(selected) }
             .padding(.vertical, 4)
         }
@@ -4704,7 +4710,7 @@ private struct ReceiptView: View {
                             .font(.system(size: 10, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
-                            .contentTransition(.numericText())
+                            .compatContentTransitionNumeric()
                             .transition(.fade)
                     }
                     HStack(spacing: -4) {
@@ -4739,16 +4745,29 @@ private struct ReceiptsLayer: View {
     @Namespace private var space
 
     var body: some View { WithPerceptionTracking {
-        PlacedLayout {
-            ForEach(layout.placed) { receipt in
-                ReceiptView(message: receipt.message, media: media, space: space)
-                    .fixedSize()
-                    .layoutValue(key: PlacedFrame.self, value: receipt.frame)
+        if #available(macOS 13.0, *) {
+            PlacedLayout {
+                ForEach(layout.placed) { receipt in
+                    ReceiptView(message: receipt.message, media: media, space: space)
+                        .fixedSize()
+                        .layoutValue(key: PlacedFrame.self, value: receipt.frame)
+                }
+            }
+        } else {
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                ForEach(layout.placed) { receipt in
+                    ReceiptView(message: receipt.message, media: media, space: space)
+                        .fixedSize()
+                        .frame(width: receipt.frame.width, height: receipt.frame.height, alignment: .topLeading)
+                        .offset(x: receipt.frame.minX, y: receipt.frame.minY)
+                }
             }
         }
     } }
 
     /// Puts each view at its frame.
+    @available(macOS 13.0, *)
     private struct PlacedLayout: Layout {
         func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
             proposal.replacingUnspecifiedDimensions()
@@ -4763,6 +4782,7 @@ private struct ReceiptsLayer: View {
         }
     }
 
+    @available(macOS 13.0, *)
     private struct PlacedFrame: LayoutValueKey {
         static let defaultValue = CGRect.zero
     }
@@ -5259,9 +5279,16 @@ private struct LaidOutAtWidth: ViewModifier {
     let width: CGFloat?
 
     func body(content: Content) -> some View { WithPerceptionTracking {
-        FixedWidthLayout(width: width) { content }
+        if #available(macOS 13.0, *) {
+            FixedWidthLayout(width: width) { content }
+        } else if let width {
+            content.frame(width: width, alignment: .leading)
+        } else {
+            content
+        }
     } }
 
+    @available(macOS 13.0, *)
     private struct FixedWidthLayout: Layout {
         let width: CGFloat?
 
@@ -5510,7 +5537,7 @@ private struct MessageActionsMenus: ViewModifier {
             let built = sections()
             menu
                 .accessibilityElement(children: .contain)
-                .accessibilityActions {
+                .compatAccessibilityActions {
                     ForEach(built.flatMap { $0 }.flatMap(\.accessibilityActions)) { item in WithPerceptionTracking {
                         Button(item.title.replacingOccurrences(of: "…", with: ""), action: item.action)
                     } }

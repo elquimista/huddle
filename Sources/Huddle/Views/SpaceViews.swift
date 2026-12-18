@@ -533,7 +533,7 @@ struct SpaceBrowserView: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(index == path.count ? .primary : .secondary)
-                .fontWeight(index == path.count ? .semibold : .regular)
+                .compatFontWeight(index == path.count ? .semibold : .regular)
                 .disabled(index == path.count)
             } }
             Spacer()
@@ -601,7 +601,7 @@ private struct SpaceLevelView: View {
             guard account.asksToEditSpace == spaceID else { return }
             account.asksToEditSpace = nil
             for _ in 0..<40 where !canEditText {
-                try? await Task.sleep(for: .milliseconds(50))
+                try? await Task.sleep(milliseconds: 50)
             }
             if canEditText { startEditing() }
         }
@@ -698,9 +698,7 @@ private struct SpaceLevelView: View {
                     .onSubmit(save)
             }
             if details.canChangeTopic {
-                TextField("Topic", text: $draftTopic, prompt: Text("What the space is for"), axis: .vertical)
-                    .textFieldStyle(.roundedBorder)
-                    .lineLimit(2...6)
+                CompatMultilineField(title: "Topic", text: $draftTopic, prompt: "What the space is for", minLines: 2, maxLines: 6, bordered: true)
             }
             if let failure {
                 Text(failure)
@@ -725,7 +723,7 @@ private struct SpaceLevelView: View {
         .frame(maxWidth: 420)
         .task {
             // Once the field is in the window: asked for as it appears, the keyboard can stay where it was.
-            try? await Task.sleep(for: .milliseconds(60))
+            try? await Task.sleep(milliseconds: 60)
             isNameFocused = details.canChangeName
         }
     }
@@ -992,7 +990,7 @@ private struct SpaceRoomRow: View {
         .accessibilityAction(.default) {
             if opens { open() } else if !isPreview, !isJoined { join() }
         }
-        .accessibilityActions {
+        .compatAccessibilityActions {
             if !isPreview, !isJoined, !isJoining {
                 Button(room.state == .invited ? "Accept" : "Join", action: join)
             }

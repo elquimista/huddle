@@ -81,7 +81,7 @@ private struct SheetButtons: View {
                 .keyboardShortcut(.cancelAction)
             // Return shouldn't do something that can't be taken back.
             Button(action, role: role, action: perform)
-                .keyboardShortcut(role == .destructive ? nil : .defaultAction)
+                .compatKeyboardShortcut(role == .destructive ? nil : .defaultAction)
                 .disabled(!isEnabled || isBusy)
         }
     } }
@@ -93,9 +93,9 @@ private struct SheetForm<Content: View>: View {
 
     var body: some View { WithPerceptionTracking {
         Form { content }
-            .formStyle(.grouped)
-            .scrollDisabled(true)
-            .scrollContentBackground(.hidden)
+            .compatFormStyleGrouped()
+            .compatScrollDisabled(true)
+            .compatScrollContentBackgroundHidden()
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, -20)
             .padding(.vertical, -12)
@@ -370,7 +370,7 @@ struct AddRoomsSheet: View {
                         }
                     } }
                     .listStyle(.inset)
-                    .scrollContentBackground(.hidden)
+                    .compatScrollContentBackgroundHidden()
                 }
             }
             .frame(maxHeight: .infinity)
@@ -398,7 +398,7 @@ struct AddRoomsSheet: View {
         }
         .toggleStyle(.checkbox)
         .padding(.vertical, 2)
-        .listRowSeparator(.hidden)
+        .compatListRowSeparatorHidden()
     }
 
     private func add() {

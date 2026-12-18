@@ -58,12 +58,12 @@ struct PinnedBanner: View {
                     Text(messages.count > 1 ? "Pinned message \(index + 1) of \(messages.count)" : "Pinned message")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .contentTransition(.numericText())
+                        .compatContentTransitionNumeric()
                     // The message itself rolls up to make way for the next one.
                     ZStack(alignment: .leading) {
                         snippet(message, preview)
                             .id(message.eventID)
-                            .transition(.push(from: .bottom))
+                            .compatPushFromBottomTransition()
                     }
                     .clipped()
                 }
@@ -203,7 +203,7 @@ struct PinnedListView: View {
                             return .handled
                         })
                     }
-                    .onGeometryChange(for: CGFloat.self, of: { max($0.size.width - PinnedRow.margin * 2, 120) }) {
+                    .compatOnGeometryChange(for: CGFloat.self, of: { max($0.size.width - PinnedRow.margin * 2, 120) }) {
                         contentWidth = $0
                     }
                 } else if pins.isLoading || !pins.pinnedEventIDs.isEmpty {

@@ -294,7 +294,7 @@ extension AccountSession {
         guard let next = scheduledMessages.first(where: { $0.failure == nil && $0.due > now }) else { return }
         scheduledWatch = Task { [weak self] in
             // A moment after, for the server to have sent its own.
-            try? await Task.sleep(for: .seconds(next.due.timeIntervalSinceNow + (next.isHeldByServer ? 2 : 0)))
+            try? await Task.sleep(seconds: next.due.timeIntervalSinceNow + (next.isHeldByServer ? 2 : 0))
             guard !Task.isCancelled else { return }
             self?.watchScheduled()
         }

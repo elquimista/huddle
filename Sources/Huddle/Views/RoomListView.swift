@@ -223,16 +223,26 @@ private struct RoomListSection: View {
 
     private var sectioned: some View {
         FoldingSection(isExpanded: isExpanded) {
-            ForEach(section.rooms) { room in WithPerceptionTracking {
-                RoomListRow(account: account, room: room, actions: actions)
-            } }
-            .dropDestination(for: String.self) { roomIDs, _ in drop(roomIDs) }
+            if #available(macOS 13.0, *) {
+                ForEach(section.rooms) { room in WithPerceptionTracking {
+                    RoomListRow(account: account, room: room, actions: actions)
+                } }
+                .dropDestination(for: String.self) { roomIDs, _ in _ = drop(roomIDs) }
+            } else {
+                ForEach(section.rooms) { room in WithPerceptionTracking {
+                    RoomListRow(account: account, room: room, actions: actions)
+                } }
+            }
             if section.rooms.isEmpty {
-                Text("Drag rooms here, or use a room’s Move To menu.")
+                let emptyHint = Text("Drag rooms here, or use a room’s Move To menu.")
                     .font(.callout)
                     .foregroundStyle(.tertiary)
                     .padding(.vertical, 6)
-                    .dropDestination(for: String.self) { roomIDs, _ in drop(roomIDs) }
+                if #available(macOS 13.0, *) {
+                    emptyHint.dropDestination(for: String.self) { roomIDs, _ in drop(roomIDs) }
+                } else {
+                    emptyHint
+                }
             }
         } header: {
             header
@@ -269,7 +279,7 @@ private struct RoomListSection: View {
         }
         .contentShape(Rectangle())
         .background(SectionHeaderKeeper())
-        .dropDestination(for: String.self) { roomIDs, _ in drop(roomIDs) }
+        .modifier(RoomDropDestination(drop: drop))
         .contextMenu { WithPerceptionTracking { headerMenu } }
         .accessibilityElement(children: .combine)
         .modifier(VoiceOverOnlyActions { headerMenu })
@@ -518,7 +528,19 @@ struct VoiceOverOnlyActions<Actions: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         if voiceOverIsOn || DevHooks.accessibilityActions {
-            content.accessibilityActions(actions)
+            content.compatAccessibilityActions(actions)
+        } else {
+            content
+        }
+    }
+}
+
+private struct RoomDropDestination: ViewModifier {
+    let drop: ([String]) -> Bool
+
+    func body(content: Content) -> some View {
+        if #available(macOS 13.0, *) {
+            content.dropDestination(for: String.self) { roomIDs, _ in drop(roomIDs) }
         } else {
             content
         }
@@ -1085,7 +1107,7 @@ private struct RoomListFilters: View {
             }
             // A button's menu, plain: its label as drawn, the arrows and all, as a borderless
             // menu's isn't (that keeps only the title).
-            .menuStyle(.button)
+            .compatMenuStyleButton()
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
@@ -1094,7 +1116,7 @@ private struct RoomListFilters: View {
             .accessibilityValue("Sorted by \(sort.title.lowercased())")
         }
         .padding(.top, 2)
-        .listRowSeparator(.hidden)
+        .compatListRowSeparatorHidden()
     }
 
     /// A chip's state: on while it's the filter; turned on, it's the filter, another one going off.

@@ -42,8 +42,8 @@ struct AvatarView: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(isSquare ? AnyShape(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
-                            : AnyShape(Circle()))
+        .clipShape(isSquare ? ErasedShape(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
+                            : ErasedShape(Circle()))
         .task(id: url) {
             guard let url else {
                 image = nil

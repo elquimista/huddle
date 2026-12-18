@@ -43,7 +43,7 @@ extension AccountSession {
             while !Task.isCancelled {
                 await self?.refreshAccountSettings()
                 if NSApp.isActive || DevHooks.assumesActive {
-                    try? await Task.sleep(for: .seconds(15))
+                    try? await Task.sleep(seconds: 15)
                 } else {
                     await Self.waitUntilActive()
                 }

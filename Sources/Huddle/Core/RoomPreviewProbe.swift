@@ -244,7 +244,7 @@ final class RoomPreviewProbe {
         }
         threadsTask = Task { [weak self] in
             // A moment for more of the same burst to arrive.
-            try? await Task.sleep(for: .milliseconds(250))
+            try? await Task.sleep(milliseconds: 250)
             while let self, !Task.isCancelled {
                 self.threadsAgain = false
                 let activity = await self.threadActivity()

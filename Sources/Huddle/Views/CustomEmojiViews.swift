@@ -242,7 +242,7 @@ final class CustomEmojiImages {
         guard clock == nil else { return }
         clock = Task { [weak self] in
             while let self, !Task.isCancelled, let wait = self.advance() {
-                try? await Task.sleep(for: .seconds(wait))
+                try? await Task.sleep(seconds: wait)
             }
             self?.clock = nil
         }
@@ -443,7 +443,7 @@ private struct EmojiOverText: View {
                 guard !moving.isEmpty else { return }
                 CustomEmojiImages.shared.play(moving)
                 // Shown until the task is cancelled: gone from the screen, hidden in a kept room, or showing others.
-                while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+                while !Task.isCancelled { try? await Task.sleep(seconds: 3600) }
                 CustomEmojiImages.shared.pause(moving)
             }
     } }

@@ -204,7 +204,7 @@ struct ThreadPanel: View {
                     .font(.headline)
                     // Swapped outright as it glides aside for the back button: a crossfade
                     // would show both words, one shifted against the other.
-                    .contentTransition(.identity)
+                    .compatContentTransitionIdentity()
                 Text(roomName)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -221,7 +221,7 @@ struct ThreadPanel: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .keyboardShortcut(pageTakesEscape ? nil : .cancelAction)
+            .compatKeyboardShortcut(pageTakesEscape ? nil : .cancelAction)
             .help("Close")
             .accessibilityLabel("Close")
         }

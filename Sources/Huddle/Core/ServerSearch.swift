@@ -33,7 +33,7 @@ struct ServerSearch {
         } catch Failure.server(let message) where message == "M_UNKNOWN_TOKEN" {
             // An access token that has just expired: the SDK refreshes it on its next request
             // of its own (sync makes one every few seconds), so try once more after that.
-            try await Task.sleep(for: .seconds(3))
+            try await Task.sleep(seconds: 3)
             return try await request(term, roomIDs: roomIDs, nextBatch: nextBatch)
         }
     }

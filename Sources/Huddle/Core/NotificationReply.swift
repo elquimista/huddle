@@ -47,7 +47,7 @@ extension Notifier {
     func waitForAccount(_ accountID: String) async {
         for _ in 0..<60 {
             if let store, !store.isRestoring, store.accounts.contains(where: { $0.id == accountID }) { return }
-            try? await Task.sleep(for: .milliseconds(500))
+            try? await Task.sleep(milliseconds: 500)
         }
     }
 
@@ -59,7 +59,7 @@ extension Notifier {
                account.room(id: roomID) != nil {
                 return account
             }
-            try? await Task.sleep(for: .milliseconds(500))
+            try? await Task.sleep(milliseconds: 500)
         }
         return nil
     }

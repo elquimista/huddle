@@ -130,7 +130,7 @@ final class VerificationFlow {
                     self?.attach(controller)
                     return
                 }
-                try? await Task.sleep(for: .seconds(delay))
+                try? await Task.sleep(seconds: delay)
                 delay = min(delay * 2, 60)
             }
         }
@@ -238,7 +238,7 @@ final class VerificationFlow {
             // accepted. If it hasn't after a moment, start it from here.
             startTask?.cancel()
             startTask = Task {
-                try? await Task.sleep(for: .seconds(1.5))
+                try? await Task.sleep(seconds: 1.5)
                 guard !Task.isCancelled, step == .starting, !sasStarted else { return }
                 try? await controller.startSasVerification()
             }

@@ -23,8 +23,8 @@ struct EditableAvatar<Picture: View>: View {
     @State private var isHovering = false
     @State private var anchor = MenuAnchor()
 
-    private var shape: AnyShape {
-        cornerRadius.map { AnyShape(RoundedRectangle(cornerRadius: $0, style: .continuous)) } ?? AnyShape(Circle())
+    private var shape: ErasedShape {
+        cornerRadius.map { ErasedShape(RoundedRectangle(cornerRadius: $0, style: .continuous)) } ?? ErasedShape(Circle())
     }
 
     private var isEnabled: Bool { canChange && !isBusy }
@@ -70,7 +70,7 @@ struct EditableAvatar<Picture: View>: View {
         .help(isEnabled ? "Change the picture" : "")
         .accessibilityLabel(isEnabled ? "Change picture" : "Picture")
         // The menu's choices, straight from VoiceOver's actions.
-        .accessibilityActions {
+        .compatAccessibilityActions {
             if isEnabled {
                 if let showLarge { Button("View Picture", action: showLarge) }
                 Button("Choose Picture") { pick() }

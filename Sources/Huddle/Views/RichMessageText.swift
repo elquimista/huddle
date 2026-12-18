@@ -180,18 +180,38 @@ struct MessageTableView: View {
     let table: MessageSegments.Table
 
     var body: some View { WithPerceptionTracking {
-        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
-            ForEach(table.rows.indices, id: \.self) { row in
-                if row > 0 {
-                    // As wide as the table, not as all the room there is.
-                    Divider()
-                        .opacity(table.headerRows.contains(row - 1) ? 1 : 0.5)
-                        .gridCellUnsizedAxes(.horizontal)
+        Group {
+            if #available(macOS 13.0, *) {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+                    ForEach(table.rows.indices, id: \.self) { row in
+                        if row > 0 {
+                            // As wide as the table, not as all the room there is.
+                            Divider()
+                                .opacity(table.headerRows.contains(row - 1) ? 1 : 0.5)
+                                .gridCellUnsizedAxes(.horizontal)
+                        }
+                        GridRow {
+                            ForEach(0..<table.columns, id: \.self) { column in
+                                MessageText.text(table.rows[row][column])
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
                 }
-                GridRow {
-                    ForEach(0..<table.columns, id: \.self) { column in
-                        MessageText.text(table.rows[row][column])
-                            .fixedSize(horizontal: false, vertical: true)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(table.rows.indices, id: \.self) { row in
+                        if row > 0 {
+                            Divider()
+                                .opacity(table.headerRows.contains(row - 1) ? 1 : 0.5)
+                        }
+                        HStack(alignment: .top, spacing: 16) {
+                            ForEach(0..<table.columns, id: \.self) { column in
+                                MessageText.text(table.rows[row][column])
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
                     }
                 }
             }
@@ -459,7 +479,7 @@ private struct LinkActions: ViewModifier {
 
     func body(content: Content) -> some View {
         if !links.isEmpty, voiceOverIsOn || DevHooks.accessibilityActions {
-            content.accessibilityActions {
+            content.compatAccessibilityActions {
                 // Last first: SwiftUI lists actions back to front, and VoiceOver should read them
                 // in the message's order.
                 ForEach(links.reversed()) { link in

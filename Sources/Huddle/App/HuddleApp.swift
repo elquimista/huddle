@@ -10,17 +10,15 @@ struct HuddleApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        // Under a fixed name, so macOS finds it again whatever changes inside it (MainWindow).
-        WindowGroup(id: MainWindow.id) { WithPerceptionTracking {
+        WindowGroup { WithPerceptionTracking {
             RootView()
                 .environment(store)
-                .frame(minWidth: 720, minHeight: 540)
+                .frame(minWidth: 720, idealWidth: 1040, minHeight: 540, idealHeight: 680)
                 .task { await store.restore() }
                 .onChanged(of: store.totalBadgeCount, initial: true) { _, count in
                     NSApp.dockTile.badgeLabel = count > 0 ? "\(count)" : nil
                 }
         } }
-        .defaultSize(width: 1040, height: 680)
         .commands { menus }
 
         Settings {
@@ -186,19 +184,18 @@ struct MainView: View {
         }
     }
 
-    var body: some View { WithPerceptionTracking {
-        NavigationSplitView {
-            sidebarColumns
+    @ViewBuilder private var splitSidebar: some View {
+        sidebarColumns
             // Measured inside the column-width modifier: outside it, the split view no longer
             // sees the width and opens the sidebar far narrower than its minimum.
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sidebar.width = $0 }
+            .compatOnGeometryChange(for: CGFloat.self, of: { $0.size.width }) { sidebar.width = $0 }
             .sidebarColumnWidth()
             .toolbar {
                 ToolbarItem(placement: .automatic) {
                     AccountBar(sidebar: sidebar)
                 }
-                if !account.reminders.isEmpty {
-                    ToolbarItem(placement: .primaryAction) {
+                ToolbarItem(placement: .primaryAction) {
+                    if !account.reminders.isEmpty {
                         RemindersButton(account: account)
                     }
                 }
@@ -211,13 +208,30 @@ struct MainView: View {
                     .help("New message (⌘N)")
                 }
             }
-        } detail: {
-            detailColumns
+    }
+
+    @ViewBuilder private var splitDetail: some View {
+        detailColumns
             // The open room's buttons: one set, following the room (`RoomToolbar`).
             .toolbar {
-                if let roomID = account.roomShowingConversation {
-                    RoomToolbar(account: account, roomID: roomID)
+                RoomToolbar(account: account, roomID: account.roomShowingConversation)
+            }
+    }
+
+    var body: some View { WithPerceptionTracking {
+        Group {
+            if #available(macOS 13.0, *) {
+                NavigationSplitView {
+                    splitSidebar
+                } detail: {
+                    splitDetail
                 }
+            } else {
+                NavigationView {
+                    splitSidebar
+                    splitDetail
+                }
+                .navigationViewStyle(.columns)
             }
         }
         .onChanged(of: account.id, initial: true) {
@@ -519,7 +533,7 @@ private struct GoCommands: View {
                 Toggle(space.shownName, isOn: Binding(
                     get: { account.selectedSpaceID == space.roomId },
                     set: { _ in account.choose(inRail: .space(space.roomId)) }))
-                    .keyboardShortcut(RailShortcut.space(at: index))
+                    .compatKeyboardShortcut(RailShortcut.space(at: index))
                     .disabled(paused)
             } }
         }
@@ -629,8 +643,8 @@ private struct AccountCommands: View {
         ForEach(Array(store.accounts.enumerated()), id: \.element.id) { index, account in WithPerceptionTracking {
             Toggle(account.displayName ?? account.userID, isOn: Binding(
                 get: { store.selectedID == account.id }, set: { _ in store.selectedID = account.id }))
-                .keyboardShortcut(index < 9 ? KeyboardShortcut(KeyEquivalent(Character("\(index + 1)")),
-                                                               modifiers: .control) : nil)
+                .compatKeyboardShortcut(index < 9 ? KeyboardShortcut(KeyEquivalent(Character("\(index + 1)")),
+                                                                     modifiers: .control) : nil)
                 .disabled(paused)
         } }
         Button("Add Account…") {

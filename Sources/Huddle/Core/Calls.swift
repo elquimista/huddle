@@ -110,7 +110,7 @@ final class CallSession {
                 config: VirtualElementCallWidgetConfig(intent: intent, skipLobby: true))
             let isDark = NSApp.effectiveAppearance.isDark
             let props = ClientProperties(clientId: Bundle.main.bundleIdentifier ?? "app.huddle.Huddle",
-                                         languageTag: Locale.current.identifier(.bcp47),
+                                         languageTag: Locale.current.bcp47Identifier,
                                          theme: isDark ? "dark" : "light")
             let address = try await generateWebviewUrl(widgetSettings: settings, room: room, props: props)
             guard let url = URL(string: address) else { return fail("The call screen couldn’t be set up.") }
@@ -122,7 +122,7 @@ final class CallSession {
             // Element Call shows what went wrong on its own screen, which isn't shown: given time
             // to join, a call that hasn't is taken as failed.
             tasks.append(Task { [weak self] in
-                try? await Task.sleep(for: .seconds(30))
+                try? await Task.sleep(seconds: 30)
                 guard let self, !Task.isCancelled, self.joined == nil, !self.hasEnded else { return }
                 self.fail("The call couldn’t be joined.")
                 self.webView?.loadHTMLString("", baseURL: nil)
@@ -303,7 +303,7 @@ final class CallSession {
         guard hasLoaded, webView != nil, failure == nil else { return end() }
         request("im.vector.hangup")
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(4))
+            try? await Task.sleep(seconds: 4)
             self?.end()
         }
     }

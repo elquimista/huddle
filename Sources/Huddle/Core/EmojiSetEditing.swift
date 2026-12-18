@@ -199,7 +199,7 @@ enum EmojiImport {
             if isFolder.boolValue {
                 found += pictures(in: url, group: url.lastPathComponent)
             } else if type?.conforms(to: .zip) == true {
-                let folder = scratch.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+                let folder = scratch.appendingCompatPath(UUID().uuidString, isDirectory: true)
                 try unzip(url, into: folder)
                 found += pictures(in: folder, group: url.deletingPathExtension().lastPathComponent)
             } else if type?.conforms(to: .image) == true {
@@ -289,7 +289,7 @@ enum EmojiImport {
             url = components.url ?? url
         }
         if url.pathExtension.lowercased() != "json" {
-            url = url.appending(path: "packs", directoryHint: .isDirectory).appending(path: "index.json")
+            url = url.appendingCompatPath("packs", isDirectory: true).appendingCompatPath("index.json", isDirectory: false)
         }
         let json = try object(from: try await fetch(url))
         if let packs = json["packs"] as? [String] {

@@ -183,11 +183,13 @@ enum PastedText {
         return runs
     }
 
+    private static let rtfMarkerRegex = CompatRegex(#"^\t?[^\t\n]{0,12}\t"#)
+
     /// An RTF list's item starts with its marker, between tabs ("\t•\t"), which Markdown writes
     /// itself.
     private static func dropMarker(from runs: inout [Run]) {
         let text = runs.map(\.text).joined()
-        guard let marker = text.firstMatch(of: #/^\t?[^\t\n]{0,12}\t/#) else { return }
+        guard let marker = Self.rtfMarkerRegex.firstMatch(in: text) else { return }
         var remaining = text.distance(from: text.startIndex, to: marker.range.upperBound)
         while remaining > 0, !runs.isEmpty {
             let count = runs[0].text.count
@@ -1038,15 +1040,19 @@ private struct HTMLReader {
         guard let alt = node.attributes["alt"]?.trimmingCharacters(in: .whitespaces), !alt.isEmpty else { return nil }
         if node.attributes["data-mx-emoticon"] != nil { return alt }
         if alt.count <= 3, alt.unicodeScalars.contains(where: { $0.properties.isEmojiPresentation }) { return alt }
-        if alt.wholeMatch(of: #/:[\w+-]+:/#) != nil { return alt }
+        if Self.shortcodeAltRegex.wholeMatch(in: alt) != nil { return alt }
         return nil
     }
+
+    private static let shortcodeAltRegex = CompatRegex(#":[\w+-]+:"#)
+    private static let wordLevelRegex = CompatRegex(#"level(\d+)"#)
+    private static let wordOrderedMarkerRegex = CompatRegex(#"[0-9]{1,3}[.)]|[a-zA-Z]{1,5}[.)]"#)
 
     /// A paragraph Word made a list item of: its depth, and whether it's numbered.
     private static func wordListItem(_ node: HTMLNode) -> (level: Int, ordered: Bool)? {
         guard let list = node.css["mso-list"], list != "ignore",
               node.classes.contains(where: { $0.hasPrefix("msolistparagraph") }) || list.contains("level") else { return nil }
-        let level = list.firstMatch(of: #/level(\d+)/#).flatMap { Int($0.output.1) } ?? 1
+        let level = Self.wordLevelRegex.firstMatch(in: list)?.group(1).flatMap(Int.init) ?? 1
         var marker = ""
         func findMarker(_ node: HTMLNode) {
             for child in node.children where marker.isEmpty && !child.isText {
@@ -1060,7 +1066,7 @@ private struct HTMLReader {
             }
         }
         findMarker(node)
-        let ordered = marker.wholeMatch(of: #/[0-9]{1,3}[.)]|[a-zA-Z]{1,5}[.)]/#) != nil
+        let ordered = Self.wordOrderedMarkerRegex.wholeMatch(in: marker) != nil
         return (level, ordered)
     }
 }

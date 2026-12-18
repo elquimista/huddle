@@ -345,7 +345,7 @@ extension View {
     /// A list row that can be dragged, on macOS 14. On macOS 13 a draggable row (`draggable` or
     /// `onDrag` alike) takes the click meant to select it, so there it can't be dragged: its menu
     /// moves it instead.
-    @ViewBuilder func listRowDraggable<T: Transferable, Preview: View>(_ payload: T, @ViewBuilder preview: () -> Preview) -> some View {
+    @ViewBuilder func listRowDraggable<Preview: View>(_ payload: String, @ViewBuilder preview: () -> Preview) -> some View {
         if #available(macOS 14, *) { draggable(payload, preview: preview) } else { self }
     }
 }
@@ -406,6 +406,10 @@ enum Symbols {
     static var ignored: String {
         if #available(macOS 14, *) { "person.slash" } else { "person.crop.circle.badge.xmark" }
     }
+    /// Room unavailable empty state (`questionmark.bubble` came with macOS 13).
+    static var roomUnavailable: String {
+        if #available(macOS 13, *) { "questionmark.bubble" } else { "questionmark.circle" }
+    }
 }
 
 extension View {
@@ -415,8 +419,10 @@ extension View {
     @ViewBuilder func sidebarColumnWidth() -> some View {
         if #available(macOS 14, *) {
             navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 460)
-        } else {
+        } else if #available(macOS 13, *) {
             navigationSplitViewColumnWidth(min: 340, ideal: 340, max: 460)
+        } else {
+            frame(minWidth: 340, idealWidth: 340, maxWidth: 460)
         }
     }
 }

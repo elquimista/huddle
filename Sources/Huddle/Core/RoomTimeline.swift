@@ -500,7 +500,7 @@ final class RoomTimeline {
         while !Task.isCancelled, sharesTyping(),
               let last = lastKeystroke, Date.now.timeIntervalSince(last) < 4 {
             sendTypingNotice(true)
-            try? await Task.sleep(for: .seconds(3.4))
+            try? await Task.sleep(seconds: 3.4)
         }
         guard !Task.isCancelled else { return }
         typingKeeper = nil
@@ -586,7 +586,7 @@ final class RoomTimeline {
                 Task { [weak self] in
                     while let self, self.rows.count < wanted, self.hasMoreHistory, !Task.isCancelled {
                         await self.loadOlder()
-                        try? await Task.sleep(for: .milliseconds(50))
+                        try? await Task.sleep(milliseconds: 50)
                     }
                 }
             }
@@ -898,7 +898,7 @@ final class RoomTimeline {
             guard hasMoreHistory, rows.count < limit, !Task.isCancelled else { return nil }
             await loadOlder()
             // The loaded messages reach `rows` through the update stream, a moment later.
-            try? await Task.sleep(for: .milliseconds(120))
+            try? await Task.sleep(milliseconds: 120)
         }
         return rows.first(where: { $0.eventID == eventID })?.id
     }
@@ -935,7 +935,7 @@ final class RoomTimeline {
         guard profileRebuildTask == nil else { return }
         profileRebuildTask = Task { [weak self] in
             // Gather a burst of profile lookups arriving together into a single row rebuild.
-            try? await Task.sleep(for: .milliseconds(40))
+            try? await Task.sleep(milliseconds: 40)
             guard let self, !Task.isCancelled else { return }
             self.profileRebuildTask = nil
             self.nameVersion += 1
@@ -1363,12 +1363,12 @@ final class RoomTimeline {
                 var row: String?
                 for _ in 0..<40 where row == nil {
                     row = self.unsentImageRows(in: self.rows).subtracting(self.handover?.before ?? []).first
-                    if row == nil { try? await Task.sleep(for: .milliseconds(75)) }
+                    if row == nil { try? await Task.sleep(milliseconds: 75) }
                 }
                 self.dequeue(next.id)
                 // Wait for it to be sent, or given up on, before starting the next.
                 while let row, !Task.isCancelled, self.unsentImageRows(in: self.rows).contains(row) {
-                    try? await Task.sleep(for: .milliseconds(150))
+                    try? await Task.sleep(milliseconds: 150)
                 }
             }
             self?.imageQueueTask = nil

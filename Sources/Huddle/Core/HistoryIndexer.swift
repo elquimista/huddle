@@ -35,14 +35,14 @@ final class HistoryIndexer {
 
     /// Rooms are gone through this many messages at a time, with this long between pages.
     private static let pageSize: UInt16 = 100
-    private static let pause = Duration.milliseconds(DevHooks.indexPauseMilliseconds ?? 300)
+    private static let pauseMilliseconds = DevHooks.indexPauseMilliseconds ?? 300
 
     func start(for account: AccountSession) {
         self.account = account
         guard task == nil, Self.isEnabled else { return }
         task = Task { [weak self] in
             // After the SDK's own first pass over recent weeks has had a head start.
-            try? await Task.sleep(for: .seconds(15))
+            try? await Task.sleep(seconds: 15)
             await self?.run()
         }
     }
@@ -105,7 +105,7 @@ final class HistoryIndexer {
                     await IndexingSchedule.shared.waitUntilIdle()
                     guard !Task.isCancelled, Self.isEnabled else { return }
                     while account?.syncState != .running {
-                        try? await Task.sleep(for: .seconds(5))
+                        try? await Task.sleep(seconds: 5)
                         guard !Task.isCancelled, Self.isEnabled else { return }
                     }
                     guard IndexingSchedule.shared.isIdle else { continue }
@@ -118,7 +118,7 @@ final class HistoryIndexer {
                     let outcome = await indexWholeHistory(of: roomID)
                     // Give the dropped timeline's event-cache subscriber a moment to shrink
                     // backfilled chunks before probes re-attach.
-                    try? await Task.sleep(for: .milliseconds(50))
+                    try? await Task.sleep(milliseconds: 50)
                     account?.roomBeingIndexed = nil
                     switch outcome {
                     case .done:
@@ -140,11 +140,11 @@ final class HistoryIndexer {
                     }
                 }
                 // A breath between rooms too, as between pages.
-                try? await Task.sleep(for: Self.pause)
+                try? await Task.sleep(milliseconds: Self.pauseMilliseconds)
             }
             pending = later
             // Rooms on screen: again in a while, once they may not be.
-            if !pending.isEmpty { try? await Task.sleep(for: .seconds(60)) }
+            if !pending.isEmpty { try? await Task.sleep(seconds: 60) }
         }
         isRunning = false
     }
@@ -182,7 +182,7 @@ final class HistoryIndexer {
                 return .stopped
             }
             if !IndexingSchedule.shared.isIdle || account?.syncState != .running { return .paused }
-            try? await Task.sleep(for: Self.pause)
+            try? await Task.sleep(milliseconds: Self.pauseMilliseconds)
         }
         return .stopped
     }

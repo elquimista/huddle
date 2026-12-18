@@ -65,10 +65,10 @@ struct BubbleShape: Shape {
         // On the sender's side at the foot: tight where the next bubble runs on, square where
         // the tail takes over.
         let bottom = joinsBelow ? t : 0
-        let radii = isOwn
-            ? RectangleCornerRadii(topLeading: r, bottomLeading: r, bottomTrailing: bottom, topTrailing: top)
-            : RectangleCornerRadii(topLeading: top, bottomLeading: bottom, bottomTrailing: r, topTrailing: r)
-        var path = UnevenRoundedRectangle(cornerRadii: radii, style: .continuous).path(in: body)
+        let shape = isOwn
+            ? UnevenRoundedShape(topLeading: r, bottomLeading: r, bottomTrailing: bottom, topTrailing: top)
+            : UnevenRoundedShape(topLeading: top, bottomLeading: bottom, bottomTrailing: r, topTrailing: r)
+        var path = shape.path(in: body)
         if !joinsBelow { path.addPath(tail(in: rect, body: body)) }
         return path
     }
@@ -147,14 +147,21 @@ extension View {
 
 extension View {
     /// At most this wide, and no wider than the content needs.
-    func widthCap(_ maxWidth: CGFloat) -> some View {
-        WidthCap(maxWidth: maxWidth) { self }
+    @ViewBuilder func widthCap(_ maxWidth: CGFloat) -> some View {
+        if #available(macOS 13.0, *) {
+            WidthCap(maxWidth: maxWidth) { self }
+        } else {
+            self
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: maxWidth, alignment: .leading)
+        }
     }
 }
 
 /// Offers its content no more than a given width, and takes only what the content uses: a
 /// bubble hugs a short message and wraps a long one at the cap. (A frame with a maximum width
 /// would take the whole of it.)
+@available(macOS 13.0, *)
 struct WidthCap: Layout {
     let maxWidth: CGFloat
 

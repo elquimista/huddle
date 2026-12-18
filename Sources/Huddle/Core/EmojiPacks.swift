@@ -270,8 +270,9 @@ struct Emoticons: Equatable {
     static func used(inHTML html: String?) -> [Emoticon] {
         guard let html, html.contains("data-mx-emoticon") else { return [] }
         var found: [Emoticon] = []
-        for tag in html.matches(of: #/<img\b[^>]*>/#.ignoresCase()) {
-            let tag = String(tag.output)
+        let imgTagRegex = CompatRegex(#"<img\b[^>]*>"#, options: [.caseInsensitive])
+        for tagMatch in imgTagRegex.matches(in: html) {
+            let tag = tagMatch.full
             guard tag.contains("data-mx-emoticon"), let url = attribute("src", in: tag), url.hasPrefix("mxc://"),
                   let alt = attribute("alt", in: tag) ?? attribute("title", in: tag) else { continue }
             let shortcode = alt.trimmingCharacters(in: CharacterSet(charactersIn: ":"))

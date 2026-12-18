@@ -188,9 +188,7 @@ private struct CallStripStatusText: View {
     } }
 
     private static func duration(from start: Date, to now: Date) -> String {
-        let seconds = max(0, Int(now.timeIntervalSince(start)))
-        let pattern: Duration.TimeFormatStyle.Pattern = seconds >= 3600 ? .hourMinuteSecond : .minuteSecond
-        return Duration.seconds(seconds).formatted(.time(pattern: pattern))
+        DurationFormat.clock(max(0, floor(now.timeIntervalSince(start))))
     }
 }
 

@@ -147,13 +147,13 @@ struct ImageMessageView: View {
             }
         }
         // An animation only runs while it can be seen.
-        .onGeometryChange(for: Placement.self) { [scrollViewport] proxy in
+        .compatOnGeometryChange(for: Placement.self, of: { [scrollViewport] proxy in
             guard let visible = ScrollSpace.visibleBounds(proxy, viewport: scrollViewport) else {
                 return Placement(isOnScreen: true, isAboveReading: false)
             }
             let frame = proxy.frame(in: .local)
             return Placement(isOnScreen: visible.intersects(frame), isAboveReading: frame.maxY <= visible.midY)
-        } action: { placement in
+        }) { placement in
             isOnScreen = placement.isOnScreen
             isAboveReading = placement.isAboveReading
         }
@@ -273,19 +273,35 @@ struct ImageMessageView: View {
             }
         }
         .frame(height: 26)
-        return ViewThatFits {
-            VStack(spacing: 4) {
-                symbol
-                Text(isLoading ? "Loading Picture…" : reason.canBeShown ? "Show Picture" : "Too Large to Show")
-                    .font(.caption.weight(.semibold))
-                Text(Self.describe(reason))
-                    .font(.caption2)
-                    .monospacedDigit()
-                    .opacity(0.8)
-            }
-            .fixedSize()
-            .padding(8)
+        let detailed = VStack(spacing: 4) {
             symbol
+            Text(isLoading ? "Loading Picture…" : reason.canBeShown ? "Show Picture" : "Too Large to Show")
+                .font(.caption.weight(.semibold))
+            Text(Self.describe(reason))
+                .font(.caption2)
+                .monospacedDigit()
+                .opacity(0.8)
+        }
+        .fixedSize()
+        .padding(8)
+        return Group {
+            if #available(macOS 13.0, *) {
+                ViewThatFits {
+                    detailed
+                    symbol
+                }
+            } else {
+                GeometryReader { geo in
+                    Group {
+                        if geo.size.width >= 130 && geo.size.height >= 72 {
+                            detailed
+                        } else {
+                            symbol
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
         }
         .foregroundStyle(isOnBlur ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
         .modifier(DarkIf(isOnBlur))

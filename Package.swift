@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "Huddle",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v12)],
     dependencies: [
         .package(path: "Vendor/MatrixRustSDK"),
         // Updates: Check for Updates, and installing them. Bundled into the app by build-app.sh.

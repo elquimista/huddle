@@ -109,7 +109,7 @@ struct RoomView: View {
                 // People's colours as this room has them, everywhere inside it (NameColors).
                 .environment(\.nameColorRoom, roomID)
             } else {
-                EmptyState("Room Unavailable", systemImage: "questionmark.bubble")
+                EmptyState("Room Unavailable", systemImage: Symbols.roomUnavailable)
             }
         }
         .environment(\.accountSession, account)
@@ -392,20 +392,20 @@ private struct PanelResizeHandle: View {
 /// its own, which follows what it reads: the toolbar's content doesn't.
 struct RoomToolbar: ToolbarContent {
     let account: AccountSession
-    let roomID: String
+    let roomID: String?
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            RoomCallButton(account: account, roomID: roomID)
+            if let roomID { RoomCallButton(account: account, roomID: roomID) }
         }
         ToolbarItem(placement: .primaryAction) {
-            RoomPanelButton(account: account, roomID: roomID, content: .search)
+            if let roomID { RoomPanelButton(account: account, roomID: roomID, content: .search) }
         }
         ToolbarItem(placement: .primaryAction) {
-            RoomPanelButton(account: account, roomID: roomID, content: .info)
+            if let roomID { RoomPanelButton(account: account, roomID: roomID, content: .info) }
         }
         ToolbarItem(placement: .primaryAction) {
-            RoomPanelButton(account: account, roomID: roomID, content: .threadList)
+            if let roomID { RoomPanelButton(account: account, roomID: roomID, content: .threadList) }
         }
     }
 }

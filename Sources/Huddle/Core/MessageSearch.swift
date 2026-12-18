@@ -250,7 +250,7 @@ final class MessageSearch {
         }
         isPending = true
         queryTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
+            try? await Task.sleep(milliseconds: 250)
             guard !Task.isCancelled, let self else { return }
             // The last query's results go at once, rather than when the SDK gets round to it.
             localResults = []

@@ -748,7 +748,7 @@ final class AccountSession: Identifiable {
                 let handle = client.runSearchBackfill(strategy: .foreground)
                 self?.searchBackfill = handle
                 while !Task.isCancelled, !handle.isFinished(), IndexingSchedule.shared.isIdle {
-                    try? await Task.sleep(for: .seconds(2))
+                    try? await Task.sleep(seconds: 2)
                 }
                 self?.searchBackfill = nil
                 if handle.isFinished() { return }
@@ -775,7 +775,7 @@ final class AccountSession: Identifiable {
             let delay = min(60.0, 2.0 * pow(2.0, Double(restartAttempts)))
             restartAttempts += 1
             restartTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(delay))
+                try? await Task.sleep(seconds: delay)
                 guard !Task.isCancelled, let self else { return }
                 self.restartTask = nil
                 guard let syncService = self.syncService, !self.needsReauth else { return }
@@ -860,7 +860,7 @@ final class AccountSession: Identifiable {
         guard !pendingClears.contains(roomID) else { return }
         pendingClears.insert(roomID)
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(seconds: 3)
             guard let self else { return }
             self.pendingClears.remove(roomID)
             guard let room = self.roomHandles[roomID], self.syncService != nil else { return }
@@ -1172,7 +1172,7 @@ final class AccountSession: Identifiable {
         } else if threadRechecks == nil {
             threadRechecks = Task { [weak self] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(20))
+                    try? await Task.sleep(seconds: 20)
                     guard let self, !Task.isCancelled else { return }
                     for (roomID, activity) in self.threadActivity where !activity.unread.isEmpty {
                         self.probes[roomID]?.recheckThreads()
@@ -1218,7 +1218,7 @@ final class AccountSession: Identifiable {
     private func syncAfreshAfterIgnoring() {
         afreshTask?.cancel()
         afreshTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1))
+            try? await Task.sleep(seconds: 1)
             guard let self, !Task.isCancelled, let syncService = self.syncService else { return }
             await syncService.expireSessions()
             guard !Task.isCancelled else { return }
@@ -1650,7 +1650,7 @@ final class AccountSession: Identifiable {
         let room = try await client.awaitRoomRemoteEcho(roomId: roomID)
         for _ in 0..<40 {
             if (try? await room.getPowerLevels()) != nil { break }
-            try await Task.sleep(for: .milliseconds(250))
+            try await Task.sleep(milliseconds: 250)
         }
         try await spaceService?.addChildToSpace(childId: roomID, spaceId: spaceID)
     }
@@ -2287,7 +2287,7 @@ final class AccountSession: Identifiable {
     private func updateSubscriptions(now: Bool = false) {
         subscriptionTask?.cancel()
         subscriptionTask = Task { [weak self] in
-            if !now { try? await Task.sleep(for: .milliseconds(350)) }
+            if !now { try? await Task.sleep(milliseconds: 350) }
             guard let self, !Task.isCancelled, let roomListService = self.roomListService else { return }
             // Most recent first, up to the limit; open rooms always.
             let order = Dictionary(uniqueKeysWithValues: self.rooms.enumerated().map { ($1.id, $0) })

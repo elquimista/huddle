@@ -93,7 +93,7 @@ final class MediaLoader: @unchecked Sendable {
     func displayImage(for image: ImageAttachment, side: Int, isLocal: Bool, askedFor: Bool = false) async -> DisplayImage {
         let keyString = Self.displayKey(for: image, side: side)
         if let cached = cache.object(forKey: keyString as NSString) { return .shown(cached) }
-        if DevHooks.imageLoadDelay > 0 { try? await Task.sleep(for: .seconds(DevHooks.imageLoadDelay)) }
+        if DevHooks.imageLoadDelay > 0 { try? await Task.sleep(seconds: DevHooks.imageLoadDelay) }
 
         let taskKey = "\(keyString)#\(isLocal)#\(askedFor)"
         return await inFlightDisplay.run(key: taskKey) { [self] in

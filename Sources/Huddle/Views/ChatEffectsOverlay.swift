@@ -21,7 +21,7 @@ struct ChatEffectsOverlay: View {
         .onChanged(of: effect, initial: true) { _, effect in play(effect) }
         .task(id: playing?.id) {
             guard let shown = playing else { return }
-            try? await Task.sleep(for: .seconds(shown.particles.duration + 0.2))
+            try? await Task.sleep(seconds: shown.particles.duration + 0.2)
             if playing?.id == shown.id { playing = nil }
         }
     }

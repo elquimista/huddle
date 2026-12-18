@@ -120,7 +120,6 @@ enum CallHistory {
     }
 
     private static func duration(_ seconds: TimeInterval) -> String {
-        Duration.seconds(Int(seconds.rounded()))
-            .formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated))
+        DurationFormat.abbreviatedUnits(seconds)
     }
 }

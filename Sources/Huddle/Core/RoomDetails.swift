@@ -156,7 +156,7 @@ final class RoomDetails {
         let ownUserID = ownUserID
         memberTask = Task {
             if debounced {
-                try? await Task.sleep(for: .milliseconds(500))
+                try? await Task.sleep(milliseconds: 500)
                 guard !Task.isCancelled else { return }
             }
             let loaded: (members: [Member], ownLevel: Int64?)? = await Task.detached(priority: .userInitiated) {

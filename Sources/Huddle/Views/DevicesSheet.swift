@@ -101,7 +101,7 @@ struct DevicesSheet: View {
                     }
                 }
             }
-            .formStyle(.grouped)
+            .compatFormStyleGrouped()
             // Scrolled, its rows would show through under the title.
             .clipped()
             HStack {
@@ -331,7 +331,7 @@ private struct DeviceRow: View {
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
-        .accessibilityActions {
+        .compatAccessibilityActions {
             Button("Rename", action: rename)
             if let signOut { Button("Sign Out", action: signOut) }
         }

@@ -99,6 +99,7 @@ rsync -a --exclude '*.map' --exclude 'vision_wasm_internal*' --exclude 'selfie_s
   --exclude '*.woff' --exclude '*.ogg' Vendor/ElementCall/dist/ "$APP/Contents/Resources/ElementCall/"
 # Its page runs only its own code, from the app (the policy's reasons are in the script).
 python3 -I Scripts/element-call-csp.py "$APP/Contents/Resources/ElementCall/index.html"
+python3 -I Scripts/element-call-monterey.py "$APP/Contents/Resources/ElementCall/assets"
 cp Vendor/ElementCall/LICENSE.txt "$APP/Contents/Resources/Licenses/Element-Call-LICENSE.txt"
 cp "$BIN" "$APP/Contents/MacOS/Huddle"
 if [ "$CONFIG" = release ]; then
@@ -123,7 +124,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleVersion</key><string>$BUILD</string>
     <key>HuddleCommit</key><string>$COMMIT</string>
     <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Felix-Andre Lee</string>
-    <key>LSMinimumSystemVersion</key><string>13.0</string>
+    <key>LSMinimumSystemVersion</key><string>12.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.social-networking</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>

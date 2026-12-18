@@ -237,20 +237,45 @@ struct NewMessageSheet: View {
             Text("To:")
                 .foregroundStyle(.secondary)
                 .frame(height: Self.rowHeight)
-            FlowLayout(spacing: 4) {
-                ForEach(chosen) { person in WithPerceptionTracking {
-                    PersonChip(account: account, person: person) { remove(person) }
-                } }
-                CommandTextField(text: $query, placeholder: chosen.isEmpty ? "Name or Matrix ID" : "",
-                                 focusRequest: focusRequest,
-                                 onSubmit: { submit(people) },
-                                 onMove: { move($0, in: people) },
-                                 onDeleteWhenEmpty: {
-                                     // Backspace in an empty field takes off the last person.
-                                     if let last = chosen.last { remove(last) }
-                                 },
-                                 accessibilityLabel: "To")
-                    .frame(minWidth: 120, minHeight: Self.rowHeight)
+            Group {
+                if #available(macOS 13.0, *) {
+                    FlowLayout(spacing: 4) {
+                        ForEach(chosen) { person in WithPerceptionTracking {
+                            PersonChip(account: account, person: person) { remove(person) }
+                        } }
+                        CommandTextField(text: $query, placeholder: chosen.isEmpty ? "Name or Matrix ID" : "",
+                                         focusRequest: focusRequest,
+                                         onSubmit: { submit(people) },
+                                         onMove: { move($0, in: people) },
+                                         onDeleteWhenEmpty: {
+                                             // Backspace in an empty field takes off the last person.
+                                             if let last = chosen.last { remove(last) }
+                                         },
+                                         accessibilityLabel: "To")
+                            .frame(minWidth: 120, minHeight: Self.rowHeight)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if !chosen.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 4) {
+                                    ForEach(chosen) { person in WithPerceptionTracking {
+                                        PersonChip(account: account, person: person) { remove(person) }
+                                    } }
+                                }
+                            }
+                        }
+                        CommandTextField(text: $query, placeholder: chosen.isEmpty ? "Name or Matrix ID" : "",
+                                         focusRequest: focusRequest,
+                                         onSubmit: { submit(people) },
+                                         onMove: { move($0, in: people) },
+                                         onDeleteWhenEmpty: {
+                                             if let last = chosen.last { remove(last) }
+                                         },
+                                         accessibilityLabel: "To")
+                            .frame(minWidth: 120, minHeight: Self.rowHeight)
+                    }
+                }
             }
         }
         .padding(.horizontal, 8)
@@ -404,7 +429,7 @@ struct NewMessageSheet: View {
             return
         }
         isSearching = true
-        try? await Task.sleep(for: .milliseconds(300))
+        try? await Task.sleep(milliseconds: 300)
         guard !Task.isCancelled else { return }
         var people: [Person] = []
         do {
@@ -579,6 +604,7 @@ private struct PersonRow: View {
 
 /// Lays its views out in rows, left to right, starting a new row when one is full; the
 /// last view (the To field's text field) takes what is left of its row.
+@available(macOS 13.0, *)
 private struct FlowLayout: Layout {
     var spacing: CGFloat
 

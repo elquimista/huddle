@@ -436,11 +436,11 @@ struct RemindersSheet: View {
                         }
                     }
                     .listStyle(.inset)
-                    .contextMenu(forSelectionType: UUID.self) { ids in WithPerceptionTracking {
+                    .compatContextMenu(forSelectionType: UUID.self, menu: { ids in WithPerceptionTracking {
                         menu(for: ids, now: now)
-                    } } primaryAction: { ids in
+                    } }, primaryAction: { ids in
                         open(ids)
-                    }
+                    })
                     .onDeleteCommand { remove(selection) }
                 }
             }
@@ -554,7 +554,7 @@ private struct ReminderRow: View {
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
         .accessibilityElement(children: .combine)
-        .accessibilityActions {
+        .compatAccessibilityActions {
             Button("Go to Message") { account.openReminder(reminder) }
             Button(isDue ? "Done" : "Remove Reminder") { account.removeReminder(reminder.id) }
         }

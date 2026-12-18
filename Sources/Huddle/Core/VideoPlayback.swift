@@ -57,7 +57,7 @@ struct VideoPoster: Sendable {
         // The nearest frame that can be decoded on its own will do, rather than decoding up to it.
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
-        return try? await generator.image(at: .zero).image
+        return await generator.compatImage(at: .zero)
     }
 }
 

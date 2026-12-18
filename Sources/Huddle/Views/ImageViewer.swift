@@ -136,7 +136,7 @@ struct ImageViewer: View {
             .overlay { picture }
             .overlay { bars }
             .clipped()
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+            .compatOnGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
                 container = $0
                 input.container = $0
                 offset = clamped(offset)
@@ -240,13 +240,10 @@ struct ImageViewer: View {
                 }
                 // A click zooms in on where it was, at once; zoomed in, it goes back to fit.
                 // (So it isn't a click outside the picture, either.)
-                .onTapGesture(coordinateSpace: .global) { location in
-                    clickZoom(at: CGPoint(x: location.x - container.midX, y: location.y - container.midY))
-                }
-                .onContinuousHover { phase in
-                    if case .active = phase { isPointing = true } else { isPointing = false }
+                .modifier(ImageViewerTapHover(container: container, clickZoom: clickZoom, onPointing: { pointing in
+                    isPointing = pointing
                     showZoomCursor()
-                }
+                }))
                 .onChanged(of: zoom) { showZoomCursor() }
                 // VoiceOver's press does what a click does, about the middle.
                 .accessibilityAction { clickZoom(at: .zero) }
@@ -432,7 +429,7 @@ struct ImageViewer: View {
             guard let data = try? await item.media.imageFile(source: item.image.media.source) else { return }
             ImagePasteboard.copy(data)
             withAnimation(.easeOut(duration: 0.15)) { notice = "Copied" }
-            try? await Task.sleep(for: .seconds(1.4))
+            try? await Task.sleep(seconds: 1.4)
             withAnimation(.easeOut(duration: 0.3)) { notice = nil }
         }
     }
@@ -639,5 +636,33 @@ final class ViewerInput {
         guard let window = event.window, container.width > 0 else { return .zero }
         let point = event.locationInWindow
         return CGPoint(x: point.x - container.midX, y: (window.frame.height - point.y) - container.midY)
+    }
+}
+
+private struct ImageViewerTapHover: ViewModifier {
+    let container: CGRect
+    let clickZoom: (CGPoint) -> Void
+    let onPointing: (Bool) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(macOS 14.0, *) {
+            content
+                .onTapGesture(coordinateSpace: .global) { location in
+                    clickZoom(CGPoint(x: location.x - container.midX, y: location.y - container.midY))
+                }
+                .onContinuousHover { phase in
+                    if case .active = phase { onPointing(true) } else { onPointing(false) }
+                }
+        } else if #available(macOS 13.0, *) {
+            content
+                .onTapGesture(coordinateSpace: .global) { location in
+                    clickZoom(CGPoint(x: location.x - container.midX, y: location.y - container.midY))
+                }
+                .onHover(perform: onPointing)
+        } else {
+            content
+                .onTapGesture { clickZoom(.zero) }
+                .onHover(perform: onPointing)
+        }
     }
 }

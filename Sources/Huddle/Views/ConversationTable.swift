@@ -177,7 +177,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         scrollView.horizontalScrollElasticity = .none
         scrollView.automaticallyAdjustsContentInsets = false
         scrollView.wantsLayer = true
-        receiptsHost.sizingOptions = []
+        if #available(macOS 13.0, *) { receiptsHost.sizingOptions = [] }
         receiptsHost.wantsLayer = true
         overlay.addSubview(receiptsHost)
         overlay.receipts = receiptsHost
@@ -750,7 +750,7 @@ struct ConversationCell: View {
                 // the same. And with its width: a row the same height at a new width (a line that
                 // doesn't re-wrap) tells it again, as the table forgets every height when the width
                 // changes and would otherwise keep its guess.
-                .onGeometryChange(for: Measured.self, of: { [laidOut] proxy in
+                .compatOnGeometryChange(for: Measured.self, of: { [laidOut] proxy in
                     let measured = Measured(id: id, width: proxy.size.width, height: ceil(proxy.size.height))
                     laidOut.measured = measured
                     return measured
@@ -887,7 +887,7 @@ final class ConversationRowView: NSTableRowView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        host.sizingOptions = []
+        if #available(macOS 13.0, *) { host.sizingOptions = [] }
         host.row = self
         wantsLayer = true
     }

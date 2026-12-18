@@ -175,7 +175,7 @@ final class Phase2PerformanceTests: XCTestCase {
             for _ in 0..<24 {
                 group.addTask {
                     await inFlight.run(key: "mxc://example.org/shared") {
-                        try? await Task.sleep(for: .milliseconds(40))
+                        try? await Task.sleep(milliseconds: 40)
                         return await counter.bump()
                     }
                 }

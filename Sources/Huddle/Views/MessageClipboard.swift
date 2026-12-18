@@ -27,13 +27,17 @@ enum MessageClipboard {
     /// A message's HTML as it's copied: without the quote of what it answers that some apps
     /// put before a reply (`<mx-reply>`), its pictures (which other apps can't load from a
     /// Matrix server) by their names, and saying it's UTF-8, as apps reading it need told.
+    nonisolated private static let mxReplyRegex = CompatRegex(#"<mx-reply\b.*?</mx-reply\s*>"#, options: [.caseInsensitive, .dotMatchesLineSeparators])
+    nonisolated private static let imgTagRegex = CompatRegex(#"<img\b[^>]*>"#, options: [.caseInsensitive, .dotMatchesLineSeparators])
+    nonisolated private static let altAttrRegex = CompatRegex(#"\balt\s*=\s*(?:"([^"]*)"|'([^']*)')"#, options: [.caseInsensitive])
+    nonisolated fileprivate static let listItemPrefixRegex = CompatRegex(#"( *)(•  |[0-9]{1,4}\. )"#)
+
     /// Nil if nothing's left.
     nonisolated static func copiedHTML(_ html: String) -> String? {
-        var html = html.replacing(#/(?is)<mx-reply\b.*?</mx-reply\s*>/#, with: "")
-        html = html.replacing(#/(?is)<img\b[^>]*>/#) { match in
-            let tag = String(match.output)
-            guard let alt = tag.firstMatch(of: #/(?i)\balt\s*=\s*(?:"([^"]*)"|'([^']*)')/#) else { return "" }
-            return String(alt.output.1 ?? alt.output.2 ?? "")
+        var html = mxReplyRegex.replacing(in: html, with: "")
+        html = imgTagRegex.replacing(in: html) { match in
+            guard let alt = altAttrRegex.firstMatch(in: match.full) else { return "" }
+            return alt.group(1) ?? alt.group(2) ?? ""
         }
         guard !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return "<meta charset=\"utf-8\">" + html
@@ -179,9 +183,11 @@ final class CopiedSelection: NSObject {
             var isItem = false
             let paragraph = result.mutableString.paragraphRange(for: NSRange(location: start, length: 0))
             let line = result.mutableString.substring(with: paragraph)
-            if let item = line.prefixMatch(of: #/( *)(•  |[0-9]{1,4}\. )/#) {
-                level = item.output.1.count / 4
-                let marker = item.output.2.hasPrefix("•") ? "•" : String(item.output.2.dropLast())
+            if let item = MessageClipboard.listItemPrefixRegex.prefixMatch(in: line) {
+                let indent = item.group(1) ?? ""
+                let rawMarker = item.group(2) ?? ""
+                level = indent.count / 4
+                let marker = rawMarker.hasPrefix("•") ? "•" : String(rawMarker.dropLast())
                 let length = (String(line[item.range]) as NSString).length
                 result.replaceCharacters(in: NSRange(location: start, length: length), with: marker + "\t")
                 isItem = true

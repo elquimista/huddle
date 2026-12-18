@@ -95,7 +95,7 @@ struct LoginView: View {
 
     /// The homeserver's host, without scheme or trailing slash.
     private var serverName: String {
-        guard let url = URL(string: flow.homeserverURL), let host = url.host() else { return flow.homeserverURL }
+        guard let url = URL(string: flow.homeserverURL), let host = url.compatHost else { return flow.homeserverURL }
         return url.port.map { "\(host):\($0)" } ?? host
     }
 

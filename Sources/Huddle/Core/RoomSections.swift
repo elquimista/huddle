@@ -243,7 +243,7 @@ extension AccountSession {
         // without taking rooms out of sections Element put them in.
         while !Task.isCancelled, position == nil || allRooms.isEmpty {
             if position == nil { position = await syncSections(from: nil) }
-            if position == nil || allRooms.isEmpty { try? await Task.sleep(for: .seconds(2)) }
+            if position == nil || allRooms.isEmpty { try? await Task.sleep(seconds: 2) }
         }
         await migrateHuddleSections()
         while !Task.isCancelled {
@@ -251,9 +251,9 @@ extension AccountSession {
                 position = await syncSections(from: position)
             }
             // Wait for the next 30s poll (or until Huddle comes back to the front).
-            let delay: Duration = position == nil ? .seconds(10) : .seconds(30)
+            let delay: Double = position == nil ? 10 : 30
             if NSApp.isActive || DevHooks.assumesActive {
-                try? await Task.sleep(for: delay)
+                try? await Task.sleep(seconds: delay)
             } else {
                 await Self.waitUntilActive()
             }

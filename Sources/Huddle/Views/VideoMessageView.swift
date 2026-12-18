@@ -214,7 +214,7 @@ struct VideoMessageView: View {
     private var accessibilityLabel: String {
         let name = file.caption ?? file.filename
         let length = video.duration.map {
-            Duration.seconds($0.rounded()).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
+            DurationFormat.wideUnits($0.rounded(), includeHours: true)
         }
         return [name.isEmpty ? "Video" : "Video: \(name)", length].compactMap { $0 }.joined(separator: ", ")
     }

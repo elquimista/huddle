@@ -114,13 +114,16 @@ enum MessageFormatter {
     }
 
     /// The rooms an HTML message links to, by address or ID.
+    private static let hrefRegex = CompatRegex(#"href\s*=\s*["']([^"']*)["']"#, options: [.caseInsensitive])
+    fileprivate static let codeLanguageRegex = CompatRegex(#"language-([A-Za-z0-9_+#.\-]+)"#)
+
     static func roomsLinked(in html: String) -> [String] {
         guard html.contains("matrix:r/") || html.contains("matrix:roomid/")
             || html.contains("matrix.to/#/#") || html.contains("matrix.to/#/%23")
             || html.contains("matrix.to/#/!") || html.contains("matrix.to/#/%21")
             || html.contains("matrix.to/#/&") else { return [] }
-        return html.matches(of: #/href\s*=\s*["']([^"']*)["']/#.ignoresCase()).compactMap { match in
-            RoomLink.target(of: HTMLParser.decodeEntities(String(match.output.1))).map(RoomLink.room(of:))
+        return Self.hrefRegex.matches(in: html).compactMap { match in
+            RoomLink.target(of: HTMLParser.decodeEntities(match.group(1) ?? "")).map(RoomLink.room(of:))
         }
     }
 
@@ -223,8 +226,8 @@ enum MessageFormatter {
     static func mentionedUserIDs(text: String, html: String?) -> [String] {
         var found: [String] = []
         if let html, html.contains("matrix.to/#/") || html.contains("matrix:u/") {
-            for match in html.matches(of: #/href\s*=\s*["']([^"']*)["']/#.ignoresCase()) {
-                if let user = HTMLParser.mentionedUser(String(match.output.1)), !found.contains(user) { found.append(user) }
+            for match in Self.hrefRegex.matches(in: html) {
+                if let user = HTMLParser.mentionedUser(match.group(1) ?? ""), !found.contains(user) { found.append(user) }
             }
         }
         if text.contains("@") {
@@ -746,8 +749,8 @@ private struct HTMLParser {
         case "code":
             code = max(0, code + (isClosing ? -1 : 1))
             if !isClosing, codeBlock != nil, codeLanguage == nil {
-                codeLanguage = Self.attribute("class", in: body)?
-                    .firstMatch(of: #/language-([A-Za-z0-9_+#.\-]+)/#).map { String($0.output.1) }
+                codeLanguage = Self.attribute("class", in: body)
+                    .flatMap { MessageFormatter.codeLanguageRegex.firstMatch(in: $0)?.group(1) }
             }
         case "pre":
             if isClosing {

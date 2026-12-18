@@ -287,7 +287,7 @@ final class WindowHeightAnimation {
                 let eased = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
                 step((start + (end - start) * eased).rounded())
                 if t >= 1 { break }
-                try? await Task.sleep(for: .milliseconds(8))
+                try? await Task.sleep(milliseconds: 8)
             }
         }
     }
@@ -304,10 +304,10 @@ private struct SettingsForm<Content: View>: View {
 
     var body: some View { WithPerceptionTracking {
         Form { content }
-            .formStyle(.grouped)
+            .compatFormStyleGrouped()
             .frame(width: Self.width)
             .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self, of: \.size.height) { reportHeight($0) }
+            .compatOnGeometryChange(for: CGFloat.self, of: \.size.height) { reportHeight($0) }
     } }
 }
 
@@ -344,7 +344,7 @@ private struct SettingRow<Control: View>: View {
                     Text(detail)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .lineLimit(detailLines ?? .max, reservesSpace: detailLines != nil)
+                        .compatLineLimit(detailLines ?? .max, reservesSpace: detailLines != nil)
                 }
             }
             Spacer(minLength: 8)
@@ -900,9 +900,9 @@ private struct IgnoredSettingsTab: View {
             SettingsForm { IgnoredPeopleSection(accounts: store.accounts) }
         } else {
             Form { IgnoredPeopleSection(accounts: store.accounts) }
-                .formStyle(.grouped)
+                .compatFormStyleGrouped()
                 .frame(width: SettingsForm<EmptyView>.width, height: Self.scrollingHeight)
-                .onGeometryChange(for: CGFloat.self, of: \.size.height) { reportHeight($0) }
+                .compatOnGeometryChange(for: CGFloat.self, of: \.size.height) { reportHeight($0) }
         }
     } }
 }
@@ -1063,7 +1063,7 @@ private struct AccountPicker: View {
 
     var body: some View { WithPerceptionTracking {
         let _ = picturesLoaded
-        LabeledContent("Account") {
+        CompatLabeledContent("Account") {
             AccountPopUp(items: accounts.map { account in
                 AccountPopUp.Item(id: account.id,
                                   title: "\(account.displayName ?? account.userID.matrixLocalpart) (\(account.userID))",
@@ -1083,9 +1083,7 @@ private struct AccountPicker: View {
     @MainActor private static func picture(of account: AccountSession) -> NSImage {
         let avatar = AvatarView(media: account.media, url: account.avatarURL, name: account.displayName ?? account.userID,
                                 seed: account.userID, size: CGFloat(size))
-        let renderer = ImageRenderer(content: avatar)
-        renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
-        return renderer.nsImage ?? NSImage(size: NSSize(width: size, height: size))
+        return CompatImageRenderer.render(avatar, size: size)
     }
 }
 

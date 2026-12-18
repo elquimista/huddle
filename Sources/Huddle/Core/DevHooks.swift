@@ -121,23 +121,23 @@ enum DevHooks {
                 account.browsingSpaceID = invite.id
                 break
             }
-            try? await Task.sleep(for: .milliseconds(200))
+            try? await Task.sleep(milliseconds: 200)
         }
         if let roomName = ProcessInfo.processInfo.environment["HUDDLE_DEV_NOTIFICATION"] {
             // Once the rooms and what each space holds are known, as they would be by then.
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(seconds: 2)
             for _ in 0..<50 {
                 if !account.spaceFilters.isEmpty,
                    let room = account.allRooms.first(where: { $0.name == roomName && !$0.isSpace }) {
                     Notifier.shared.show(accountID: account.id, roomID: room.id, thread: nil)
                     break
                 }
-                try? await Task.sleep(for: .milliseconds(200))
+                try? await Task.sleep(milliseconds: 200)
             }
         }
         guard let sheet else { return }
         // Editable spaces are known a moment after the spaces themselves.
-        try? await Task.sleep(for: .seconds(1))
+        try? await Task.sleep(seconds: 1)
         let spaceID = account.selectedSpaceID ?? ""
         switch sheet {
         case "newRoom": account.sheet = .newRoom(inSpace: account.selectedSpaceID)
@@ -175,7 +175,7 @@ enum DevHooks {
                     return
                 }
             }
-            try? await Task.sleep(for: .milliseconds(200))
+            try? await Task.sleep(milliseconds: 200)
         }
     }
 
@@ -594,7 +594,7 @@ enum DevHooks {
                     }
                     return
                 }
-                try? await Task.sleep(for: .milliseconds(200))
+                try? await Task.sleep(milliseconds: 200)
             }
         }
     }

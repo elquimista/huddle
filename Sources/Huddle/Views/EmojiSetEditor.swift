@@ -20,7 +20,7 @@ final class EmojiSetEditorModel {
     /// The set's name as last kept, to keep one typed and left without Return.
     @PerceptionIgnored private var keptName: String?
     @PerceptionIgnored private let scratch = FileManager.default.temporaryDirectory
-        .appending(path: "Huddle Emoji \(UUID().uuidString)", directoryHint: .isDirectory)
+        .appendingCompatPath("Huddle Emoji \(UUID().uuidString)", isDirectory: true)
 
     /// The name given a set as it was started (New Set…), its own until it's renamed.
     @PerceptionIgnored private let newName: String?
@@ -200,10 +200,10 @@ struct EmojiSetEditor: View {
             Divider()
             grid
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .dropDestination(for: URL.self) { urls, _ in
+                .compatDropURLs(isTargeted: $isDropTargeted) { urls in
                     model.add(urls)
                     return true
-                } isTargeted: { isDropTargeted = $0 }
+                }
                 .overlay {
                     if isDropTargeted {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)

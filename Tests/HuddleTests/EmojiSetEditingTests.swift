@@ -10,7 +10,7 @@ final class EmojiSetEditingTests: XCTestCase {
     private var folder: URL!
 
     override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appending(path: "EmojiSetEditingTests-\(UUID().uuidString)")
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("EmojiSetEditingTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
@@ -93,7 +93,7 @@ final class EmojiSetEditingTests: XCTestCase {
     // MARK: Bringing pictures in
 
     private func png(_ name: String, width: Int, height: Int, in folder: URL) throws -> URL {
-        let url = folder.appending(path: name)
+        let url = folder.appendingPathComponent(name)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                               space: CGColorSpaceCreateDeviceRGB(),
@@ -111,20 +111,20 @@ final class EmojiSetEditingTests: XCTestCase {
         let loose = try png("loose.png", width: 8, height: 8, in: folder)
         try png("Cats/b.png", width: 8, height: 8, in: folder)
         try png("Cats/deeper/a.png", width: 8, height: 8, in: folder)
-        try Data("not a picture".utf8).write(to: folder.appending(path: "Cats/readme.txt"))
+        try Data("not a picture".utf8).write(to: folder.appendingPathComponent("Cats/readme.txt"))
         // A .zip as a Mac makes one, with its resource forks.
-        let zipped = folder.appending(path: "zipped")
+        let zipped = folder.appendingPathComponent("zipped")
         try png("Foxes/fox.png", width: 8, height: 8, in: zipped)
         try png("__MACOSX/Foxes/._fox.png", width: 8, height: 8, in: zipped)
-        let zip = folder.appending(path: "Foxes.zip")
+        let zip = folder.appendingPathComponent("Foxes.zip")
         let ditto = Process()
         ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         ditto.arguments = ["-c", "-k", "--sequesterRsrc", zipped.path, zip.path]
         try ditto.run()
         ditto.waitUntilExit()
 
-        let scratch = folder.appending(path: "scratch")
-        let found = try EmojiImport.files(at: [loose, folder.appending(path: "Cats"), zip], scratch: scratch)
+        let scratch = folder.appendingPathComponent("scratch")
+        let found = try EmojiImport.files(at: [loose, folder.appendingPathComponent("Cats"), zip], scratch: scratch)
         XCTAssertEqual(found.map(\.name), ["loose", "b", "a", "fox"])
         XCTAssertEqual(found.map(\.group), [nil, "Cats", "Cats", "Foxes"])
     }
@@ -141,7 +141,7 @@ final class EmojiSetEditingTests: XCTestCase {
         XCTAssertEqual(kept.data, try Data(contentsOf: small))
         XCTAssertEqual(kept.info.width, 64)
 
-        let text = folder.appending(path: "text.png")
+        let text = folder.appendingPathComponent("text.png")
         try Data("nope".utf8).write(to: text)
         XCTAssertThrowsError(try EmojiImport.prepare(text, largest: 512))
     }

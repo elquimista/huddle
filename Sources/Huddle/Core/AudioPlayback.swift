@@ -210,7 +210,7 @@ final class AudioPlayback {
 
                 // From here any wait is for the sound output, not the network. Say so if it drags.
                 let patience = Task { [weak self] in
-                    try await Task.sleep(for: .seconds(2.5))
+                    try await Task.sleep(seconds: 2.5)
                     let name = await AudioVoice.defaultOutputName()
                     if let self, self.session == session, self.phase == .loading { self.slowOutput = name ?? "" }
                 }
@@ -238,7 +238,7 @@ final class AudioPlayback {
     private func watch(session: Int) {
         monitor = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(500))
+                try? await Task.sleep(milliseconds: 500)
                 guard let self, self.session == session, !Task.isCancelled else { return }
                 guard self.phase == .playing, let voice = self.voice else { continue }
                 let revision = self.revision

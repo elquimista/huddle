@@ -135,7 +135,7 @@ extension AccountSession {
         reminderWatch?.cancel()
         guard let next = reminders.first(where: { !$0.isDue() }) else { return }
         reminderWatch = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(max(0, next.due.timeIntervalSinceNow) + 0.25))
+            try? await Task.sleep(seconds: max(0, next.due.timeIntervalSinceNow) + 0.25)
             guard !Task.isCancelled, let self else { return }
             let due = self.reminders.filter { $0.isDue() && $0.due > next.due.addingTimeInterval(-1) }
             if AppEnvironment.isDev {

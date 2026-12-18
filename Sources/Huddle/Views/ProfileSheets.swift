@@ -188,35 +188,70 @@ struct ChangePasswordSheet: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 10) {
-                GridRow {
-                    Text("Current password:").gridColumnAlignment(.trailing)
-                    SecureField("Current password", text: $current, prompt: Text("Required"))
-                        .accessibilityLabel("Current password")
-                        .focused($currentFocused)
-                }
-                if currentIsWrong {
-                    GridRow {
-                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                        Label("That password isn’t right. Try again.", systemImage: "exclamationmark.circle.fill")
-                            .font(.callout)
-                            .foregroundStyle(.red)
-                            // As wide as the field, on more lines if need be.
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .transition(.opacity)
+            Group {
+                if #available(macOS 13.0, *) {
+                    Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 10) {
+                        GridRow {
+                            Text("Current password:").gridColumnAlignment(.trailing)
+                            SecureField("Current password", text: $current, prompt: Text("Required"))
+                                .accessibilityLabel("Current password")
+                                .focused($currentFocused)
+                        }
+                        if currentIsWrong {
+                            GridRow {
+                                Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                                Label("That password isn’t right. Try again.", systemImage: "exclamationmark.circle.fill")
+                                    .font(.callout)
+                                    .foregroundStyle(.red)
+                                    // As wide as the field, on more lines if need be.
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .transition(.opacity)
+                            }
+                        }
+                        GridRow {
+                            Text("New password:")
+                            SecureField("New password", text: $new, prompt: Text("Required"))
+                                .accessibilityLabel("New password")
+                        }
+                        GridRow {
+                            Text("Confirm:")
+                            SecureField("Confirm new password", text: $confirmation, prompt: Text("New password again"))
+                                .accessibilityLabel("Confirm new password")
+                                .onSubmit(submit)
+                        }
                     }
-                }
-                GridRow {
-                    Text("New password:")
-                    SecureField("New password", text: $new, prompt: Text("Required"))
-                        .accessibilityLabel("New password")
-                }
-                GridRow {
-                    Text("Confirm:")
-                    SecureField("Confirm new password", text: $confirmation, prompt: Text("New password again"))
-                        .accessibilityLabel("Confirm new password")
-                        .onSubmit(submit)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("Current password:").frame(width: 120, alignment: .trailing)
+                            SecureField("Current password", text: $current, prompt: Text("Required"))
+                                .accessibilityLabel("Current password")
+                                .focused($currentFocused)
+                        }
+                        if currentIsWrong {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Spacer().frame(width: 120)
+                                Label("That password isn’t right. Try again.", systemImage: "exclamationmark.circle.fill")
+                                    .font(.callout)
+                                    .foregroundStyle(.red)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .transition(.opacity)
+                            }
+                        }
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("New password:").frame(width: 120, alignment: .trailing)
+                            SecureField("New password", text: $new, prompt: Text("Required"))
+                                .accessibilityLabel("New password")
+                        }
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("Confirm:").frame(width: 120, alignment: .trailing)
+                            SecureField("Confirm new password", text: $confirmation, prompt: Text("New password again"))
+                                .accessibilityLabel("Confirm new password")
+                                .onSubmit(submit)
+                        }
+                    }
                 }
             }
             .textFieldStyle(.roundedBorder)

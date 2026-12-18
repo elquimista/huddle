@@ -452,8 +452,12 @@ enum SlashCommand: String, CaseIterable, Identifiable {
 
     /// A Matrix ID's username, without the server: what can be in one, an "@" before it if you
     /// like.
+    private static let usernameRegex = CompatRegex(#"@?[A-Za-z0-9._=\-\/+]+"#)
+    private static let mediaAddressRegex = CompatRegex(#"mxc://[^\s/]+/[A-Za-z0-9_\-]+"#)
+    private static let userIDRegex = CompatRegex(#"@[^\s:]+:[^\s:]+(:\d+)?"#)
+
     static func isUsername(_ text: String) -> Bool {
-        text.wholeMatch(of: #/@?[A-Za-z0-9._=\-\/+]+/#) != nil
+        usernameRegex.wholeMatch(in: text) != nil
     }
 
     /// The username as Matrix IDs have it: no "@", in lower case.
@@ -533,12 +537,12 @@ enum SlashCommand: String, CaseIterable, Identifiable {
 
     /// "mxc://server.org/id": a file on a Matrix server.
     static func isMediaAddress(_ text: String) -> Bool {
-        text.wholeMatch(of: #/mxc:\/\/[^\s\/]+\/[A-Za-z0-9_\-]+/#) != nil
+        mediaAddressRegex.wholeMatch(in: text) != nil
     }
 
     /// "@name:server.org": an "@", a name, a ":" and a server.
     static func isUserID(_ text: String) -> Bool {
-        text.wholeMatch(of: #/@[^\s:]+:[^\s:]+(:\d+)?/#) != nil
+        userIDRegex.wholeMatch(in: text) != nil
     }
 
     /// A room's address or ID, as the server takes it: "#room:server", or "!id" (with ":server"

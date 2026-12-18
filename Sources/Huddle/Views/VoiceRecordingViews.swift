@@ -46,7 +46,7 @@ struct VoiceRecordingBar: View {
     }
 
     static func spoken(_ seconds: TimeInterval) -> String {
-        Duration.seconds(Int(seconds)).formatted(.units(allowed: [.minutes, .seconds], width: .wide))
+        DurationFormat.wideUnits(Double(Int(seconds)), includeHours: false)
     }
 }
 

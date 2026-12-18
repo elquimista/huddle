@@ -499,7 +499,7 @@ private struct VideoBadge: View {
             Image(systemName: "play.fill")
                 .font(.system(size: 8, weight: .bold))
             if let duration {
-                Text(Duration.seconds(duration.rounded()).formatted(.time(pattern: duration >= 3600 ? .hourMinuteSecond : .minuteSecond)))
+                Text(DurationFormat.clock(duration.rounded()))
                     .font(.caption2.weight(.semibold))
                     .monospacedDigit()
             }

@@ -293,16 +293,20 @@ private struct LinkVideoPlayer: NSViewRepresentable {
         configuration.allowsAirPlayForMediaPlayback = true
         // The player's own full-screen button: off unless asked for, when the click reaches the
         // video under it instead, playing or pausing it.
-        configuration.preferences.isElementFullscreenEnabled = true
+        if #available(macOS 12.3, *) {
+            configuration.preferences.isElementFullscreenEnabled = true
+        }
         let view = PlayerWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
         view.setValue(false, forKey: "drawsBackground")
         view.pageZoom = Self.cardZoom
         // Full screen, its controls the size they're made for again.
-        context.coordinator.fullScreen = view.observe(\.fullscreenState) { view, _ in
-            MainActor.assumeIsolated {
-                view.pageZoom = view.fullscreenState == .notInFullscreen ? Self.cardZoom : 1
+        if #available(macOS 13.0, *) {
+            context.coordinator.fullScreen = view.observe(\.fullscreenState) { view, _ in
+                MainActor.assumeIsolated {
+                    view.pageZoom = view.fullscreenState == .notInFullscreen ? Self.cardZoom : 1
+                }
             }
         }
         let container = PlayerContainer()

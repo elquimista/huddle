@@ -162,7 +162,7 @@ struct ScheduledMessagesSheet: View {
                         }
                     }
                     .listStyle(.inset)
-                    .contextMenu(forSelectionType: UUID.self) { ids in
+                    .compatContextMenu(forSelectionType: UUID.self) { ids in
                         menu(for: ids)
                     }
                     .onDeleteCommand { delete(selection) }
@@ -268,7 +268,7 @@ private struct ScheduledMessageRow: View {
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
         .accessibilityElement(children: .combine)
-        .accessibilityActions {
+        .compatAccessibilityActions {
             Button("Send Now") { Task { await account.sendScheduledNow(message.id) } }
             Button("Edit in Composer") { Task { await account.editScheduled(message.id) } }
             Button("Change Time…", action: changeTime)

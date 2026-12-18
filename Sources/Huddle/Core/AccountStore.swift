@@ -63,7 +63,7 @@ final class AccountStore {
         MediaLoader.clearOpenedFiles(.launch)
         Task {
             while true {
-                try? await Task.sleep(for: .seconds(15 * 60))
+                try? await Task.sleep(seconds: 15 * 60)
                 MediaLoader.clearOpenedFiles(.routine)
             }
         }

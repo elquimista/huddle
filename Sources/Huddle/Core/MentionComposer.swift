@@ -160,13 +160,14 @@ enum MentionComposer {
         var text = html.map { InlineSpoilers.restore(in: body, from: $0) } ?? body
         var mentions: [ComposedMention] = []
         if let html {
-            let pattern = #/<a\s+href="([^"]*)"\s*>([^<]*)<\/a>/#
+            let pattern = CompatRegex(#"<a\s+href="([^"]*)"\s*>([^<]*)</a>"#)
             var cursor = text.startIndex
-            for match in html.matches(of: pattern) {
-                let href = String(match.output.1).removingPercentEncoding ?? String(match.output.1)
+            for match in pattern.matches(in: html) {
+                let rawHref = match.group(1) ?? ""
+                let href = rawHref.removingPercentEncoding ?? rawHref
                 // A room linked to: its "#Name" as sent.
                 if let link = RoomLink.target(of: href) {
-                    let shown = decodeEntities(String(match.output.2))
+                    let shown = decodeEntities(match.group(2) ?? "")
                     guard shown.hasPrefix("#"), shown.count > 1,
                           let found = text.range(of: shown, range: cursor..<text.endIndex) else { continue }
                     cursor = found.upperBound
@@ -177,7 +178,7 @@ enum MentionComposer {
                 guard let range = href.range(of: "matrix.to/#/@") else { continue }
                 let userID = String(href[href.index(before: range.upperBound)...])
                     .split(separator: "?").first.map(String.init) ?? ""
-                let name = decodeEntities(String(match.output.2))
+                let name = decodeEntities(match.group(2) ?? "")
                 guard !userID.isEmpty, !name.isEmpty,
                       let found = text.range(of: name, range: cursor..<text.endIndex) else { continue }
                 let sent = name.hasPrefix("@") ? String(name.dropFirst()) : name
@@ -482,8 +483,9 @@ enum InlineSpoilers {
         guard html.contains("data-mx-spoiler"), text.contains("[Spoiler]") else { return text }
         var result = text
         var cursor = result.startIndex
-        for match in html.matches(of: #/<span[^>]*data-mx-spoiler[^>]*>(.*?)<\/span>/#.dotMatchesNewlines()) {
-            var inner = String(match.output.1)
+        let spoilerPattern = CompatRegex(#"<span[^>]*data-mx-spoiler[^>]*>(.*?)</span>"#, options: [.dotMatchesLineSeparators])
+        for match in spoilerPattern.matches(in: html) {
+            var inner = match.group(1) ?? ""
             for (tags, mark) in [("strong|b", "**"), ("em|i", "*"), ("del|s|strike", "~~"), ("code", "`")] {
                 inner = inner.replacingOccurrences(of: "</?(?:\(tags))>", with: mark, options: [.regularExpression, .caseInsensitive])
             }

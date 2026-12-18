@@ -211,7 +211,7 @@ final class LegacyCall: HuddleCall {
             hasSignalled = true
             flushCandidates()
             timeoutTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(Self.ringLifetime))
+                try? await Task.sleep(seconds: Self.ringLifetime)
                 guard let self, !Task.isCancelled, self.state == .calling else { return }
                 self.finish(.noAnswer, sending: self.hangupEvent("invite_timeout"))
             }
@@ -233,7 +233,7 @@ final class LegacyCall: HuddleCall {
             return finish(.missed)
         }
         timeoutTask = Task { [weak self, expires] in
-            try? await Task.sleep(for: .seconds(max(0, expires.timeIntervalSinceNow)))
+            try? await Task.sleep(seconds: max(0, expires.timeIntervalSinceNow))
             guard let self, !Task.isCancelled, self.state == .ringing else { return }
             self.finish(.missed)
         }
@@ -438,7 +438,7 @@ final class LegacyCall: HuddleCall {
     private func flushCandidates() {
         guard hasSignalled, flushTask == nil, !localCandidates.isEmpty, !isEnded else { return }
         flushTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(100))
+            try? await Task.sleep(milliseconds: 100)
             guard let self, !Task.isCancelled else { return }
             let batch = self.localCandidates
             self.localCandidates = []
@@ -461,7 +461,7 @@ final class LegacyCall: HuddleCall {
                     Task { [weak self] in
                         var delay = 4.0
                         while true {
-                            try? await Task.sleep(for: .seconds(delay))
+                            try? await Task.sleep(seconds: delay)
                             guard let self, !self.isEnded else { return }
                             let stats = await self.media.stats()
                             Self.log("\(self.account.userID) sound: \(stats)")
@@ -481,7 +481,7 @@ final class LegacyCall: HuddleCall {
     private func watchConnection() {
         timeoutTask?.cancel()
         timeoutTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.connectTimeout))
+            try? await Task.sleep(seconds: Self.connectTimeout)
             guard let self, !Task.isCancelled, self.state == .connecting else { return }
             self.finish(.couldNotConnect, sending: self.hangupEvent("ice_failed"))
         }
@@ -512,11 +512,11 @@ final class LegacyCall: HuddleCall {
         let lingers = ending != .hungUp && (isOutgoing || wasAnswered)
         Task { [weak self] in
             if lingers {
-                try? await Task.sleep(for: .seconds(1.5))
+                try? await Task.sleep(seconds: 1.5)
             } else if event != nil {
                 await withTaskGroup(of: Void.self) { group in
                     group.addTask { await sent.value }
-                    group.addTask { try? await Task.sleep(for: .seconds(1.8)) }
+                    group.addTask { try? await Task.sleep(seconds: 1.8) }
                     await group.next()
                     group.cancelAll()
                 }
@@ -602,7 +602,7 @@ final class LegacyCall: HuddleCall {
     static func iceServers(for account: AccountSession) async -> [[String: Any]] {
         var servers: [[String: Any]] = []
         if let session = try? account.client.session(), var url = URL(string: session.homeserverUrl) {
-            url.append(path: "_matrix/client/v3/voip/turnServer")
+            url.appendCompatPath("_matrix/client/v3/voip/turnServer")
             var request = URLRequest(url: url, timeoutInterval: 5)
             request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
             if let (data, response) = try? await URLSession.shared.data(for: request),
@@ -680,7 +680,7 @@ final class CallSignals {
         // The driver asks what's wanted, then says what's allowed; if that doesn't happen, nothing
         // will be sent.
         tasks.append(Task { [weak self] in
-            try? await Task.sleep(for: .seconds(15))
+            try? await Task.sleep(seconds: 15)
             guard let self, !Task.isCancelled, !self.isReady else { return }
             LegacyCall.log("signals: no capabilities from the driver")
             self.hasGivenUp = true

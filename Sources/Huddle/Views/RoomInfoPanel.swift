@@ -272,9 +272,7 @@ private struct RoomInfoContent: View {
                     .onSubmit(save)
             }
             if details.canChangeTopic {
-                TextField("Topic", text: $draftTopic, prompt: Text("Topic"), axis: .vertical)
-                    .textFieldStyle(.roundedBorder)
-                    .lineLimit(2...6)
+                CompatMultilineField(title: "Topic", text: $draftTopic, prompt: "Topic", minLines: 2, maxLines: 6, bordered: true)
             }
             if let failure {
                 Text(failure)
@@ -305,7 +303,7 @@ private struct RoomInfoContent: View {
     /// appears, the focus can stay where it was.
     @MainActor
     static func focus(_ set: () -> Void) async {
-        try? await Task.sleep(for: .milliseconds(60))
+        try? await Task.sleep(milliseconds: 60)
         set()
     }
 

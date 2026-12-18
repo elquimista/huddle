@@ -202,7 +202,7 @@ final class CallCenter {
                     alert.playbackDeviceIdentifier = AudioDevices.shared.chosenSpeakerUID
                     alert.play()
                 }
-                try? await Task.sleep(for: .seconds(2.5))
+                try? await Task.sleep(seconds: 2.5)
             }
             guard !Task.isCancelled, let self else { return }
             // Rung out, or given up on, with no answer here or on another device: a missed call.

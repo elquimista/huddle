@@ -442,23 +442,48 @@ private struct DeviceDetails: View {
     }()
 
     var body: some View { WithPerceptionTracking {
-        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
-            if let name = request.deviceName {
-                GridRow {
-                    Text("Name").foregroundStyle(.secondary)
-                    Text(name)
+        Group {
+            if #available(macOS 13.0, *) {
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+                    if let name = request.deviceName {
+                        GridRow {
+                            Text("Name").foregroundStyle(.secondary)
+                            Text(name)
+                        }
+                    }
+                    GridRow {
+                        Text("Device ID").foregroundStyle(.secondary)
+                        Text(request.deviceID)
+                            .font(.body.monospaced())
+                            .textSelection(.enabled)
+                    }
+                    if let firstSeen = request.firstSeen {
+                        GridRow {
+                            Text("Signed in").foregroundStyle(.secondary)
+                            Text(Self.signedIn.string(from: firstSeen))
+                        }
+                    }
                 }
-            }
-            GridRow {
-                Text("Device ID").foregroundStyle(.secondary)
-                Text(request.deviceID)
-                    .font(.body.monospaced())
-                    .textSelection(.enabled)
-            }
-            if let firstSeen = request.firstSeen {
-                GridRow {
-                    Text("Signed in").foregroundStyle(.secondary)
-                    Text(Self.signedIn.string(from: firstSeen))
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let name = request.deviceName {
+                        HStack(alignment: .firstTextBaseline, spacing: 14) {
+                            Text("Name").foregroundStyle(.secondary).frame(width: 72, alignment: .leading)
+                            Text(name)
+                        }
+                    }
+                    HStack(alignment: .firstTextBaseline, spacing: 14) {
+                        Text("Device ID").foregroundStyle(.secondary).frame(width: 72, alignment: .leading)
+                        Text(request.deviceID)
+                            .font(.body.monospaced())
+                            .textSelection(.enabled)
+                    }
+                    if let firstSeen = request.firstSeen {
+                        HStack(alignment: .firstTextBaseline, spacing: 14) {
+                            Text("Signed in").foregroundStyle(.secondary).frame(width: 72, alignment: .leading)
+                            Text(Self.signedIn.string(from: firstSeen))
+                        }
+                    }
                 }
             }
         }
