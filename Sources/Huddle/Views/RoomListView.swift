@@ -467,10 +467,10 @@ private struct SpaceRoomList: View, Equatable {
         var body: some View {
             let isShown = isAccountShown && account.shownSpaceKey == spaceKey
             Color.clear
-                .onChange(of: isShown, initial: true) {
-                    hover.isShown = isShown
+                .onChange(of: isShown, initial: true) { _, shown in
+                    hover.isShown = shown
                     onScreen.account = account
-                    onScreen.isShown = isShown
+                    onScreen.isShown = shown
                 }
         }
     }
