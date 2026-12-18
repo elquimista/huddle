@@ -125,18 +125,28 @@ extension View {
 }
 
 private struct OnChanged<V: Equatable>: ViewModifier {
+    private final class Latest {
+        var action: ((V, V) -> Void)?
+        func update(_ action: @escaping (V, V) -> Void) { self.action = action }
+    }
+
     let value: V
     let initial: Bool
     let action: (V, V) -> Void
+    @State private var latest = Latest()
 
     func body(content: Content) -> some View {
         if #available(macOS 14, *) {
             content.onChange(of: value, initial: initial) { old, new in action(old, new) }
         } else {
-            // The value this body was drawn with is the one before the change.
+            // On macOS 12/13, `onChange(of:)` invokes the closure from the previous body
+            // evaluation: `[value]` is the old value, while `latest.action` has already
+            // been updated to this evaluation's closure so zero-argument callers see the
+            // new values they captured.
+            let _ = latest.update(action)
             content
-                .onChange(of: value) { [value] new in action(value, new) }
-                .onAppear { if initial { action(value, value) } }
+                .onChange(of: value) { [value, latest] new in latest.action?(value, new) }
+                .onAppear { if initial { latest.action?(value, value) } }
         }
     }
 }
