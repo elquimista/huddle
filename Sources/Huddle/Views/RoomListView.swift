@@ -469,10 +469,10 @@ private struct SpaceRoomList: View, Equatable {
         var body: some View { WithPerceptionTracking {
             let isShown = isAccountShown && account.shownSpaceKey == spaceKey
             Color.clear
-                .onChanged(of: isShown, initial: true) {
-                    hover.isShown = isShown
+                .onChanged(of: isShown, initial: true) { _, shown in
+                    hover.isShown = shown
                     onScreen.account = account
-                    onScreen.isShown = isShown
+                    onScreen.isShown = shown
                 }
         } }
     }
