@@ -66,21 +66,25 @@ enum MainWindow {
         }
     }
 
+    private static func isMain(_ window: NSWindow) -> Bool {
+        window === primaryWindow || window.identifier?.rawValue.hasPrefix(id) == true
+    }
+
     /// Whether this is Huddle's window, open (in view or in the Dock).
     static func isShowing(_ window: NSWindow) -> Bool {
-        window.identifier?.rawValue.hasPrefix(id) == true && (window.isVisible || window.isMiniaturized)
+        isMain(window) && (window.isVisible || window.isMiniaturized)
     }
 
     /// Huddle's window, open and not in the Dock.
     static var window: NSWindow? {
-        NSApp.windows.first { $0.identifier?.rawValue.hasPrefix(id) == true && $0.isVisible && !$0.isMiniaturized }
+        NSApp.windows.first { isMain($0) && $0.isVisible && !$0.isMiniaturized }
     }
 
     /// Whether some of Huddle's window can be seen: not closed, in the Dock, on another desktop
     /// or wholly covered by other windows.
     static var isOnScreen: Bool {
         NSApp.windows.contains { window in
-            window.identifier?.rawValue.hasPrefix(id) == true && window.occlusionState.contains(.visible)
+            isMain(window) && window.occlusionState.contains(.visible)
         }
     }
 }

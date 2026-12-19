@@ -81,6 +81,9 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     private var earlierHeights: [String: (width: CGFloat, height: CGFloat)] = [:]
     private(set) var width: CGFloat = 0
     private var isShown = true
+    /// Rows inserted or updated while hidden (`scrollView.isHidden`) may skip layout measurement on
+    /// macOS 12 until unhidden; re-measure available rows once when coming back into sight.
+    private var needsRemeasureOnShow = false
 
     /// Following the newest message: it stays at the foot whatever changes.
     var followsNewest = true
@@ -279,13 +282,21 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
                 for (index, item) in items.enumerated() where before[item.id].map({ $0 != item }) ?? false {
                     configureRow(at: index)
                 }
+                if !isShown { needsRemeasureOnShow = true }
             } else if newItems != items {
                 let old = items
                 items = newItems
                 for index in items.indices where old[index] != items[index] { configureRow(at: index) }
+                if !isShown { needsRemeasureOnShow = true }
             }
         }
         if reconfigures, !didReconfigureForWidth { reconfigureAll() }
+        if isShown, needsRemeasureOnShow, !didReconfigureForWidth {
+            needsRemeasureOnShow = false
+            measureRowsMade(updatingExisting: true)
+            noteAllHeights()
+            table.enumerateAvailableRowViews { view, _ in (view as? ConversationRowView)?.placeHost() }
+        }
         orderRowViews()
         restore(place)
         refreshReceipts(force: true)
@@ -322,7 +333,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     /// it. The table is told the heights all at once afterwards (`noteAllHeights`); a row's
     /// report, coming after, finds it has the height already. One that comes at once, outside
     /// a SwiftUI update, is only kept too (`isMeasuring`).
-    private func measureRowsMade() {
+    private func measureRowsMade(updatingExisting: Bool = false) {
         isMeasuring = true
         defer { isMeasuring = false }
         table.enumerateAvailableRowViews { view, _ in
@@ -333,7 +344,8 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
             view.host.layoutSubtreeIfNeeded()
             // Inside SwiftUI's update of the conversation (as the table's always is), the row's
             // report waits until that's over: read what it laid itself out at instead.
-            if let measured = view.laidOut.measured, measured.id == id, heights[id] == nil {
+            if let measured = view.laidOut.measured, measured.id == id,
+               updatingExisting || heights[id] == nil {
                 heights[id] = measured.height
                 earlierHeights[id] = nil
             }
