@@ -912,6 +912,8 @@ struct TimelineView: View {
                                      itemsRevision: conversationItemsRevision, width: messagesWidth ?? 0,
                                      insets: NSEdgeInsets(top: tableInsets.top + 8, left: 0,
                                                           bottom: tableInsets.bottom + 8, right: 0),
+                                     nameColumnEdge: forcedLayout ?? chosenLayout == .irc
+                                         ? nameColumnEdge...(nameColumnEdge + NameColumnHandle.width) : nil,
                                      configuration: rowConfiguration, followsNewest: followsNewest,
                                      alignsToBottom: timeline.threadRoot == nil && timeline.focusedEvent == nil) { item in
             conversationItemView(item, proxy)
@@ -925,7 +927,7 @@ struct TimelineView: View {
                 NameColumnHandle(width: nameWidth, dragged: $draggedNameWidth, fitted: fittedNameWidth) { width in
                     IRCNameWidths.shared.setWidth(width, for: timeline.roomID)
                 }
-                .offset(x: 16 + IRCNameColumn.leading + nameWidth + 4 - NameColumnHandle.width / 2)
+                .offset(x: nameColumnEdge)
             }
         }
         // A popover of the window's own (an emoji picker) leaves it active, not inactive.
@@ -942,11 +944,18 @@ struct TimelineView: View {
                 hoverState.row(id).isActive
                     || (DevHooks.hoverText != nil && Self.isDevHovered(timeline.rows.first { $0.id == id }))
             }
+            controller.onPointerOrRowsMoved = { [hoverState] in hoverState.resolveSoon() }
+            hoverState.locate = { [weak controller] in controller?.messagePointedAt(active: $0, bars: $1) }
             controller.estimate = Self.estimatedHeight
             controller.receiptsContent = { [media] layout in AnyView(ReceiptsLayer(layout: layout, media: media)) }
             place.scrollView = controller.scrollView
             if AppEnvironment.isDev { DevHooks.conversationScrollView = controller.scrollView }
         }
+    }
+
+    /// Where the IRC layout's handle for the names' width starts, across the rows.
+    private var nameColumnEdge: CGFloat {
+        ConversationTableController.margin + IRCNameColumn.leading + nameWidth + 4 - NameColumnHandle.width / 2
     }
 
     /// The message HUDDLE_DEV_HOVER shows the hover actions on, as `MessageView` finds it.
@@ -1035,7 +1044,7 @@ struct TimelineView: View {
             view = AnyView(TypingRow(typists: typists, isOneToOne: timeline.isOneToOne).padding(.top, 6))
         }
         return AnyView(view
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ConversationTableController.margin)
             .environment(\.messageLayout, forcedLayout ?? chosenLayout)
             .environment(\.emojiSize, emojiSize)
             .environment(\.mediaLoader, media)
@@ -3953,8 +3962,7 @@ private struct MessageView: View {
                 y: fits ? 0 : -(bubbleFrame.height / 2 + 13 - Bubble.textInset.top + 1))
         // Nothing until the row has been measured, rather than a moment on top of the bubble.
         .opacity(bubbleRowWidth > 0 ? 1 : 0)
-        .onHover { hover.pointer(isOverBar: $0, of: rowID) }
-        .onDisappear { hover.pointer(isOverBar: false, of: rowID) }
+        .modifier(HoverBarPlace(hover: hover, rowID: rowID))
     }
 
     private var reactButton: some View {
@@ -4122,8 +4130,7 @@ private struct MessageView: View {
         .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
         // On the bar, the pointer stays with this message, even over the message above.
         .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .onHover { hover.pointer(isOverBar: $0, of: rowID) }
-        .onDisappear { hover.pointer(isOverBar: false, of: rowID) }
+        .modifier(HoverBarPlace(hover: hover, rowID: rowID))
     }
 
     /// The people behind a reaction, by name, with "You" for this account and first.
@@ -4984,6 +4991,7 @@ private struct ConversationTableHost: NSViewRepresentable {
     let itemsRevision: AnyHashable
     let width: CGFloat
     let insets: NSEdgeInsets
+    let nameColumnEdge: ClosedRange<CGFloat>?
     let configuration: AnyHashable
     let followsNewest: Bool
     let alignsToBottom: Bool
@@ -4994,6 +5002,7 @@ private struct ConversationTableHost: NSViewRepresentable {
     func updateNSView(_ view: NSScrollView, context: Context) {
         controller.followsNewest = followsNewest
         controller.alignsToBottom = alignsToBottom
+        controller.nameColumnEdge = nameColumnEdge
         controller.update(makeItems: items, itemsRevision: itemsRevision, width: width, insets: insets,
                           configuration: configuration, environment: context.environment,
                           transaction: context.transaction, content: content)

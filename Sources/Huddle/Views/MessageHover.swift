@@ -10,6 +10,14 @@ import Perception
 /// one of its buttons. Here the bar's own message wins, and the message above only gets its
 /// actions once the pointer leaves the bar.
 ///
+/// Worked out from where the pointer is (`locate`) each time it moves over the conversation or
+/// leaves it, the conversation scrolls or its rows change, or something over it goes away. Each
+/// message hearing for itself that the pointer had come and gone (SwiftUI's `onHover`) left one
+/// behind now and then: scrolled along under a still pointer, a message can hear it come and never
+/// hear it leave. Each message the pointer came to after that still showed its actions, but once
+/// it was off the conversation, they went back to the one left behind (2026-12-23). The room list
+/// had the same (`RoomListHover`).
+///
 /// Each message watches only its own flag, so a move from one message to the next redraws those
 /// two and no others.
 final class MessageHoverState {
@@ -21,9 +29,16 @@ final class MessageHoverState {
     static let unattached = MessageHoverState()
 
     private var rows: [String: Row] = [:]
-    /// The messages under the pointer, the one it came to last at the end.
+    /// Which message the pointer is on now, given the one showing its actions and where the action
+    /// bars showing are (`ConversationTableController.messagePointedAt`). Without it (SwiftUI's
+    /// scroll view, which only Huddle Dev can show), it goes by what the messages hear.
+    var locate: (@MainActor (_ active: String?, _ bars: [String: CGRect]) -> String?)?
+    /// Where each action bar showing is, in its message's row (`ConversationCell.space`): the
+    /// active message's, and that of one with its menu or emoji picker open.
+    private var bars: [String: CGRect] = [:]
+    /// Without `locate`: the messages under the pointer, the one it came to last at the end.
     private var hovered: [String] = []
-    /// The message whose action bar is under the pointer.
+    /// Without `locate`: the message whose action bar is under the pointer.
     private var barOwner: String?
     private var active: String?
     private var isResolving = false
@@ -43,13 +58,22 @@ final class MessageHoverState {
         return row
     }
 
+    /// An action bar has come up, or moved in its row, or gone (nil).
+    func barMoved(to frame: CGRect?, of id: String) {
+        guard bars[id] != frame else { return }
+        bars[id] = frame
+        resolveSoon()
+    }
+
     func pointer(isOver hovering: Bool, message id: String) {
+        guard locate == nil else { return }
         hovered.removeAll { $0 == id }
         if hovering { hovered.append(id) }
         resolveSoon()
     }
 
     func pointer(isOverBar hovering: Bool, of id: String) {
+        guard locate == nil else { return }
         if hovering {
             barOwner = id
         } else if barOwner == id {
@@ -58,28 +82,54 @@ final class MessageHoverState {
         resolveSoon()
     }
 
-    /// A message scrolled out of the drawn rows.
+    /// A message's view has gone: scrolled out of the drawn rows, or made anew elsewhere in the
+    /// table. Its flag stays, as a view made anew may be watching it already.
     func forget(_ id: String) {
         hovered.removeAll { $0 == id }
         if barOwner == id { barOwner = nil }
-        if active == id { active = nil }
-        rows[id] = nil
+        bars[id] = nil
+        resolveSoon()
     }
 
     /// Once every change a single pointer move brings has arrived: leaving one message, coming
     /// to the next and onto a bar come one by one, and judged one by one the bar would go before
     /// the news that the pointer is on it.
-    private func resolveSoon() {
+    func resolveSoon() {
         guard !isResolving else { return }
         isResolving = true
         DispatchQueue.main.async { [self] in
             isResolving = false
-            let next = isWindowActive ? barOwner ?? hovered.last : nil
+            let next: String? = if !isWindowActive {
+                nil
+            } else if let locate {
+                locate(active, bars)
+            } else {
+                barOwner ?? hovered.last
+            }
             guard next != active else { return }
             if let active { rows[active]?.isActive = false }
             if let next { row(next).isActive = true }
             active = next
         }
+    }
+}
+
+/// On a message's action bar: tells the conversation where it is, for the pointer on it to stay
+/// with its message (`MessageHoverState`).
+struct HoverBarPlace: ViewModifier {
+    let hover: MessageHoverState
+    let rowID: String
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(ConversationCell.space)) }) {
+                hover.barMoved(to: $0, of: rowID)
+            }
+            .onHover { hover.pointer(isOverBar: $0, of: rowID) }
+            .onDisappear {
+                hover.barMoved(to: nil, of: rowID)
+                hover.pointer(isOverBar: false, of: rowID)
+            }
     }
 }
 

@@ -53,7 +53,7 @@ enum ConversationEnd: Equatable { case atEnd, nearEnd, away }
 /// (`ConversationTableSwitch`).
 @MainActor
 final class ConversationTableController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-    let scrollView = NSScrollView()
+    let scrollView = ConversationScrollView()
     private let clip = ConversationClipView()
     private let table = ConversationTableView()
     /// The rows' views and the receipts' layer, over the table (`ConversationOverlayView`).
@@ -137,6 +137,10 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     /// Whether a row is showing its hover bar, which then takes clicks over the row above.
     var showsHoverBar: (String) -> Bool = { _ in false }
 
+    /// Told when which message the pointer is on (`messagePointedAt`) may have changed: it moved
+    /// over the conversation or left it, the rows moved under it, or something over them has gone.
+    var onPointerOrRowsMoved: (() -> Void)?
+
     /// Told when where the end is changes; and when the history edge comes on screen (with 24
     /// points' slack) or into view, or leaves.
     var onEndChange: ((ConversationEnd) -> Void)?
@@ -185,9 +189,23 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: clip)
         NotificationCenter.default.addObserver(self, selector: #selector(liveScrollStarted), name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
         NotificationCenter.default.addObserver(self, selector: #selector(liveScrollEnded), name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
+        scrollView.pointerMoved = { [weak self] in self?.lookAgain() }
+        // A menu, a popover or a sheet had the pointer, and has gone from over the conversation:
+        // nothing else tells of where the pointer is until it next moves.
+        for name in [NSMenu.didEndTrackingNotification, NSPopover.didCloseNotification, NSWindow.didEndSheetNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(uncovered), name: name, object: nil)
+        }
+        if AppEnvironment.isDev {
+            NotificationCenter.default.addObserver(self, selector: #selector(uncovered), name: RoomListHover.devPointerMoved, object: nil)
+        }
     }
 
     // MARK: Updating
+
+    /// How many rows the table is making or putting away just now, one inside another.
+    fileprivate var rowsInHand = 0
+    /// The last update that came meanwhile.
+    private var postponed: (() -> Void)?
 
     /// Shows these items, building them lazily only when `itemsRevision` has moved on.
     func update(makeItems: () -> [ConversationItem], itemsRevision: AnyHashable,
@@ -208,6 +226,21 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
                 configuration newConfiguration: AnyHashable, environment newEnvironment: EnvironmentValues,
                 transaction newTransaction: Transaction = Transaction(),
                 content newContent: @escaping (ConversationItem) -> AnyView) {
+        // Not while the table is making rows or putting them away: SwiftUI, told what they show,
+        // can run an update it has waiting then and there, and AppKit throws at rows taken out at
+        // that moment. A turn later, unless another has come by then.
+        guard rowsInHand == 0 else {
+            if postponed == nil {
+                DispatchQueue.main.async { [weak self] in self?.postponed?() }
+            }
+            postponed = { [weak self] in
+                self?.update(items: newItems, itemsRevision: itemsRevision, width: newWidth, insets: insets,
+                             configuration: newConfiguration, environment: newEnvironment, transaction: newTransaction,
+                             content: newContent)
+            }
+            return
+        }
+        postponed = nil
         // Rows changed in this update change as the conversation's own views do: animated, if
         // what changed them was.
         transaction = newTransaction
@@ -289,6 +322,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         orderRowViews()
         restore(place)
         refreshReceipts(force: true)
+        looked = nil
         reportSoon()
     }
 
@@ -427,6 +461,8 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
             ?? ConversationRowView()
         view.identifier = ConversationRowView.reuseID
         view.controller = self
+        rowsInHand += 1
+        defer { rowsInHand -= 1 }
         configure(view, row: row)
         return view
     }
@@ -462,8 +498,10 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         // As the conversation's update was animated, if it was (a message lit up, its highlight
         // fading): the animation alone, in a transaction of the cell's own. Another item in a
         // cell made for one before is drawn afresh, not animated from it. (Fades in rows are
-        // `.fade`, not `.opacity`, which didn't run to its end in a cell.)
-        let animation = transaction.disablesAnimations || cell.id != item.id ? nil : transaction.animation
+        // `.fade`, not `.opacity`, which didn't run to its end in a cell.) By the row view's own
+        // note of its item: SwiftUI follows what an update reads, and `cell.id` read here could
+        // have it run another as a row was given its item (`rowsInHand`).
+        let animation = transaction.disablesAnimations || view.itemID != item.id ? nil : transaction.animation
         withTransaction(Transaction(animation: animation)) {
             view.itemID = item.id
             cell.id = item.id
@@ -632,6 +670,68 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     @objc private func liveScrollStarted() { isLiveScrolling = true; held = nil }
     @objc private func liveScrollEnded() { isLiveScrolling = false }
 
+    // MARK: The pointer
+
+    /// Room at either side of the rows, which is no message's.
+    static let margin: CGFloat = 16
+    /// How far across the names' edge reaches in the IRC layout (`NameColumnHandle`): over the rows,
+    /// but a message keeps the pointer as it crosses it.
+    var nameColumnEdge: ClosedRange<CGFloat>?
+
+    /// Where the pointer was when last looked for, and whether it was on the conversation there and
+    /// not on something over it: asked anew once it moves, or what's over the conversation may have
+    /// changed, but not at each step of a scroll, which it could hold up.
+    private var looked: (location: NSPoint, isOnConversation: Bool)?
+
+    private func lookAgain() {
+        looked = nil
+        onPointerOrRowsMoved?()
+    }
+
+    @objc private func uncovered() { lookAgain() }
+
+    /// The message the pointer is on, if it's on one: the message whose hover bar it's on, `active`'s
+    /// before another's, even over the row above; else the one whose row it's on.
+    func messagePointedAt(active: String?, bars: [String: CGRect]) -> String? {
+        pointer.flatMap { message(at: $0, active: active, bars: bars) }
+    }
+
+    /// The message at a point of the table's (`messagePointedAt`).
+    func message(at point: NSPoint, active: String?, bars: [String: CGRect]) -> String? {
+        func isOnBar(_ id: String) -> Bool {
+            guard let bar = bars[id], let index = indexes[id] else { return false }
+            return bar.offsetBy(dx: 0, dy: table.rect(ofRow: index).minY).contains(point)
+        }
+        if let active, isOnBar(active) { return active }
+        if let other = bars.keys.first(where: isOnBar) { return other }
+        guard point.x >= Self.margin, point.x < width - Self.margin else { return nil }
+        // By its height alone: the table's own width follows a panel's slide, the rows' doesn't.
+        let index = table.row(at: NSPoint(x: 1, y: point.y))
+        guard items.indices.contains(index), case .row(let row) = items[index], row.isMessage else { return nil }
+        return row.id
+    }
+
+    /// Where the pointer is on the table; nil when it's off the conversation, or on something over it.
+    private var pointer: NSPoint? {
+        guard isShown, let window = scrollView.window, window.isVisible else { return nil }
+        let location = RoomListHover.devPointer ?? window.mouseLocationOutsideOfEventStream
+        if looked?.location != location { looked = (location, isOnConversation(location, in: window)) }
+        return looked?.isOnConversation == true ? table.convert(location, from: nil) : nil
+    }
+
+    /// Whether the pointer, there in the window, is on the conversation and not on something over it:
+    /// the banners, the composer, a button or a panel, the image viewer, another window.
+    private func isOnConversation(_ location: NSPoint, in window: NSWindow) -> Bool {
+        guard window.attachedSheet == nil,
+              scrollView.bounds.contains(scrollView.convert(location, from: nil)) else { return false }
+        // Not for a test's pointer, nor with Huddle Dev behind the windows of whoever is at the Mac.
+        if RoomListHover.devPointer == nil, !DevHooks.assumesActive,
+           NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) != window.windowNumber { return false }
+        // What a click there would go to.
+        if let hit = window.contentView?.superview?.hitTest(location), hit.isDescendant(of: scrollView) { return true }
+        return nameColumnEdge?.contains(table.convert(location, from: nil).x) == true
+    }
+
     // MARK: Receipts
 
     /// Keeps where a row view last laid its item's receipts out (hidden), in its own coordinates,
@@ -701,6 +801,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
 
     /// Once this pass's changes are done: SwiftUI's state isn't changed while it updates the view.
     private func reportSoon() {
+        onPointerOrRowsMoved?()
         guard !reportPending else { return }
         reportPending = true
         DispatchQueue.main.async { [weak self] in
@@ -903,6 +1004,8 @@ final class ConversationRowView: NSTableRowView {
     // The hosted view comes and goes with the row, on the overlay over it.
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
+        controller?.rowsInHand += 1
+        defer { controller?.rowsInHand -= 1 }
         if superview != nil, let overlay = controller?.overlay {
             if host.superview !== overlay { overlay.addSubview(host) }
             placeHost()
@@ -1032,6 +1135,33 @@ final class ConversationOverlayView: NSView {
         if let receipts, !receipts.isHidden, let hit = receipts.hitTest(convert(point, from: superview)) { return hit }
         let hit = super.hitTest(point)
         return hit === self ? nil : hit
+    }
+}
+
+/// The conversation's scroll view, which tells each time the pointer moves over it, comes onto it
+/// or leaves it. It doesn't move as its rows do, so it hears the pointer leave.
+final class ConversationScrollView: NSScrollView {
+    var pointerMoved: () -> Void = {} {
+        didSet { listener.pointerMoved = pointerMoved }
+    }
+    /// Apart from the scroll view, whose own tracking (of its scrollers) comes to it by the same names.
+    private let listener = Listener()
+    private var pointerArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard pointerArea == nil else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                                  owner: listener, userInfo: nil)
+        addTrackingArea(area)
+        pointerArea = area
+    }
+
+    private final class Listener: NSResponder {
+        var pointerMoved: () -> Void = {}
+        override func mouseMoved(with event: NSEvent) { pointerMoved() }
+        override func mouseEntered(with event: NSEvent) { pointerMoved() }
+        override func mouseExited(with event: NSEvent) { pointerMoved() }
     }
 }
 
