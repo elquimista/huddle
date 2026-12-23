@@ -149,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
             PasteAndMatchStyle.shared.install()
+            MenuKeys.start()
             CopiedSelection.shared.install()
             MessageTextMenu.shared.install()
             LinkCursor.shared.install()

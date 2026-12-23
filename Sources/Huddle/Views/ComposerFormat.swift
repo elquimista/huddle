@@ -14,14 +14,15 @@ final class ComposerFormat {
     /// The draft key of the message field that has the keyboard.
     @PerceptionIgnored private var composing: String?
     /// The message fields: only these are formatted, not a search field or a sheet's.
-    @PerceptionIgnored private let fields = NSHashTable<NSTextField>.weakObjects()
+    @PerceptionIgnored private let fields = NSHashTable<NSView>.weakObjects()
 
     /// Takes ⌘I in a message field (`register`).
     @PerceptionIgnored private var italicKey: Any?
 
     enum Style { case bold, italic, strikethrough, spoiler, code, codeBlock, link, heading, quote, bulletedList, numberedList }
 
-    func register(_ field: NSTextField) {
+    /// A message field: a text field, or macOS 12's text view (`messageEditor`).
+    func register(_ field: NSView) {
         if !fields.contains(field) { fields.add(field) }
         // ⌘I in a message field is Italic, whatever the menus say yet: just after launch they
         // can be a moment behind, ⌘I still Room Info's.
@@ -55,7 +56,7 @@ final class ComposerFormat {
     /// there is.
     private func editor(in window: NSWindow? = nil) -> NSTextView? {
         let editing = fields.allObjects.compactMap { field -> NSTextView? in
-            guard let editor = field.currentEditor() as? NSTextView, field.window?.firstResponder === editor else { return nil }
+            guard let editor = field.messageEditor, field.window?.firstResponder === editor else { return nil }
             return editor
         }
         if let window { return editing.first { $0.window === window } }

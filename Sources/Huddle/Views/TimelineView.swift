@@ -158,7 +158,8 @@ struct TimelineView: View {
     @Environment(\.isShown) private var isShown
     /// The names' width while it is being dragged; saved for the room when the drag ends.
     @State private var draggedNameWidth: CGFloat?
-    @FocusState private var composerFocused: Bool
+    /// Whether the composer has the keyboard (`CompatMultilineField.isFocused`).
+    @State private var composerFocused = false
     /// What's selected in the composer, as its editor last had it (an empty range: where the
     /// cursor is). Where a mention or an emoji's name is looked for as it's typed. Nil until the
     /// composer has had the keyboard, or once its text changes without it.
@@ -1606,9 +1607,14 @@ struct TimelineView: View {
                         maxLines: 8,
                         bordered: false,
                         onSubmit: { send(proxy) },
-                        externalFocus: Binding(get: { composerFocused }, set: { composerFocused = $0 })
+                        isFocused: $composerFocused,
+                        onEditing: { view in
+                            composerField.field = view
+                            ComposerFormat.shared.register(view)
+                            ComposerFormat.shared.composer(draftKey, isFocused: true)
+                            followSelection(in: view)
+                        }
                     )
-                        .focused($composerFocused)
                         .accessibilityHint(composerKeysHint)
                         .onSubmit { send(proxy) }
                         // While suggestions (people, rooms or emoji) are showing, the arrows move through
@@ -2274,7 +2280,7 @@ struct TimelineView: View {
 
     /// The composer's editor, while the composer has the keyboard.
     private var composerEditor: NSTextView? {
-        composerField.field?.currentEditor() as? NSTextView
+        composerField.field?.messageEditor
     }
 
     /// A message as its reminder will say it: who wrote it, where, and a line of it.
@@ -2320,14 +2326,19 @@ struct TimelineView: View {
 
     /// Follows the cursor in the composer: for the suggestions, and to put it back on coming back.
     private func followSelection(in editor: NSTextView) {
-        guard editor.isFieldEditor, let field = editor.delegate as? NSTextField else { return }
-        ComposerWrapWidth.keep(editor)
-        // Told apart by its text the first time it's seen, as it takes the keyboard (all of it
-        // selected); by the field after that, as its text runs a moment ahead of `draft`.
-        if field !== composerField.field {
-            guard composerFocused, editor.string == draft, editor === editor.window?.firstResponder else { return }
-            composerField.field = field
-            ComposerFormat.shared.register(field)
+        if editor is GrowingTextView {
+            // macOS 12's field, known since it took the keyboard (`onEditing`).
+            guard editor === composerField.field else { return }
+        } else {
+            guard editor.isFieldEditor, let field = editor.delegate as? NSTextField else { return }
+            ComposerWrapWidth.keep(editor)
+            // Told apart by its text the first time it's seen, as it takes the keyboard (all of it
+            // selected); by the field after that, as its text runs a moment ahead of `draft`.
+            if field !== composerField.field {
+                guard composerFocused, editor.string == draft, editor === editor.window?.firstResponder else { return }
+                composerField.field = field
+                ComposerFormat.shared.register(field)
+            }
         }
         let range = editor.selectedRange()
         if composerSelection != range { composerSelection = range }
@@ -5502,7 +5513,8 @@ private struct ComposerHost<Content: View>: View {
 /// The composer's AppKit field, held without keeping it.
 @MainActor
 final class ComposerFieldRef {
-    weak var field: NSTextField?
+    /// A text field; or, on macOS 12, its text view.
+    weak var field: NSView?
 }
 
 /// What the composer held when an edit began.
