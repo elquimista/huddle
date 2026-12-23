@@ -58,7 +58,10 @@ import Foundation
 ///                        "app.huddle.dev.wheel" distributed notification, its object "points,events,ms"
 ///                        (points per event, up toward older messages when positive). Scroll events posted
 ///                        from outside don't reach a window in the background; these are handed to the app
-///                        from within, past its event monitors, as the reader's are.
+///                        from within, past its event monitors, as the reader's are. With ",x,y" after it, in
+///                        points from the main window's top left, only the monitors get it, as over that point:
+///                        the message field's (MessageFieldEditor). And with ",lines" after that, as a mouse's
+///                        wheel sends them: clicks of so many lines, with no fingers down or up.
 ///   HUDDLE_DEV_CLICK     click when asked from outside: the "app.huddle.dev.click" distributed
 ///                        notification, its object "left,x,y", "right,x,y", "single,x,y" or "double,x,y" (those two
 ///                        through the event queue, as real ones come) in points from (a sheet's, if one is up) the main window's
@@ -306,27 +309,34 @@ enum DevHooks {
     private static func listenForWheel() {
         DistributedNotificationCenter.default().addObserver(forName: .init("app.huddle.dev.wheel"), object: nil,
                                                             queue: .main) { note in
-            let parts = (note.object as? String ?? "").split(separator: ",").compactMap { Double($0) }
-            guard parts.count == 3 else { return }
-            MainActor.assumeIsolated { wheel(points: parts[0], events: Int(parts[1]), gap: parts[2] / 1000) }
+            let words = (note.object as? String ?? "").split(separator: ",")
+            let parts = words.compactMap { Double($0) }
+            guard parts.count == 3 || parts.count == 5 else { return }
+            let point = parts.count == 5 ? CGPoint(x: parts[3], y: parts[4]) : nil
+            MainActor.assumeIsolated {
+                wheel(points: parts[0], events: Int(parts[1]), gap: parts[2] / 1000, over: point, inLines: words.last == "lines")
+            }
         }
     }
 
     /// A trackpad scroll over the middle of the conversation: fingers down, `events` moves of
-    /// `points` each, `gap` seconds apart, fingers up.
-    private static func wheel(points: Double, events: Int, gap: Double) {
+    /// `points` each, `gap` seconds apart, fingers up. Or over a point of the main window; or a
+    /// mouse's wheel, `points` lines a click.
+    private static func wheel(points: Double, events: Int, gap: Double, over point: CGPoint?, inLines: Bool) {
         guard let scrollView = conversationScrollView, let window = scrollView.window else { return }
-        let middle = window.convertPoint(toScreen: scrollView.convert(NSPoint(x: scrollView.bounds.midX,
-                                                                              y: scrollView.bounds.midY), to: nil))
+        let middle = window.convertPoint(toScreen: point.map { NSPoint(x: $0.x, y: window.frame.height - $0.y) }
+            ?? scrollView.convert(NSPoint(x: scrollView.bounds.midX, y: scrollView.bounds.midY), to: nil))
         let location = CGPoint(x: middle.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - middle.y)
         func post(_ delta: Int32, phase: Int64, after delay: Double) {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                guard let cgEvent = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                guard let cgEvent = CGEvent(scrollWheelEvent2Source: nil, units: inLines ? .line : .pixel, wheelCount: 1,
                                             wheel1: delta, wheel2: 0, wheel3: 0) else { return }
                 cgEvent.location = location
-                cgEvent.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-                cgEvent.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-                cgEvent.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(delta))
+                if !inLines {
+                    cgEvent.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+                    cgEvent.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+                    cgEvent.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(delta))
+                }
                 cgEvent.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
                 cgEvent.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,
                                              value: Int64(window.windowNumber))
@@ -335,12 +345,12 @@ enum DevHooks {
                 // reader's scrolling from its own) have seen it.
                 guard let event = NSEvent(cgEvent: cgEvent) else { return }
                 NSApp.sendEvent(event)
-                scrollView.scrollWheel(with: event)
+                if point == nil { scrollView.scrollWheel(with: event) }
             }
         }
-        post(0, phase: 1, after: 0)
+        if !inLines { post(0, phase: 1, after: 0) }
         for step in 1...max(events, 1) { post(Int32(points), phase: 2, after: gap * Double(step)) }
-        post(0, phase: 4, after: gap * Double(max(events, 1) + 1))
+        if !inLines { post(0, phase: 4, after: gap * Double(max(events, 1) + 1)) }
     }
 
     private static func listenForClicks() {
