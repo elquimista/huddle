@@ -9,16 +9,25 @@ import AppKit
 /// - Its height: the editor grows with its text as you type, but not when the field is given its
 ///   text (a message to edit, a draft put back), and each time the field changes size, the
 ///   editor is made as tall as the field again and scrolled to the top. What was past the
-///   field's last line couldn't be reached, not even with the arrow keys.
+///   field's last line couldn't be reached, not even with the arrow keys. macOS 13 also makes
+///   the clip view around the editor as tall as the text when the field's width changes, so
+///   there was nothing to scroll.
 /// - Its scrolling: the editor is in a bare clip view, which the scroll wheel doesn't move.
 ///
 /// Followed from when the field takes the keyboard, its cursor moving (`keep`), the field given
 /// its text (`textChanged`) or changing size.
 @MainActor
 enum MessageFieldEditor {
-    /// Each editor followed, and how far down it was scrolled with the wheel; nil once the
-    /// cursor has moved since, which it goes by then.
-    private final class Place { var scrolledTo: CGFloat? }
+    private final class Place {
+        /// How far down the editor was scrolled with the wheel; nil once the cursor has moved
+        /// since, which it goes by then.
+        var scrolledTo: CGFloat?
+        /// The clip view the editor is in, a new one each time a field takes the keyboard, and
+        /// what follows its size.
+        weak var clip: NSClipView?
+        var clipFollower: NSObjectProtocol?
+    }
+    /// Each editor followed.
     private static let places = NSMapTable<NSTextView, Place>.weakToStrongObjects()
     private static var wheelMonitor: Any?
     /// The editor the scroll going on (a trackpad's, its momentum included) began over.
@@ -28,26 +37,39 @@ enum MessageFieldEditor {
     static func keep(_ editor: NSTextView) {
         if let place = places.object(forKey: editor) {
             place.scrolledTo = nil
+            followClip(of: editor, place)
             fit(editor)
             return
         }
-        places.setObject(Place(), forKey: editor)
+        let place = Place()
+        places.setObject(place, forKey: editor)
+        followClip(of: editor, place)
         fit(editor)
-        editor.postsFrameChangedNotifications = true
-        NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: editor,
-                                               queue: nil) { [weak editor] _ in
+        _ = followSize(of: editor, editor)
+        guard wheelMonitor == nil else { return }
+        wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            MainActor.assumeIsolated { scroll(event) } ? nil : event
+        }
+    }
+
+    private static func followClip(of editor: NSTextView, _ place: Place) {
+        guard let clip = editor.superview as? NSClipView, clip !== place.clip else { return }
+        if let follower = place.clipFollower { NotificationCenter.default.removeObserver(follower) }
+        place.clip = clip
+        place.clipFollower = followSize(of: clip, editor)
+    }
+
+    /// Puts the editor right whenever it, or the clip view it's in, changes size.
+    private static func followSize(of view: NSView, _ editor: NSTextView) -> NSObjectProtocol {
+        view.postsFrameChangedNotifications = true
+        return NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: view,
+                                                      queue: nil) { [weak editor] _ in
             MainActor.assumeIsolated {
                 guard let editor else { return }
                 // At once, before it's drawn at the top; and once SwiftUI has laid it all out.
                 fit(editor)
-                DispatchQueue.main.async { [weak editor] in
-                    MainActor.assumeIsolated { editor.map(fit) }
-                }
+                textChanged(editor)
             }
-        }
-        guard wheelMonitor == nil else { return }
-        wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            MainActor.assumeIsolated { scroll(event) } ? nil : event
         }
     }
 
@@ -58,17 +80,31 @@ enum MessageFieldEditor {
         }
     }
 
+    /// Set while an editor is being put right, which changes sizes itself.
+    private static var isFitting = false
+
     private static func fit(_ editor: NSTextView) {
         let width = editor.bounds.width
-        guard let container = editor.textContainer, width > 0 else { return }
+        guard !isFitting, let container = editor.textContainer, width > 0 else { return }
+        isFitting = true
+        defer { isFitting = false }
         if abs(container.size.width - width) > 0.5 {
             container.size = NSSize(width: width, height: container.size.height)
         }
         // A field of one line scrolls sideways, and is as tall as it needs to be.
-        guard (editor.delegate as? NSTextField)?.cell?.wraps == true else { return }
+        guard let field = editor.delegate as? NSTextField, field.cell?.wraps == true else { return }
         let height = editor.frame.height
         editor.sizeToFit()
-        guard editor.frame.height > height + 0.5 else { return }
+        // The clip view made as tall as the text, back to the field's height (newer systems have it
+        // a few points taller).
+        let shown = field.bounds.height
+        var wasStretched = false
+        if let clip = editor.superview as? NSClipView, clip.frame.height > shown + 10, editor.frame.height > shown + 10 {
+            wasStretched = true
+            editor.minSize.height = shown
+            clip.setFrameSize(NSSize(width: clip.frame.width, height: shown))
+        }
+        guard wasStretched || editor.frame.height > height + 0.5 else { return }
         // It was at the top: back to where it was scrolled, or to the cursor, as typing would have it.
         if let scrolledTo = places.object(forKey: editor)?.scrolledTo {
             scroll(editor, to: scrolledTo)
