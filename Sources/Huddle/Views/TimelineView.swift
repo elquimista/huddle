@@ -3390,12 +3390,8 @@ private struct MessageView: View {
     @Environment(\.receiptPlacement) private var receiptPlacement
     /// The layout the row was last drawn in, for its receipts to check before they say where they are.
     @State private var drawnLayout = DrawnLayout()
-    /// The bubble layout: where the bubble and what hangs under it sit in the row, how wide the
-    /// row is, and how wide the hover actions are, to put the actions beside the bubble.
-    @State private var bubbleFrame = CGRect.zero
-    @State private var bubbleRowWidth: CGFloat = 0
-    @State private var bubbleActionsWidth: CGFloat = 86
-    @State private var receiptsWidth: CGFloat = 0
+    /// The bubble layout's measurements, to put the hover actions beside the bubble.
+    @State private var bubbleSizes = BubbleSizes()
     private static let bubbleRowSpace = "bubbleRow"
     @Environment(\.messageLayout) private var layout
     @Environment(\.emojiSize) private var emojiSize
@@ -3918,7 +3914,7 @@ private struct MessageView: View {
                     }
                     bubbleBody
                         .alignmentGuide(.bubbleFoot) { $0[.bottom] }
-                        .compatOnGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(Self.bubbleRowSpace)) }) { bubbleFrame = $0 }
+                        .compatOnGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(Self.bubbleRowSpace)) }) { bubbleSizes.frame = $0 }
                         // Read receipts and ticks beside the last bubble, on its open side, level
                         // with its last line (a picture's caption's, not the picture's edge):
                         // taking no room, they move from message to message without
@@ -3927,7 +3923,7 @@ private struct MessageView: View {
                                                       vertical: .receiptLine)) {
                             receiptMarks()
                                 .fixedSize()
-                                .compatOnGeometryChange(for: CGFloat.self, of: \.size.width) { receiptsWidth = $0 }
+                                .compatOnGeometryChange(for: CGFloat.self, of: \.size.width) { bubbleSizes.receiptsWidth = $0 }
                                 // Just outside the bubble's edge, either side. (From the
                                 // width: a guide set first would move the other.)
                                 .alignmentGuide(.lastBubbleLeading) { $0.width + 6 }
@@ -3946,7 +3942,7 @@ private struct MessageView: View {
                 if !message.isOwn { Spacer(minLength: 56) }
             }
             .coordinateSpace(name: Self.bubbleRowSpace)
-            .compatOnGeometryChange(for: CGFloat.self, of: \.size.width) { bubbleRowWidth = $0 }
+            .compatOnGeometryChange(for: CGFloat.self, of: \.size.width) { bubbleSizes.rowWidth = $0 }
         }
     }
 
@@ -3957,10 +3953,10 @@ private struct MessageView: View {
     private var bubbleActions: some View {
         let gap: CGFloat = 8
         // From the bubble's open edge outwards: the receipts, then the actions.
-        let beyondReceipts = receiptsWidth > 0 ? gap + receiptsWidth : 0
-        let room = message.isOwn ? bubbleFrame.minX : bubbleRowWidth - bubbleFrame.maxX
-        let fits = room >= beyondReceipts + gap + bubbleActionsWidth
-        let outwards = fits ? beyondReceipts + gap + bubbleActionsWidth : room
+        let beyondReceipts = bubbleSizes.receiptsWidth > 0 ? gap + bubbleSizes.receiptsWidth : 0
+        let room = message.isOwn ? bubbleSizes.frame.minX : bubbleSizes.rowWidth - bubbleSizes.frame.maxX
+        let fits = room >= beyondReceipts + gap + bubbleSizes.actionsWidth
+        let outwards = fits ? beyondReceipts + gap + bubbleSizes.actionsWidth : room
         return HStack(spacing: 4) {
             if message.isOwn {
                 moreButton
@@ -3972,11 +3968,11 @@ private struct MessageView: View {
                 moreButton
             }
         }
-        .compatOnGeometryChange(for: CGFloat.self, of: \.size.width) { bubbleActionsWidth = $0 }
+        .compatOnGeometryChange(for: CGFloat.self, of: \.size.width) { bubbleSizes.actionsWidth = $0 }
         .offset(x: message.isOwn ? -outwards : outwards,
-                y: fits ? 0 : -(bubbleFrame.height / 2 + 13 - Bubble.textInset.top + 1))
+                y: fits ? 0 : -(bubbleSizes.frame.height / 2 + 13 - Bubble.textInset.top + 1))
         // Nothing until the row has been measured, rather than a moment on top of the bubble.
-        .opacity(bubbleRowWidth > 0 ? 1 : 0)
+        .opacity(bubbleSizes.rowWidth > 0 ? 1 : 0)
         .modifier(HoverBarPlace(hover: hover, rowID: rowID))
     }
 
@@ -4810,6 +4806,18 @@ private struct ReceiptsLayer: View {
 @MainActor
 private final class ReadCheck {
     var isPending = false
+}
+
+/// Where a message's bubble and what hangs under it sit in its row, how wide the row is, and how
+/// wide the hover actions are. Watched, not the row's own `@State`: that is read only as the
+/// actions show, inside `WithPerceptionTracking`, whose closure keeps the row as it was when last
+/// drawn. A width told before anything had read it didn't draw the row again, so there it was
+/// still none, and the actions stayed unseen.
+@Perceptible private final class BubbleSizes {
+    var frame = CGRect.zero
+    var rowWidth: CGFloat = 0
+    var actionsWidth: CGFloat = 86
+    var receiptsWidth: CGFloat = 0
 }
 
 /// The layout a message's row was last drawn in (`MessageView.drawnLayout`): noted as it's drawn,
