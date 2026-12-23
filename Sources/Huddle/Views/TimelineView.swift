@@ -1637,6 +1637,8 @@ struct TimelineView: View {
                         .onChanged(of: draft) { old, new in
                             // Changed while the composer hasn't the keyboard: its cursor no longer fits.
                             if composerEditor == nil { composerSelection = nil }
+                            // Given its text rather than typed in (a message to edit), it doesn't grow by itself.
+                            MessageFieldEditor.textChanged(composerEditor)
                             completeShortcode(from: old, to: new)
                             replaceEmoticon(from: old, to: new)
                             keepCodeAsTyped(from: old, to: new)
@@ -2314,7 +2316,7 @@ struct TimelineView: View {
     /// Follows the cursor in the composer: for the suggestions, and to put it back on coming back.
     private func followSelection(in editor: NSTextView) {
         guard editor.isFieldEditor, let field = editor.delegate as? NSTextField else { return }
-        ComposerWrapWidth.keep(editor)
+        MessageFieldEditor.keep(editor)
         // Told apart by its text the first time it's seen, as it takes the keyboard (all of it
         // selected); by the field after that, as its text runs a moment ahead of `draft`.
         if field !== composerField.field {
@@ -4830,7 +4832,8 @@ private final class ScrollInputTracker {
             // Only what moves the conversation up or down. A trackpad also sends scroll events
             // that move nothing: fingers touching down or lifting, momentum ending. Counted, they
             // made pictures growing as a room opened look like the reader scrolling away.
-            if event.scrollingDeltaY != 0, isInside(event) {
+            // Nor what scrolls the message field, a long message in it.
+            if event.scrollingDeltaY != 0, isInside(event), !MessageFieldEditor.takes(event) {
                 counts("scroll", towardNewest: event.scrollingDeltaY < 0)
             }
         case .keyDown:
@@ -5640,34 +5643,6 @@ extension MessageView {
 
 /// The message field's rounded box, which the recording bar and the recording waiting to be
 /// sent take over in turn, one line high as the field is with one line in it.
-/// The message field's lines laid out at the field's own width. SwiftUI gives the editor of a
-/// field that grows to more lines (as the message field does) a text container wider than the
-/// editor, by as much as the field is in from the start of its row: here the lock before it and
-/// its gap, 20 points. The end of a long line was laid out past the field's edge and cut off,
-/// under the emoji button. Put right as the field takes the keyboard (its cursor followed from
-/// then on), and again whenever it changes size, after SwiftUI has laid it out.
-@MainActor
-enum ComposerWrapWidth {
-    private static let watched = NSHashTable<NSTextView>.weakObjects()
-
-    static func keep(_ editor: NSTextView) {
-        fit(editor)
-        guard !watched.contains(editor) else { return }
-        watched.add(editor)
-        editor.postsFrameChangedNotifications = true
-        NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: editor,
-                                               queue: .main) { [weak editor] _ in
-            DispatchQueue.main.async { MainActor.assumeIsolated { editor.map(fit) } }
-        }
-    }
-
-    private static func fit(_ editor: NSTextView) {
-        let width = editor.bounds.width
-        guard let container = editor.textContainer, width > 0, abs(container.size.width - width) > 0.5 else { return }
-        container.size = NSSize(width: width, height: container.size.height)
-    }
-}
-
 private struct ComposerField: ViewModifier {
     /// A line of the field's text.
     static let line = ceil(NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: NSFont.systemFontSize)))
