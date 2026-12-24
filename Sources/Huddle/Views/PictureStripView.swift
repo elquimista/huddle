@@ -33,10 +33,9 @@ struct PictureStripView: View {
                                  endsAtRight: endsAtRight)
         let shown = Array(zip(line.rows, strip.frames).enumerated())
         let first = line.messages.first
-        // In Flow the caption is above the pictures, with the quote, level with the name; elsewhere
-        // it's where one picture's is, under them.
-        let above = first.map { layout == .flow ? Self.saysSomething($0) : $0.replyTo != nil } ?? false
-        let under = layout != .flow && first.map(Self.hasCaption) ?? false
+        // What it's a reply to, and its caption, are where one picture has them.
+        let above = first?.replyTo != nil
+        let under = first.map(Self.hasCaption) ?? false
         let _ = places?.expect((above ? [.init(id: "above", member: line.id)] : [])
             + shown.map { index, item in
                 .init(id: item.0.id, member: strip.more > 0 && index == shown.count - 1 ? nil : item.0.id)
@@ -46,7 +45,7 @@ struct PictureStripView: View {
         VStack(alignment: endsAtRight ? .trailing : .leading, spacing: layout == .flow ? 2 : 3) {
             if above {
                 // Under the pictures, whose actions go over it.
-                piece(line.rows[0], .said(quote: true, caption: layout == .flow), id: "above")
+                piece(line.rows[0], .quote, id: "above")
             }
             FramesLayout(frames: strip.frames, size: strip.size) {
                 ForEach(shown, id: \.element.0.id) { index, item in
@@ -65,7 +64,7 @@ struct PictureStripView: View {
             }
             .modifier(StripPlace(layout: layout, isOwn: endsAtRight, lastRow: under ? nil : strip.lastRow))
             if under {
-                piece(line.rows[0], .said(quote: false, caption: true), id: "under", endsRun: line.messages.last?.endsRun)
+                piece(line.rows[0], .caption, id: "under", endsRun: line.messages.last?.endsRun)
                     // Its actions go over the pictures.
                     .zIndex(1)
             }
@@ -126,11 +125,6 @@ struct PictureStripView: View {
     private static func hasCaption(_ message: MessageRow) -> Bool {
         guard case .image(let image) = message.body else { return false }
         return image.caption != nil
-    }
-
-    /// Whether something was said with a picture: a caption, or that it's a reply.
-    static func saysSomething(_ message: MessageRow) -> Bool {
-        hasCaption(message) || message.replyTo != nil
     }
 
     /// A picture's size as it would be by itself, in the shape it's known to have.

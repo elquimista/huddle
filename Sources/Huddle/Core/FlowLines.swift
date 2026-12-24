@@ -266,11 +266,15 @@ struct FlowLine: Equatable, Identifiable {
 }
 
 /// Where the pictures of a strip go, in any layout: rows of one shared height, each picture in its
-/// own shape, full rows as wide as the strip. The last row isn't stretched, and a long burst stops at two
-/// rows, until it's asked for whole.
+/// own shape. They're as tall as they'd be by themselves, until they fill a row, which is then as
+/// wide as the strip. The last row isn't stretched, and a long burst stops at two rows, until it's
+/// asked for whole.
 struct PictureStrip: Equatable {
-    /// The tallest a row is.
-    static let rowHeight: CGFloat = 122
+    /// How tall a row gets with pictures in it that are shorter by themselves, as wide ones are:
+    /// tall ones beside them aren't to be slivers.
+    static let mixedHeight: CGFloat = 220
+    /// How short a row gets to take one more picture, which starts the next row otherwise.
+    static let shortestRow: CGFloat = 100
     static let spacing: CGFloat = 4
     /// How many rows show until the rest is asked for.
     static let rowsAtFirst = 2
@@ -289,22 +293,40 @@ struct PictureStrip: Equatable {
     init(_ pictures: [CGSize], width: CGFloat, showsAll: Bool = false, endsAtRight: Bool = false) {
         guard !pictures.isEmpty, width > 0 else { return }
         let shapes = pictures.map { $0.width > 0 && $0.height > 0 ? $0.width / $0.height : 4 / 3 }
-        // Small pictures aren't enlarged to fill the row.
-        let tallest = min(Self.rowHeight, max(24, pictures.map(\.height).max() ?? Self.rowHeight))
+        // As tall as the shortest of them is by itself, so that none is enlarged; but for one much
+        // shorter than the others.
+        let heights = pictures.map(\.height).filter { $0 > 0 }
+        let tallest = max(24, heights.min() ?? Self.mixedHeight, min(Self.mixedHeight, heights.max() ?? 0))
+        let shortest = min(tallest, Self.shortestRow)
 
         var rows: [(pictures: Range<Int>, height: CGFloat, isFull: Bool)] = []
         var start = 0
         var shape: CGFloat = 0
+        /// How tall a row is with these pictures side by side, all of its width taken.
+        func height(_ shape: CGFloat, _ count: Int) -> CGFloat {
+            max(1, (width - Self.spacing * CGFloat(count - 1)) / shape)
+        }
         for index in shapes.indices {
-            shape += shapes[index]
-            let gaps = Self.spacing * CGFloat(index - start)
-            if shape * tallest + gaps >= width {
-                rows.append((start..<index + 1, max(1, (width - gaps) / shape), true))
-                start = index + 1
+            if index > start, height(shape + shapes[index], index - start + 1) < shortest {
+                let filled = height(shape, index - start)
+                rows.append((start..<index, min(tallest, filled), filled <= tallest))
+                start = index
                 shape = 0
             }
+            shape += shapes[index]
+            let filled = height(shape, index - start + 1)
+            guard filled <= tallest else { continue }
+            // Where there's room for hardly one, two go side by side if they aren't too small.
+            if index == start, index + 1 < shapes.count, height(shape + shapes[index + 1], 2) >= shortest { continue }
+            rows.append((start..<index + 1, filled, true))
+            start = index + 1
+            shape = 0
         }
-        if start < shapes.count { rows.append((start..<shapes.count, tallest, false)) }
+        if start < shapes.count {
+            // As tall as the row above, so that they line up.
+            let above = rows.last.map { max($0.height, shortest) } ?? tallest
+            rows.append((start..<shapes.count, min(tallest, above), false))
+        }
 
         if !showsAll, rows.count > Self.rowsAtFirst {
             rows.removeSubrange(Self.rowsAtFirst...)
@@ -325,10 +347,12 @@ struct PictureStrip: Equatable {
             y += height + Self.spacing
         }
         size = CGSize(width: frames.map(\.maxX).max() ?? 0, height: y - Self.spacing)
-        let last = frames.indices.suffix(rows.last?.pictures.count ?? 0)
-        if endsAtRight, let end = frames.last?.maxX {
-            for index in last { frames[index].origin.x += size.width - end }
+        if endsAtRight {
+            for row in rows {
+                let left = size.width - frames[row.pictures.upperBound - 1].maxX
+                for index in row.pictures { frames[index].origin.x += left }
+            }
         }
-        lastRow = frames[last].reduce(.null) { $0.union($1) }
+        lastRow = frames.suffix(rows.last?.pictures.count ?? 0).reduce(.null) { $0.union($1) }
     }
 }

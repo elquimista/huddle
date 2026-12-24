@@ -3525,7 +3525,7 @@ struct MessageView: View {
 
     /// What it goes by to the conversation's hover state: its row, or the words of one.
     private var hoverID: String {
-        piece == .said(quote: false, caption: true) ? MessageHoverState.wordsID(of: rowID) : rowID
+        piece == .caption ? MessageHoverState.wordsID(of: rowID) : rowID
     }
 
     /// The action bar stays up while an emoji picker of this message's is open, even with the
@@ -3858,9 +3858,9 @@ struct MessageView: View {
             // bubble of yours, whose reactions line up on the right.
             let addsFirst = layout == .bubbles && message.isOwn
             HStack(spacing: 4) {
-                if addsFirst, showsActions { addReactionChip }
+                if addsFirst, showsActions { addReactionChip() }
                 ForEach(message.reactions) { reactionChip($0) }
-                if !addsFirst, showsActions { addReactionChip }
+                if !addsFirst, showsActions { addReactionChip() }
             }
         }
         if let thread = message.thread, let openThread {
@@ -3890,8 +3890,8 @@ struct MessageView: View {
     /// The reactions you've made to this message.
     private var ownReactions: [String] { message.reactions.filter(\.isOwn).map(\.key) }
 
-    private var addReactionChip: some View {
-        AddReactionChip { showsReactionPicker = true }
+    private func addReactionChip(_ style: ReactionChipView.Style = .standard) -> some View {
+        AddReactionChip(style: style) { showsReactionPicker = true }
             .popover(isPresented: $showsReactionPicker, arrowEdge: .bottom) {
                 // The same picker as the hover actions' add-reaction button.
                 QuickReactionPicker(reacted: ownReactions, custom: timeline.emoticons(), media: media) { emoji in
@@ -3934,7 +3934,7 @@ struct MessageView: View {
                             if hasMarks { flowMarks }
                             bodyView
                         }
-                        if !message.reactions.isEmpty { flowReactions }
+                        flowReactions
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 3) {
@@ -3945,11 +3945,11 @@ struct MessageView: View {
                         if isImage || isAudio {
                             bodyView
                             // A picture has its own on it.
-                            if !message.reactions.isEmpty, !hasReactionsOnPicture { flowReactions }
+                            if !hasReactionsOnPicture { HStack(spacing: 3) { flowReactions } }
                         } else {
                             WordsAndReactionsLayout {
                                 bodyView
-                                if !message.reactions.isEmpty { flowReactions }
+                                flowReactions
                             }
                         }
                         linkPreview(maxWidth: contentWidth)
@@ -3957,26 +3957,17 @@ struct MessageView: View {
                     }
                 }
             }
-        case .said(let hasQuote, let hasCaption):
-            let caption: String? = if hasCaption, case .image(let image) = message.body { image.caption } else { nil }
-            if layout == .bubbles {
-                VStack(alignment: message.isOwn ? .trailing : .leading, spacing: 3) {
-                    if hasQuote { replyQuote.padding(bubbleSide, Bubble.tailWidth) }
-                    if let caption { opensLinks(bubbled { captionText(caption) }) }
+        case .quote:
+            besideStrip { replyQuote.padding(layout == .bubbles ? bubbleSide : [], Bubble.tailWidth) }
+        case .caption:
+            if case .image(let image) = message.body, let caption = image.caption {
+                besideStrip {
+                    if layout == .bubbles {
+                        opensLinks(bubbled { captionText(caption) })
+                    } else {
+                        opensLinks(captionText(caption))
+                    }
                 }
-                .contentShape(Rectangle())
-                // Over the bubble, not its tail.
-                .overlay { flowActions.padding(bubbleSide, Bubble.tailWidth) }
-                .modifier(RoomFromHere(room: $flowRoom, end: lineEnd))
-            } else {
-                flowBox {
-                    opensLinks(VStack(alignment: .leading, spacing: 3) {
-                        if hasQuote { replyQuote }
-                        if let caption { captionText(caption) }
-                    })
-                }
-                // Its highlight reaches past the words, which are in line with the pictures.
-                .padding(.leading, layout == .flow ? 0 : -FlowColumns.inset)
             }
         case .picture(let size, let hasActions):
             if case .image(let image) = message.body {
@@ -4002,6 +3993,22 @@ struct MessageView: View {
                     .overlay { if hasActions { flowActions } }
                     .modifier(RoomFromHere(room: $flowRoom, end: lineEnd))
             }
+        }
+    }
+
+    /// What's above a strip of pictures or under it, of its first one's message, with the hover
+    /// actions.
+    @ViewBuilder private func besideStrip(@ViewBuilder content: () -> some View) -> some View {
+        if layout == .bubbles {
+            content()
+                .contentShape(Rectangle())
+                // Over the bubble, not its tail.
+                .overlay { flowActions.padding(bubbleSide, Bubble.tailWidth) }
+                .modifier(RoomFromHere(room: $flowRoom, end: lineEnd))
+        } else {
+            flowBox(content: content)
+                // Its highlight reaches past the words, which are in line with the pictures.
+                .padding(.leading, layout == .flow ? 0 : -FlowColumns.inset)
         }
     }
 
@@ -4056,37 +4063,48 @@ struct MessageView: View {
         return false
     }
 
-    private var flowReactions: some View {
-        HStack(spacing: 3) {
-            ForEach(message.reactions) { reactionChip($0, style: .small) }
+    /// The reactions, and, pointed at, one more to add after them, where there's room that's
+    /// nothing else's: at the end of a line (`WordsAndReactionsLayout`).
+    @ViewBuilder private var flowReactions: some View {
+        if !message.reactions.isEmpty {
+            HStack(spacing: 3) {
+                ForEach(message.reactions) { reactionChip($0, style: .small) }
+            }
+            // Level with the letters beside them by their middle: a custom emoji's picture has no
+            // baseline to go by.
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4.5 }
+            if showsActions { addReactionChip(.small) }
         }
-        // Level with the letters beside them by their middle: a custom emoji's picture has no
-        // baseline to go by.
-        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4.5 }
     }
 
-    /// On a picture's lower left corner: all of them, or, where it's too narrow, the first and
-    /// how many others.
+    /// On a picture's lower left corner, in as many rows as they need, up to half its height;
+    /// past that, how many others there are.
     @ViewBuilder private func flowPictureReactions(in size: CGSize) -> some View {
-        if let first = message.reactions.first {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 3) {
-                    ForEach(message.reactions) { reactionChip($0, style: .onPicture) }
-                }
-                HStack(spacing: 3) {
-                    reactionChip(first, style: .onPicture)
-                    if message.reactions.count > 1 {
-                        Text("+\(message.reactions.count - 1)")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .modifier(OnPicture())
-                    }
-                }
-                reactionChip(first, style: .onPicture)
+        let reactions = message.reactions
+        if !reactions.isEmpty {
+            let rows = max(1, ((size.height / 2 + ChipRows.spacing) / (ChipRows.rowHeight + ChipRows.spacing)).rounded(.down))
+            ViewThatFits(in: .vertical) {
+                pictureReactions(reactions[...])
+                ForEach((1..<max(2, reactions.count)).reversed(), id: \.self) { pictureReactions(reactions.prefix($0)) }
             }
-            .frame(maxWidth: max(20, size.width - 10), alignment: .leading)
+            .frame(width: max(20, size.width - 10),
+                   height: rows * ChipRows.rowHeight + (rows - 1) * ChipRows.spacing, alignment: .bottomLeading)
             .padding(5)
+        }
+    }
+
+    private func pictureReactions(_ shown: ArraySlice<MessageRow.ReactionChip>) -> some View {
+        ChipRows {
+            ForEach(shown) { reactionChip($0, style: .onPicture) }
+            let others = message.reactions.dropFirst(shown.count)
+            if !others.isEmpty {
+                Text("+\(others.count)")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .modifier(OnPicture())
+            }
+            if showsActions { addReactionChip(.onPicture).layoutValue(key: ChipRows.IsExtra.self, value: true) }
         }
     }
 
@@ -4465,16 +4483,15 @@ struct MessageView: View {
                 .textSelection(.enabled)
         case .image(let image):
             VStack(alignment: .leading, spacing: 4) {
-                // Above it in Flow, where it is once more pictures join it in a strip.
-                if layout == .flow, let caption = image.caption { captionText(caption) }
                 picture(image)
                     .overlay(alignment: .bottomLeading) {
                         if layout == .flow, hasReactionsOnPicture {
-                            flowPictureReactions(in: image.displaySize(for: image.pixelSize, maxWidth: contentWidth))
+                            flowPictureReactions(in: image.displaySize(for: ImageShapes.corrected(for: image) ?? image.pixelSize,
+                                                                       maxWidth: contentWidth))
                         }
                     }
                     .padding(.vertical, 3)
-                if layout != .flow, let caption = image.caption { captionText(caption) }
+                if let caption = image.caption { captionText(caption) }
             }
         case .file(let file):
             VStack(alignment: .leading, spacing: 4) {
@@ -4895,10 +4912,14 @@ private struct ReactionChipView: View {
     }
 }
 
-/// After a message's reactions, while it is hovered: a chip like theirs that adds another.
+/// After a message's reactions, while it is hovered: a chip like theirs that adds another. In a
+/// line of the Flow layout and on a picture, only where it's given the room.
 private struct AddReactionChip: View {
+    var style = ReactionChipView.Style.standard
     let action: () -> Void
     @State private var isHovering = false
+
+    static let smallWidth: CGFloat = 30
 
     var body: some View {
         Button(action: action) {
@@ -4906,8 +4927,9 @@ private struct AddReactionChip: View {
                 .foregroundStyle(.secondary)
                 // Centred by eye: the plus stands out past the face's top right.
                 .offset(x: -1, y: 1)
-                .frame(width: 36, height: 24)
+                .frame(width: style == .standard ? 36 : Self.smallWidth, height: style == .standard ? 24 : ChipRows.rowHeight)
                 .background(Color.primary.opacity(isHovering ? 0.11 : 0.06), in: Capsule())
+                .background { if style == .onPicture { Capsule().fill(.background.opacity(0.92)) } }
                 .overlay {
                     Capsule().strokeBorder(Color.primary.opacity(isHovering ? 0.18 : 0.1), lineWidth: 0.5)
                 }

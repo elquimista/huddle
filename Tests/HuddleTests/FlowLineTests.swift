@@ -217,6 +217,48 @@ final class FlowLineTests: XCTestCase {
         XCTAssertGreaterThan(height(long, reacted: true, width: 300), height("ok", reacted: false, width: 300))
     }
 
+    /// The chip that adds a reaction comes as a message is pointed at: only where there's room, and
+    /// moving nothing.
+    func testOneMoreReactionMovesNothing() {
+        final class Seen { var chip = CGRect.null }
+        func shown(isPointedAt: Bool, width: CGFloat?) -> (size: CGSize, chip: CGRect) {
+            let seen = Seen()
+            let host = NSHostingView(rootView: WordsAndReactionsLayout {
+                Color.clear.frame(width: 100, height: 18)
+                Color.clear.frame(width: 40, height: 20)
+                if isPointedAt {
+                    Color.clear.frame(width: 30, height: 20)
+                        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("row")) }) { seen.chip = $0 }
+                }
+            }.fixedSize(horizontal: width == nil, vertical: true).frame(width: width, alignment: .leading).coordinateSpace(.named("row")))
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            return (host.fittingSize, seen.chip)
+        }
+        let roomy = shown(isPointedAt: true, width: 300)
+        XCTAssertEqual(roomy.chip.minX, 150)
+        XCTAssertEqual(roomy.size, shown(isPointedAt: false, width: 300).size)
+        let middle = shown(isPointedAt: true, width: 150)
+        XCTAssertLessThan(middle.chip.maxX, 0, "no room in the middle of a line")
+        XCTAssertEqual(middle.size, shown(isPointedAt: false, width: 150).size)
+        XCTAssertEqual(shown(isPointedAt: true, width: nil).size, shown(isPointedAt: false, width: nil).size, "nor counted as lines are filled")
+    }
+
+    /// On a picture, reactions go on in rows, and the chip that adds one never starts a row.
+    func testReactionsOnAPictureWrap() {
+        let three = ChipRows.places([(40, false), (40, false), (40, false)], width: 129)
+        XCTAssertEqual(three.places, [CGPoint(x: 0, y: 0), CGPoint(x: 43, y: 0), CGPoint(x: 86, y: 0)])
+        XCTAssertEqual(three.size, CGSize(width: 126, height: 20))
+        let four = ChipRows.places([(40, false), (40, false), (40, false), (40, false), (30, true)], width: 129)
+        XCTAssertEqual(four.places[3], CGPoint(x: 0, y: 23))
+        XCTAssertEqual(four.places[4], CGPoint(x: 43, y: 23))
+        XCTAssertEqual(four.size.height, 43)
+        XCTAssertEqual(ChipRows.places([(40, false), (40, false), (40, false), (30, true)], width: 129).places[3], nil)
+    }
+
     /// Drawn from the middle of a line, all of it is there; what's before it isn't.
     func testFromARowInTheMiddleOfALine() {
         let rows = [row("a", starts: true), row("b", noAnswer, from: "alice", starts: true), row("c", from: "alice"), row("d", from: "alice")]
@@ -299,14 +341,14 @@ final class FlowLineTests: XCTestCase {
     /// Yours, in bubbles: a row that isn't full ends where the full ones do.
     func testAStripEndingAtTheRight() {
         let pictures = Array(repeating: CGSize(width: 360, height: 270), count: 5)
-        let left = PictureStrip(pictures, width: 500), right = PictureStrip(pictures, width: 500, endsAtRight: true)
+        let left = PictureStrip(pictures, width: 780), right = PictureStrip(pictures, width: 780, endsAtRight: true)
         XCTAssertEqual(left.lastRow.minX, 0)
-        XCTAssertLessThan(left.lastRow.maxX, 500)
-        XCTAssertEqual(right.lastRow.maxX, 500)
+        XCTAssertLessThan(left.lastRow.maxX, 780)
+        XCTAssertEqual(right.lastRow.maxX, 780)
         XCTAssertEqual(right.lastRow.width, left.lastRow.width)
-        XCTAssertEqual(right.frames.prefix(4), left.frames.prefix(4))
-        let one = PictureStrip(Array(pictures.prefix(2)), width: 500, endsAtRight: true)
-        XCTAssertEqual(one.frames, PictureStrip(Array(pictures.prefix(2)), width: 500).frames, "no wider than its pictures")
+        XCTAssertEqual(right.frames.prefix(3), left.frames.prefix(3))
+        let one = PictureStrip(Array(pictures.prefix(2)), width: 780, endsAtRight: true)
+        XCTAssertEqual(one.frames, PictureStrip(Array(pictures.prefix(2)), width: 780).frames, "no wider than its pictures")
         XCTAssertEqual(one.lastRow.size, one.size)
     }
 
@@ -326,35 +368,60 @@ final class FlowLineTests: XCTestCase {
         XCTAssertFalse(hover.showsActions("b"))
     }
 
+    /// As tall as they'd be by themselves, until they fill the row.
+    func testPicturesInAStripAreAsTallAsByThemselves() {
+        let screenshot = CGSize(width: 139, height: 300), landscape = CGSize(width: 360, height: 270), wide = CGSize(width: 360, height: 203)
+        XCTAssertEqual(PictureStrip([screenshot, screenshot, screenshot], width: 700).frames.map(\.size), Array(repeating: screenshot, count: 3))
+        XCTAssertEqual(PictureStrip([landscape, landscape], width: 780).frames.map(\.size), [landscape, landscape])
+        let mixed = PictureStrip([screenshot, landscape], width: 780).frames
+        XCTAssertEqual(mixed.map(\.height), [270, 270], "none larger than by itself")
+        XCTAssertEqual(PictureStrip([screenshot, wide], width: 780).frames.map(\.height), [PictureStrip.mixedHeight, PictureStrip.mixedHeight],
+                       "but for a wide one, or the tall one would be a sliver")
+        XCTAssertEqual(PictureStrip([landscape, landscape], width: 290).frames.map(\.height), [107, 107], "two at least, where there's little room")
+    }
+
+    /// One very wide picture doesn't squeeze those before it: it starts a row.
+    func testAWidePictureStartsARow() {
+        let screenshot = CGSize(width: 139, height: 300), panorama = CGSize(width: 360, height: 72)
+        let strip = PictureStrip(Array(repeating: screenshot, count: 4) + [panorama], width: 600)
+        XCTAssertEqual(strip.frames.prefix(4).map(\.height), Array(repeating: PictureStrip.mixedHeight, count: 4))
+        XCTAssertEqual(strip.frames[4].minY, PictureStrip.mixedHeight + PictureStrip.spacing)
+        XCTAssertEqual(strip.frames[4].width, 600)
+        let right = PictureStrip(Array(repeating: screenshot, count: 4) + [panorama], width: 600, endsAtRight: true)
+        XCTAssertEqual(right.frames[3].maxX, 600, "each row of yours in bubbles ends at the right")
+    }
+
     func testAStripsRowsFillItsWidth() {
         let landscape = CGSize(width: 360, height: 270), portrait = CGSize(width: 225, height: 300)
-        let strip = PictureStrip([landscape, portrait, landscape, landscape, portrait], width: 500)
+        let pictures = [landscape, portrait, landscape, landscape, portrait]
+        let strip = PictureStrip(pictures, width: 780)
         XCTAssertEqual(strip.frames.count, 5)
         XCTAssertEqual(strip.more, 0)
         let first = strip.frames.filter { $0.minY == 0 }
-        XCTAssertEqual(first.count, 4)
-        XCTAssertEqual(first.last?.maxX, 500)
-        XCTAssertLessThanOrEqual(first[0].height, PictureStrip.rowHeight)
+        XCTAssertEqual(first.count, 3)
+        XCTAssertEqual(first.last?.maxX, 780)
+        XCTAssertLessThan(first[0].height, 270)
         XCTAssertEqual(Set(first.map(\.height)).count, 1)
         for (a, b) in zip(first, first.dropFirst()) { XCTAssertEqual(b.minX - a.maxX, PictureStrip.spacing, accuracy: 1) }
-        for (frame, size) in zip(strip.frames, [landscape, portrait, landscape, landscape, portrait]) {
+        for (frame, size) in zip(strip.frames, pictures) {
             XCTAssertEqual(frame.width / frame.height, size.width / size.height, accuracy: 0.03, "in its own shape")
         }
-        // The last row isn't stretched.
-        XCTAssertEqual(strip.frames[4].height, PictureStrip.rowHeight)
+        // The last row isn't stretched, and is as tall as the one above.
+        XCTAssertEqual(strip.frames[4].height, first[0].height)
+        XCTAssertLessThan(strip.frames[4].maxX, 780)
         XCTAssertEqual(strip.size.height, strip.frames[4].maxY)
     }
 
     func testALongBurstStopsAtTwoRows() {
         let pictures = Array(repeating: CGSize(width: 360, height: 270), count: 14)
-        let strip = PictureStrip(pictures, width: 500)
+        let strip = PictureStrip(pictures, width: 780)
         XCTAssertEqual(Set(strip.frames.map(\.minY)).count, 2)
         // The tile stands for the picture in its place, and those after it.
         XCTAssertEqual(strip.frames.count - 1 + strip.more, 14)
-        let all = PictureStrip(pictures, width: 500, showsAll: true)
+        let all = PictureStrip(pictures, width: 780, showsAll: true)
         XCTAssertEqual(all.frames.count, 14)
         XCTAssertEqual(all.more, 0)
-        XCTAssertEqual(PictureStrip(Array(pictures.prefix(5)), width: 500).more, 0, "no tile where all fit")
+        XCTAssertEqual(PictureStrip(Array(pictures.prefix(5)), width: 780).more, 0, "no tile where all fit")
     }
 
     func testSmallPicturesArentEnlarged() {

@@ -52,8 +52,10 @@ enum FlowPiece: Equatable {
     /// All of it: on a line with others, or by itself; with who it's from before it, for an answer
     /// on someone else's line.
     case whole(isShared: Bool, isAnswer: Bool = false)
-    /// What was said with the first picture of a strip: what it's a reply to, its caption, or both.
-    case said(quote: Bool, caption: Bool)
+    /// What the first picture of a strip is a reply to, above the strip.
+    case quote
+    /// What was said with the first picture of a strip, under it.
+    case caption
     /// A picture in a strip, this large; with the hover actions, unless what's said above has them.
     case picture(CGSize, hasActions: Bool)
 
@@ -153,7 +155,7 @@ struct FlowLineView: View, Equatable {
             PictureStripView(line: line, timeline: timeline, media: media, actions: actions, highlightedRow: highlightedRow,
                              editingRow: editingRow, searchingFor: searchingFor, receipts: receipts,
                              width: FlowColumns.words(in: timelineWidth > 0 ? timelineWidth : 700, names: nameWidth))
-                .modifier(TopBaseline(isOn: !(line.messages.first.map(PictureStripView.saysSomething) ?? false)))
+                .modifier(TopBaseline(isOn: line.messages.first?.replyTo == nil))
         } else {
             let _ = places?.expect(line.rows.map { .init(id: $0.id, member: $0.id) }, of: line.id)
             let answers = line.answers
@@ -204,8 +206,7 @@ struct FlowLineView: View, Equatable {
         return switch message.body {
         case .text: message.html.map { !$0.hasPrefix("<pre") && !$0.hasPrefix("<table") } ?? true
         case .emote, .redacted, .undecryptable, .unsupported: true
-        case .image(let image): image.caption != nil
-        case .audio, .file, .attachment: false
+        case .image, .audio, .file, .attachment: false
         }
     }
 
@@ -234,8 +235,10 @@ struct FlowLineView: View, Equatable {
             }
             return above + lines * (16 + 2 * FlowColumns.wordsPadding)
         case .pictures:
-            let caption = line.messages.first.map(PictureStripView.saysSomething) ?? false
-            return above + 4 + PictureStrip(line.messages.map(PictureStripView.size), width: words).size.height + (caption ? 20 : 0)
+            var height = above + 4 + PictureStrip(line.messages.map(PictureStripView.size), width: words).size.height
+            if case .image(let image)? = line.messages.first?.body, let caption = image.caption { height += textHeight(caption) + 2 }
+            if line.messages.first?.replyTo != nil { height += 40 }
+            return height
         case .single:
             guard let message = line.messages.first else { return above + 18 }
             var height = above
@@ -552,9 +555,56 @@ struct SharedLineLayout: Layout {
     }
 }
 
+/// The reactions on a picture, in as many rows as they need in the width given.
+struct ChipRows: Layout {
+    static let rowHeight: CGFloat = 20
+    static let spacing: CGFloat = 3
+
+    /// Whether a view is there only while the picture is pointed at: it's shown where there's room
+    /// for it after the others, so that they stay put.
+    struct IsExtra: LayoutValueKey {
+        static let defaultValue = false
+    }
+
+    /// Where each goes; nil for an extra there's no room for.
+    static func places(_ views: [(width: CGFloat, isExtra: Bool)], width: CGFloat) -> (places: [CGPoint?], size: CGSize) {
+        var x: CGFloat = 0, y: CGFloat = 0, widest: CGFloat = 0
+        let places = views.map { view -> CGPoint? in
+            if x > 0, x + view.width > width {
+                if view.isExtra { return nil }
+                x = 0
+                y += rowHeight + spacing
+            }
+            defer { x += view.width + spacing }
+            widest = max(widest, x + view.width)
+            return CGPoint(x: x, y: y)
+        }
+        return (places, CGSize(width: widest, height: y + rowHeight))
+    }
+
+    private func places(_ subviews: Subviews, _ proposal: ProposedViewSize) -> (places: [CGPoint?], size: CGSize) {
+        Self.places(subviews.map { ($0.sizeThatFits(.unspecified).width, $0[IsExtra.self]) }, width: proposal.width ?? .infinity)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        places(subviews, proposal).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (subview, place) in zip(subviews, places(subviews, proposal).places) {
+            subview.place(at: place.map { CGPoint(x: bounds.minX + $0.x, y: bounds.minY + $0.y) } ?? WordsAndReactionsLayout.nowhere,
+                          proposal: .unspecified)
+        }
+    }
+}
+
 /// Words, and their reactions right after them, on the last line; or under them, where there's no
 /// room beside. Those beside the words don't make the line taller: they reach a little into the
 /// space above and below it (`FlowColumns.wordsPadding`), so that nothing moves as someone reacts.
+///
+/// What comes third, after the reactions, is there only while the message is pointed at, and must
+/// move nothing either: it's shown where there's room for it in the width given, which is just
+/// what a message needs in the middle of a line, and all that's left of it at the end.
 struct WordsAndReactionsLayout: Layout {
     private static let gap: CGFloat = 7
     private static let spacing: CGFloat = 3
@@ -564,10 +614,25 @@ struct WordsAndReactionsLayout: Layout {
         var chips: ViewDimensions?
         var isBeside = false
         var chipsY: CGFloat = 0
+        /// Where the third goes, if there's room.
+        var extra: CGRect?
         var size: CGSize
     }
 
     private func placing(_ width: CGFloat?, _ subviews: Subviews) -> Placing? {
+        guard var placing = wordsAndChips(width, subviews) else { return nil }
+        if subviews.count > 2, let chips = placing.chips, let width, width.isFinite {
+            let size = subviews[2].sizeThatFits(.unspecified)
+            let x = (placing.isBeside ? placing.words.width + Self.gap : 0) + chips.width + Self.spacing
+            if x + size.width <= width {
+                placing.extra = CGRect(origin: CGPoint(x: x, y: placing.chipsY + (chips.height - size.height) / 2), size: size)
+                placing.size.width = max(placing.size.width, x + size.width)
+            }
+        }
+        return placing
+    }
+
+    private func wordsAndChips(_ width: CGFloat?, _ subviews: Subviews) -> Placing? {
         guard let first = subviews.first else { return nil }
         let words = first.dimensions(in: ProposedViewSize(width: width, height: nil))
         guard subviews.count > 1 else {
@@ -597,7 +662,16 @@ struct WordsAndReactionsLayout: Layout {
         subviews[1].place(at: CGPoint(x: bounds.minX + (placing.isBeside ? placing.words.width + Self.gap : 0),
                                       y: bounds.minY + placing.chipsY),
                           proposal: ProposedViewSize(width: chips.width, height: chips.height))
+        guard subviews.count > 2 else { return }
+        if let extra = placing.extra {
+            subviews[2].place(at: CGPoint(x: bounds.minX + extra.minX, y: bounds.minY + extra.minY), proposal: ProposedViewSize(extra.size))
+        } else {
+            subviews[2].place(at: Self.nowhere, proposal: .zero)
+        }
     }
+
+    /// Where a view goes that isn't to show: a layout has to place all of them.
+    static let nowhere = CGPoint(x: -10_000, y: -10_000)
 
     func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
                            subviews: Subviews, cache: inout ()) -> CGFloat? {
