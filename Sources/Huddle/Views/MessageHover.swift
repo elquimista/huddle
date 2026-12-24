@@ -215,5 +215,37 @@ private struct FrontWindowHover: ViewModifier {
             .onChange(of: isInFront) { _, inFront in
                 if isOver { action(inFront) }
             }
+            .background { if DevHooks.simulatesPointer { DevPointerHover { action($0 && isInFront) } } }
+    }
+}
+
+/// In Huddle Dev, told where the pointer is from outside (HUDDLE_DEV_POINTER): hover that follows
+/// that, as SwiftUI's own follows only the real one.
+private struct DevPointerHover: NSViewRepresentable {
+    let action: (Bool) -> Void
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) { view.action = action }
+
+    final class Probe: NSView {
+        var action: (Bool) -> Void = { _ in }
+        private var isOver = false
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            NotificationCenter.default.addObserver(self, selector: #selector(moved), name: RoomListHover.devPointerMoved, object: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        @objc private func moved() {
+            let over = RoomListHover.devPointer.map { window != nil && convert(bounds, to: nil).contains($0) } ?? false
+            guard over != isOver else { return }
+            isOver = over
+            action(over)
+        }
     }
 }

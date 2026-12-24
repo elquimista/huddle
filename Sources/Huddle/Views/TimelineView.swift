@@ -868,9 +868,10 @@ struct TimelineView: View {
                         IRCNameWidths.shared.setWidth(width, for: timeline.roomID)
                         messagesWillRewrap(proxy)
                     }
-                    .offset(x: 16 + IRCNameColumn.leading + nameWidth + 4 - NameColumnHandle.width / 2)
+                    .offset(x: nameColumnEdge)
                 }
             }
+            .background(alignment: .topLeading) { if layout == .irc { IRCStrip(nameWidth: nameWidth) } }
             .environment(\.messageLayout, layout)
             .environment(\.emojiSize, emojiSize)
             .environment(\.mediaLoader, media)
@@ -930,6 +931,9 @@ struct TimelineView: View {
         // much of it they cover.
         .ignoresSafeArea(.container, edges: .vertical)
         .onGeometryChange(for: EdgeInsets.self, of: { $0.safeAreaInsets }) { tableInsets = $0 }
+        .background(alignment: .topLeading) {
+            if layout == .irc { IRCStrip(nameWidth: nameWidth).ignoresSafeArea(.container, edges: .vertical) }
+        }
         .overlay(alignment: .topLeading) {
             if layout == .irc {
                 NameColumnHandle(width: nameWidth, dragged: $draggedNameWidth, fit: fitNames) { width in
@@ -961,9 +965,10 @@ struct TimelineView: View {
         }
     }
 
-    /// Where the handle for the names' width starts, across the rows, in the IRC layout.
+    /// Where the handle for the names' width starts, across the rows, in the IRC layout: around the
+    /// bars.
     private var nameColumnEdge: CGFloat {
-        ConversationTableController.margin + IRCNameColumn.leading + nameWidth + 4 - NameColumnHandle.width / 2
+        ConversationTableController.margin + IRCRail.edge(names: nameWidth) + (IRCRail.bar - NameColumnHandle.width) / 2
     }
 
     /// Cheap token summarizing every input to `conversationItems`, while touching `timeline.rows`
@@ -1109,7 +1114,7 @@ struct TimelineView: View {
         case .typing: return 30
         case .pictures(let burst, let layout):
             return PicturesRow.estimatedHeight(of: burst, layout: layout, width: width,
-                                               names: nameWidth(in: timeline), isOneToOne: timeline.isOneToOne)
+                                               names: nameWidth(in: timeline), in: timeline)
         case .row(let row):
             switch row.kind {
             case .dateDivider: return 36
@@ -3369,11 +3374,7 @@ private struct TimelineRowView: View, Equatable {
                         isHighlighted: isHighlighted, isBeingEdited: editingItem == message.itemID,
                         searchingFor: searchingFor, receipts: receipts)
         case .notice(let text):
-            Text(text)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
+            NoticeRow(text: text)
         case .dateDivider(let date):
             Text(date.dayLabel)
                 .font(.caption.weight(.medium))
@@ -3390,6 +3391,25 @@ private struct TimelineRowView: View, Equatable {
             }
             .padding(.vertical, 4)
         }
+    }
+}
+
+/// Something that happened in the room: centred, or, in the IRC layout, a line like any other,
+/// where the messages are.
+private struct NoticeRow: View {
+    let text: String
+    @Environment(\.messageLayout) private var layout
+    @Environment(\.ircNameWidth) private var nameWidth
+
+    var body: some View {
+        let isLine = layout == .irc
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: isLine ? .leading : .center)
+            .padding(.leading, isLine ? IRCRail.words(names: nameWidth) : 0)
+            .padding(.trailing, isLine ? ReceiptView.gutter : 0)
+            .padding(.vertical, isLine ? 3 : 6)
     }
 }
 
@@ -3734,14 +3754,68 @@ struct MessageView: View {
     private var ircRow: some View {
         // A message of large emoji is one line of text all the same: time and name sit on its
         // baseline, as they would beside ordinary text, rather than up at the top of the tall line.
-        IRCRow(message: message, date: message.date, timeline: timeline, media: media,
-               alignment: isLargeEmoji && message.replyTo == nil ? .firstTextBaseline : .top) { content }
+        IRCRow(message: message, date: message.date, endsRun: message.endsRun, timeline: timeline, media: media,
+               alignment: isLargeEmoji ? .firstTextBaseline : .top) {
+            BesideWordsLayout(chipsBeside: isWords) {
+                bodyView
+                if hasMarks || !message.reactions.isEmpty || threadToOpen != nil {
+                    chips
+                        .layoutValue(key: BesideWordsLayout.PartKey.self, value: .chips)
+                        .layoutValue(key: BesideWordsLayout.ExtraWidth.self, value: addsReaction ? AddReactionChip.smallWidth + ChipRows.spacing : 0)
+                }
+                replyAside.layoutValue(key: BesideWordsLayout.PartKey.self, value: .quote)
+            }
+            linkPreview(maxWidth: contentWidth)
+            problems
+        }
     }
 
-    /// The message itself with what hangs under it; for the modern and IRC layouts.
+    /// Whether it's words, which others can go beside, rather than a picture, a file or a player.
+    private var isWords: Bool {
+        switch message.body {
+        case .image, .file, .audio, .attachment: false
+        default: true
+        }
+    }
+
+    /// The IRC layout: what goes beside a message's words. Whether it's pinned or has a reminder,
+    /// its reactions, and its thread.
+    private var chips: some View {
+        ChipRows {
+            if hasMarks {
+                MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue, isCompact: true)
+                    .frame(height: ChipRows.rowHeight)
+                    .padding(.trailing, 2)
+            }
+            ForEach(message.reactions) { reactionChip($0, size: .small) }
+            if let (thread, open) = threadToOpen { ThreadLink(thread: thread, action: open) }
+            if addsReaction { addReactionChip(size: .small).layoutValue(key: ChipRows.IsExtra.self, value: true) }
+        }
+    }
+
+    /// Whether the chip that adds a reaction shows, after those there are.
+    private var addsReaction: Bool { showsActions && !message.reactions.isEmpty }
+
+    /// Its thread, where that can be opened from here.
+    private var threadToOpen: (ThreadInfo, () -> Void)? {
+        guard let thread = message.thread, let openThread else { return nil }
+        return (thread, openThread)
+    }
+
+    /// The IRC layout: what it answers, at the right end of its line.
+    @ViewBuilder private var replyAside: some View {
+        if let reply = message.replyTo {
+            ReplyAside(reply: reply, media: media, isPictureHidden: timeline.hiddenMedia.contains(reply.eventID),
+                       isSearching: searchingFor == reply.eventID) {
+                actions.showOriginal(reply)
+            }
+        }
+    }
+
+    /// The message itself with what hangs under it, in the modern layout.
     @ViewBuilder private var content: some View {
-        // In the modern layout a message that starts a group says so beside its time.
-        if hasMarks, !(layout == .modern && message.showsHeader) {
+        // A message that starts a group says so beside its time.
+        if hasMarks, !message.showsHeader {
             MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue)
         }
         replyQuote
@@ -3802,9 +3876,7 @@ struct MessageView: View {
     /// What hangs under a message: a doubt about its sender, reactions, its thread, and why it
     /// wasn't sent.
     @ViewBuilder private var underneath: some View {
-        if let shield = message.shield {
-            ShieldNote(shield: shield)
-        }
+        shieldNote
         if !message.reactions.isEmpty {
             // Another reaction, from right where the others are, as Slack has it: shown while
             // the message is hovered, so quiet messages stay uncluttered. On the open side of
@@ -3820,6 +3892,20 @@ struct MessageView: View {
         if let thread = message.thread, let openThread {
             ThreadChip(thread: thread, media: media, action: openThread)
         }
+        failureNote
+    }
+
+    /// A doubt about its sender, and why it wasn't sent.
+    @ViewBuilder private var problems: some View {
+        shieldNote
+        failureNote
+    }
+
+    @ViewBuilder private var shieldNote: some View {
+        if let shield = message.shield { ShieldNote(shield: shield) }
+    }
+
+    @ViewBuilder private var failureNote: some View {
         if message.sendState == .failed {
             HStack(spacing: 8) {
                 Label(message.sendFailure.map { "Not sent: \($0)" } ?? "Not sent", systemImage: "exclamationmark.circle.fill")
@@ -3833,10 +3919,10 @@ struct MessageView: View {
         }
     }
 
-    private func reactionChip(_ reaction: MessageRow.ReactionChip, isOnPicture: Bool = false) -> some View {
+    private func reactionChip(_ reaction: MessageRow.ReactionChip, size: ChipSize = .regular) -> some View {
         ReactionChipView(reaction: reaction, names: reactorNames(reaction),
                          emoticon: reaction.key.hasPrefix("mxc://")
-                            ? timeline.emoticons().emoticon(forURL: reaction.key) : nil, isOnPicture: isOnPicture) {
+                            ? timeline.emoticons().emoticon(forURL: reaction.key) : nil, size: size) {
             Task { await timeline.toggleReaction(reaction.key, on: message.itemID) }
         }
     }
@@ -3844,8 +3930,8 @@ struct MessageView: View {
     /// The reactions you've made to this message.
     private var ownReactions: [String] { message.reactions.filter(\.isOwn).map(\.key) }
 
-    private func addReactionChip(isOnPicture: Bool = false) -> some View {
-        AddReactionChip(isOnPicture: isOnPicture) { showsReactionPicker = true }
+    private func addReactionChip(size: ChipSize = .regular) -> some View {
+        AddReactionChip(size: size) { showsReactionPicker = true }
             .popover(isPresented: $showsReactionPicker, arrowEdge: .bottom) {
                 // The same picker as the hover actions' add-reaction button.
                 QuickReactionPicker(reacted: ownReactions, custom: timeline.emoticons(), media: media) { emoji in
@@ -3870,8 +3956,12 @@ struct MessageView: View {
 
     @ViewBuilder private func stripContent(_ piece: StripPiece) -> some View {
         switch piece {
-        case .quote:
-            besideStrip { replyQuote.padding(layout == .bubbles ? bubbleSide : [], Bubble.tailWidth) }
+        case .quote(isBeside: true):
+            replyAside
+        case .quote(isBeside: false):
+            besideStrip {
+                if layout == .irc { replyAside } else { replyQuote.padding(layout == .bubbles ? bubbleSide : [], Bubble.tailWidth) }
+            }
         case .caption:
             if case .image(let image) = message.body, let caption = image.caption {
                 besideStrip {
@@ -3979,7 +4069,7 @@ struct MessageView: View {
 
     private func reactionRows(_ shown: ArraySlice<MessageRow.ReactionChip>) -> some View {
         ChipRows {
-            ForEach(shown) { reactionChip($0, isOnPicture: true) }
+            ForEach(shown) { reactionChip($0, size: .onPicture) }
             let others = message.reactions.dropFirst(shown.count)
             if !others.isEmpty {
                 Text("+\(others.count)")
@@ -3988,7 +4078,7 @@ struct MessageView: View {
                     .foregroundStyle(.secondary)
                     .modifier(OnPicture())
             }
-            if showsActions { addReactionChip(isOnPicture: true).layoutValue(key: ChipRows.IsExtra.self, value: true) }
+            if showsActions { addReactionChip(size: .onPicture).layoutValue(key: ChipRows.IsExtra.self, value: true) }
         }
     }
 
@@ -4424,7 +4514,7 @@ struct SenderColumnName: View {
 
     private func name(_ name: Substring) -> some View {
         Text(name)
-            .fontWeight(.semibold)
+            .fontWeight(.medium)
             .foregroundStyle(NameColors.shared.color(for: message.sender, inRoom: roomID))
             .lineLimit(1)
             .truncationMode(.tail)
@@ -4688,14 +4778,19 @@ private struct MentionSuggestions: View {
 /// One reaction under a message: the emoji and how many chose it. Yours are drawn in the accent
 /// colour, filled and outlined, so they stand apart from other people's at a glance. Clicking
 /// adds or takes back your own.
+/// How large a message's chips are: under it, beside its words, or on its picture.
+enum ChipSize {
+    case regular, small, onPicture
+}
+
 private struct ReactionChipView: View {
     let reaction: MessageRow.ReactionChip
     /// Who reacted, "You" first if you did.
     let names: [String]
     /// The custom emoji it is, where it's one to write with here: its name.
     var emoticon: Emoticon?
-    /// On a picture among others: the emoji as large, the chip closer around it.
-    var isOnPicture = false
+    /// Smaller, the emoji are as large, the chip closer around them.
+    var size = ChipSize.regular
     let toggle: () -> Void
     @State private var isHovering = false
 
@@ -4710,23 +4805,24 @@ private struct ReactionChipView: View {
 
     var body: some View {
         Button(action: toggle) {
-            HStack(spacing: isOnPicture ? 3 : 4) {
+            let isSmall = size != .regular
+            HStack(spacing: isSmall ? 3 : 4) {
                 if isCustom {
-                    EmoticonImage(url: reaction.key, size: isOnPicture ? 16 : 18)
+                    EmoticonImage(url: reaction.key, size: isSmall ? 16 : 18)
                 } else {
                     Text(reaction.key)
                         .font(.system(size: 14))
                 }
                 Text("\(reaction.count)")
-                    .font(.system(size: isOnPicture ? 11.5 : 12, weight: reaction.isOwn ? .bold : .medium))
+                    .font(.system(size: isSmall ? 11.5 : 12, weight: reaction.isOwn ? .bold : .medium))
                     .monospacedDigit()
                     .foregroundStyle(reaction.isOwn ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
             }
-            .padding(.leading, isOnPicture ? 6 : 7)
-            .padding(.trailing, isOnPicture ? 7 : 8)
-            .frame(height: isOnPicture ? 20 : 24)
+            .padding(.leading, isSmall ? 6 : 7)
+            .padding(.trailing, isSmall ? 7 : 8)
+            .frame(height: isSmall ? ChipRows.rowHeight : 24)
             .background(fill, in: Capsule())
-            .background { if isOnPicture { Capsule().fill(.background.opacity(0.92)) } }
+            .background { if size == .onPicture { Capsule().fill(.background.opacity(0.92)) } }
             .overlay {
                 Capsule().strokeBorder(stroke, lineWidth: reaction.isOwn ? 1.2 : 0.5)
             }
@@ -4761,9 +4857,10 @@ private struct ReactionChipView: View {
 
 /// After a message's reactions, while it is hovered: a chip like theirs that adds another.
 private struct AddReactionChip: View {
-    var isOnPicture = false
+    var size = ChipSize.regular
     let action: () -> Void
     @State private var isHovering = false
+    static let smallWidth: CGFloat = 30
 
     var body: some View {
         Button(action: action) {
@@ -4771,9 +4868,9 @@ private struct AddReactionChip: View {
                 .foregroundStyle(.secondary)
                 // Centred by eye: the plus stands out past the face's top right.
                 .offset(x: -1, y: 1)
-                .frame(width: isOnPicture ? 30 : 36, height: isOnPicture ? ChipRows.rowHeight : 24)
+                .frame(width: size == .regular ? 36 : Self.smallWidth, height: size == .regular ? 24 : ChipRows.rowHeight)
                 .background(Color.primary.opacity(isHovering ? 0.11 : 0.06), in: Capsule())
-                .background { if isOnPicture { Capsule().fill(.background.opacity(0.92)) } }
+                .background { if size == .onPicture { Capsule().fill(.background.opacity(0.92)) } }
                 .overlay {
                     Capsule().strokeBorder(Color.primary.opacity(isHovering ? 0.18 : 0.1), lineWidth: 0.5)
                 }
@@ -5081,8 +5178,9 @@ private struct NameColumnHandle: View {
             .frame(maxHeight: .infinity)
             .overlay {
                 Rectangle()
-                    .fill(Color.accentColor.opacity(dragStart != nil ? 0.8 : 0.5))
-                    .frame(width: 1)
+                    .fill(Color.accentColor)
+                    // Over the bars, which it stands on.
+                    .frame(width: IRCRail.bar)
                     .opacity(isActive ? 1 : 0)
             }
             .contentShape(Rectangle())
@@ -5325,6 +5423,44 @@ private struct ReadersList: View {
 }
 
 /// "3 replies · Last reply 2 hours ago" under a message, Slack style. Opens the thread.
+/// A message's thread beside its words: how many replies, which opens it.
+private struct ThreadLink: View {
+    let thread: ThreadInfo
+    let action: () -> Void
+    @State private var isHovering = false
+
+    private var count: String { thread.replyCount == 1 ? "1 reply" : "\(thread.replyCount) replies" }
+
+    /// Who replied last, and when.
+    private var last: String {
+        let when = thread.latestDate.map { " \($0.formatted(.relative(presentation: .named, unitsStyle: .wide)))" } ?? ""
+        return thread.latestSenderName.map { "\n\($0) replied last\(when)" } ?? ""
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if thread.hasNewReplies {
+                    Circle().fill(Color.accentColor).frame(width: 6, height: 6)
+                }
+                Text(thread.hasNewReplies ? "\(count), new" : count)
+                    .font(.system(size: 12, weight: .semibold))
+                    .monospacedDigit()
+                    .underline(isHovering)
+                    .foregroundStyle(Color.accentColor)
+            }
+            .padding(.horizontal, 3)
+            .frame(height: ChipRows.rowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHoverInFrontWindow { isHovering = $0 }
+        .linkPointer()
+        .help("Open thread" + last)
+        .accessibilityLabel("Open thread, \(count)\(thread.hasNewReplies ? ", new replies" : "")")
+    }
+}
+
 private struct ThreadChip: View {
     let thread: ThreadInfo
     let media: MediaLoader

@@ -1,0 +1,435 @@
+import AppKit
+import SwiftUI
+
+/// The IRC layout's look: times and names on a strip a little darker than the conversation, a bar
+/// in each person's colour at its edge, and what goes with a message (its reactions, its thread,
+/// what it answers) beside its words rather than in rows of its own.
+enum IRCRail {
+    /// From the names to the bars, how wide those are, and from them to the words.
+    static let beforeBar: CGFloat = 7
+    static let bar: CGFloat = 3
+    static let afterBar: CGFloat = 10
+    /// From the names to the words.
+    static let gap = beforeBar + bar + afterBar
+
+    /// What's left between two people's bars: this much off the end of each.
+    static let barInset: CGFloat = 2
+
+    /// How far into a row the words start.
+    static func words(names nameWidth: CGFloat) -> CGFloat { IRCNameColumn.leading + nameWidth + gap }
+
+    /// How far into a row the bars start, which is as far as the strip goes.
+    static func edge(names nameWidth: CGFloat) -> CGFloat { IRCNameColumn.leading + nameWidth + beforeBar }
+
+    /// The strip, over whatever the conversation is on.
+    static let strip = Color(nsColor: NSColor(name: nil) { appearance in
+        NSColor.black.withAlphaComponent(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0.16 : 0.045)
+    })
+}
+
+/// The strip under the times and names, all the way down the conversation.
+struct IRCStrip: View {
+    let nameWidth: CGFloat
+
+    var body: some View {
+        IRCRail.strip
+            .frame(width: ConversationTableController.margin + IRCRail.edge(names: nameWidth))
+            .frame(maxHeight: .infinity)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A row's stretch of the bar in its sender's colour: unbroken while they go on.
+struct IRCBar: View {
+    let color: Color
+    let startsRun: Bool
+    let endsRun: Bool
+
+    var body: some View {
+        Rectangle()
+            .fill(color)
+            .frame(width: IRCRail.bar)
+            // The row's own space above and below is outside this.
+            .padding(.top, (startsRun ? IRCRail.barInset : 0) - MessageRowSpace.top(.irc, startsRun: startsRun))
+            // Into the next row by the part of a point its row is rounded up by, or a hairline shows.
+            .padding(.bottom, (endsRun ? IRCRail.barInset : -1) - MessageRowSpace.bottom(.irc))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A message's words with what goes with them on the same line: its chips (reactions, thread)
+/// right after the words, and what it answers at the right end.
+///
+/// The chips are level with the last line of the words, and don't make it taller: they reach a
+/// little into the space above and below, so that nothing moves as someone reacts. With no room
+/// beside the words, they go under them. The quote is level with the first line, cut short if it
+/// must be; words with no room for it wrap beside it, and it goes over them only where that would
+/// leave them too little.
+struct BesideWordsLayout: Layout {
+    enum Part { case words, chips, quote }
+
+    struct PartKey: LayoutValueKey {
+        static let defaultValue = Part.words
+    }
+
+    /// How much of a view's width is there only while the message is pointed at (the chip that
+    /// adds a reaction): it's shown where there's room, and never moves anything.
+    struct ExtraWidth: LayoutValueKey {
+        static let defaultValue: CGFloat = 0
+    }
+
+    /// Whether the chips may go beside the words: not beside a picture or a file.
+    var chipsBeside = true
+
+    static let gap: CGFloat = 10
+    /// Between the words and what's under or over them.
+    static let lineGap: CGFloat = 3
+    /// The widest a quote gets, the least it's cut to, and the least it leaves for the words.
+    static let widestQuote: CGFloat = 300
+    static let shortestQuote: CGFloat = 120
+    static let leastWords: CGFloat = 160
+    /// From the line letters stand on up to the middle of a line.
+    static let middle: CGFloat = 4.5
+
+    struct Places: Equatable {
+        var words = CGRect.zero
+        var chips: CGRect?
+        var quote: CGRect?
+        var size = CGSize.zero
+        /// Where the first line of the words stands.
+        var baseline: CGFloat = 0
+    }
+
+    private func places(_ proposed: CGFloat?, _ subviews: Subviews) -> Places {
+        guard let words = subviews.first(where: { $0[PartKey.self] == .words }) else { return Places() }
+        let chips = subviews.first { $0[PartKey.self] == .chips }
+        let quote = subviews.first { $0[PartKey.self] == .quote }
+        let width = proposed ?? .infinity
+        let quoteIdeal = quote.map { min($0.sizeThatFits(.unspecified).width, Self.widestQuote) } ?? 0
+        let quoteLeast = min(quoteIdeal, Self.shortestQuote)
+        let chipsWidth = chips.map { $0.sizeThatFits(.unspecified).width - $0[ExtraWidth.self] } ?? 0
+
+        // The words beside the quote; or, too narrow for both, under it.
+        var over: CGFloat = 0
+        var room = width
+        var quoteIsBeside = quote != nil
+        var laid = words.dimensions(in: ProposedViewSize(width: width.isFinite ? width : nil, height: nil))
+        if quote != nil, width.isFinite, laid.width + Self.gap + quoteLeast > width {
+            let beside = width - Self.gap - quoteLeast
+            let narrowed = beside >= Self.leastWords ? words.dimensions(in: ProposedViewSize(width: beside, height: nil)) : nil
+            if let narrowed, narrowed.width <= beside {
+                laid = narrowed
+            } else {
+                quoteIsBeside = false
+            }
+        }
+        if quoteIsBeside { room = width - Self.gap - quoteLeast }
+
+        var result = Places()
+        let quoteHeight = quote?.sizeThatFits(ProposedViewSize(width: max(quoteLeast, 1), height: nil)).height ?? 0
+        if quote != nil, !quoteIsBeside {
+            result.quote = CGRect(x: 0, y: 0, width: min(quoteIdeal, width), height: quoteHeight)
+            over = quoteHeight + Self.lineGap
+        }
+        result.words = CGRect(x: 0, y: over, width: laid.width, height: laid.height)
+        result.baseline = over + laid[.firstTextBaseline]
+        var taken = laid.width
+        var height = over + laid.height
+
+        if let chips {
+            if chipsBeside, laid.width + Self.gap + chipsWidth <= room {
+                let x = laid.width + Self.gap
+                let size = chips.sizeThatFits(ProposedViewSize(width: room.isFinite ? room - x : nil, height: nil))
+                let line = over + laid[.lastTextBaseline] - Self.middle
+                result.chips = CGRect(origin: CGPoint(x: x, y: line - size.height / 2), size: size)
+                taken = x + size.width
+            } else {
+                let size = chips.sizeThatFits(ProposedViewSize(width: width.isFinite ? width : nil, height: nil))
+                result.chips = CGRect(origin: CGPoint(x: 0, y: height + Self.lineGap), size: size)
+                height += Self.lineGap + size.height
+            }
+        }
+        if quote != nil, quoteIsBeside {
+            // At the right end, or, with no end known, right after the rest.
+            let least = taken + Self.gap
+            let quoteWidth = width.isFinite ? min(quoteIdeal, width - least) : quoteIdeal
+            let x = width.isFinite ? width - quoteWidth : least
+            // Level with the first line of words, or, beside a picture, with its top.
+            let line = chipsBeside ? result.baseline - Self.middle : quoteHeight / 2 + 3
+            result.quote = CGRect(x: x, y: line - quoteHeight / 2, width: quoteWidth, height: quoteHeight)
+            taken = x + quoteWidth
+        }
+        result.size = CGSize(width: max(taken, laid.width, result.chips?.maxX ?? 0, result.quote?.maxX ?? 0), height: height)
+        return result
+    }
+
+    func makeCache(subviews: Subviews) -> [CGFloat: Places] { [:] }
+
+    private func places(_ proposal: ProposedViewSize, _ subviews: Subviews, _ cache: inout [CGFloat: Places]) -> Places {
+        let key = proposal.width ?? -1
+        if let known = cache[key] { return known }
+        let places = places(proposal.width, subviews)
+        cache[key] = places
+        return places
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat: Places]) -> CGSize {
+        places(proposal, subviews, &cache).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat: Places]) {
+        let places = places(proposal, subviews, &cache)
+        for subview in subviews {
+            let frame = switch subview[PartKey.self] {
+            case .words: places.words
+            case .chips: places.chips ?? .zero
+            case .quote: places.quote ?? .zero
+            }
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                          proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    /// The name and the time stand on the words' first line.
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout [CGFloat: Places]) -> CGFloat? {
+        guard guide == .firstTextBaseline else { return nil }
+        return bounds.minY + places(proposal, subviews, &cache).baseline
+    }
+}
+
+/// What a message answers, beside its words: an arrow and the name, in that person's colour, and a
+/// line of what they said, or the picture they sent, small. Pointed at, the picture shows larger;
+/// clicked, the conversation goes to that message.
+struct ReplyAside: View {
+    let reply: ReplyPreview
+    let media: MediaLoader
+    /// Hidden on this Mac: named, not shown.
+    var isPictureHidden = false
+    /// True while older history is being loaded to find the message.
+    var isSearching = false
+    let action: () -> Void
+    @State private var isHovering = false
+    @State private var picture: NSImage?
+    @State private var peek = PicturePeek()
+    @Environment(\.nameColorRoom) private var room
+
+    /// The quoted picture as it's drawn here.
+    static let pictureSize = CGSize(width: 26, height: 18)
+    private static let spacing: CGFloat = 5
+
+    /// The least it's drawn in: a picture and its sender's name in full, or as little as words are
+    /// cut to.
+    static func leastWidth(for reply: ReplyPreview, isPictureHidden: Bool) -> CGFloat {
+        guard reply.image != nil, !isPictureHidden else { return BesideWordsLayout.shortestQuote }
+        let name = ("↩\u{FE0E} " + reply.senderName) as NSString
+        let width = name.size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold)]).width
+        return min(ceil(width) + spacing + pictureSize.width + 2, BesideWordsLayout.shortestQuote)
+    }
+
+    private var image: ImageAttachment? { isPictureHidden || reply.state != .ready ? nil : reply.image }
+
+    /// What there is of the picture: a copy just for this, or the conversation's own.
+    private var shown: NSImage? { image.flatMap { picture ?? media.cachedDisplayImage(for: $0) } }
+
+    var body: some View {
+        Button {
+            peek.hide()
+            action()
+        } label: {
+            HStack(spacing: Self.spacing) {
+                if isSearching { ProgressView().controlSize(.mini) }
+                if reply.state == .ready {
+                    (Text("↩\u{FE0E} ") + Text(reply.senderName).fontWeight(.semibold))
+                        .foregroundStyle(reply.tint(inRoom: room))
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                }
+                if let shown {
+                    thumbnail(shown)
+                } else {
+                    if reply.state == .ready, let icon = reply.icon { Image(systemName: icon) }
+                    Text(reply.state == .ready ? reply.text : reply.placeholder)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .frame(height: Self.pictureSize.height)
+            .background {
+                if isHovering, reply.state == .ready {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color.primary.opacity(0.07))
+                        .padding(.horizontal, -4)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(reply.state != .ready)
+        .onHoverInFrontWindow { hovering in
+            isHovering = hovering
+            if hovering, let image, let shown { peek.show(image, meanwhile: shown, media: media) } else { peek.hide() }
+        }
+        .background { PeekAnchor(peek: peek) }
+        .onDisappear { peek.hide() }
+        // All of it, as here it can be cut short.
+        .help(reply.state == .ready && shown == nil ? reply.text : "")
+        .accessibilityLabel(reply.state == .ready ? "In reply to \(reply.senderName): \(reply.text)" : reply.placeholder)
+        .accessibilityHint(reply.state == .ready ? "Goes to that message" : "")
+        .task(id: image?.media.url) {
+            picture = nil
+            guard let image, media.cachedDisplayImage(for: image) == nil,
+                  case .shown(let loaded) = await media.displayImage(for: image, side: 128, isLocal: false) else { return }
+            picture = loaded
+        }
+    }
+
+    private func thumbnail(_ picture: NSImage) -> some View {
+        let shape = RoundedRectangle(cornerRadius: image?.isSticker == true ? 0 : 4, style: .continuous)
+        return Image(nsImage: picture)
+            .resizable()
+            .interpolation(.high)
+            .aspectRatio(contentMode: image?.isSticker == true ? .fit : .fill)
+            .frame(width: Self.pictureSize.width, height: Self.pictureSize.height)
+            .clipShape(shape)
+            .overlay { if image?.isSticker != true { shape.strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5) } }
+    }
+}
+
+/// Shows a quoted picture larger under its small copy, while that's pointed at. In a window of its
+/// own that takes no clicks and no keyboard: in the conversation, the rows under it would cover it.
+@MainActor
+final class PicturePeek {
+    /// The largest it's shown, either way.
+    private static let largest = CGSize(width: 260, height: 220)
+    private static let border: CGFloat = 5
+
+    fileprivate weak var anchor: NSView?
+    private var panel: NSPanel?
+    private var showing: Task<Void, Never>?
+    private var scrolling: NSObjectProtocol?
+
+    /// - Parameter meanwhile: what there is of it, until a sharp copy has loaded.
+    func show(_ image: ImageAttachment, meanwhile: NSImage, media: MediaLoader) {
+        hide()
+        showing = Task { [weak self] in
+            // Not on the way past.
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled, let self else { return }
+            let size = Self.size(of: ImageShapes.corrected(for: image) ?? image.pixelSize ?? meanwhile.size)
+            self.open(meanwhile, size: size, isSticker: image.isSticker)
+            let side = Int(max(size.width, size.height) * (self.anchor?.window?.backingScaleFactor ?? 2))
+            guard case .shown(let sharp) = await media.displayImage(for: image, side: side, isLocal: false),
+                  !Task.isCancelled else { return }
+            self.draw(sharp, size: size, isSticker: image.isSticker)
+        }
+    }
+
+    func hide() {
+        showing?.cancel()
+        showing = nil
+        if let scrolling { NotificationCenter.default.removeObserver(scrolling) }
+        scrolling = nil
+        guard let panel else { return }
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+        self.panel = nil
+    }
+
+    /// In its own shape, no larger than `largest`, nor than it is.
+    static func size(of picture: CGSize) -> CGSize {
+        guard picture.width > 0, picture.height > 0 else { return CGSize(width: 180, height: 135) }
+        let scale = min(largest.width / picture.width, largest.height / picture.height, 1)
+        return CGSize(width: max(40, (picture.width * scale).rounded()), height: max(40, (picture.height * scale).rounded()))
+    }
+
+    /// Where the panel goes, on the screen: under the small copy, their right edges in line; over
+    /// it where the screen ends first.
+    static func frame(under small: CGRect, size: CGSize, on screen: CGRect) -> CGRect {
+        var frame = CGRect(x: small.maxX - size.width, y: small.minY - 4 - size.height, width: size.width, height: size.height)
+        if frame.minY < screen.minY { frame.origin.y = small.maxY + 4 }
+        frame.origin.x = min(max(frame.minX, screen.minX + 4), screen.maxX - 4 - size.width)
+        return frame
+    }
+
+    private func open(_ picture: NSImage, size: CGSize, isSticker: Bool) {
+        guard let anchor, let window = anchor.window, window.isVisible else { return }
+        let small = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+        let outer = CGSize(width: size.width + 2 * Self.border, height: size.height + 2 * Self.border)
+        let frame = Self.frame(under: small, size: outer, on: (window.screen ?? NSScreen.main)?.visibleFrame ?? small)
+        let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.ignoresMouseEvents = true
+        panel.isReleasedWhenClosed = false
+        // Gone with the pointer, and as another window or app comes to the front (`onHoverInFrontWindow`).
+        panel.hidesOnDeactivate = false
+        panel.animationBehavior = .none
+        panel.appearance = window.effectiveAppearance
+        panel.setAccessibilityElement(false)
+        self.panel = panel
+        draw(picture, size: size, isSticker: isSticker)
+        window.addChildWindow(panel, ordered: .above)
+        // It stays where it is on the screen: gone as the small copy moves from under the pointer.
+        guard let clip = anchor.enclosingScrollView?.contentView else { return }
+        scrolling = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hide() }
+        }
+    }
+
+    private func draw(_ picture: NSImage, size: CGSize, isSticker: Bool) {
+        panel?.contentView = NSHostingView(rootView: PeekCard(picture: picture, size: size, isSticker: isSticker, border: Self.border))
+        panel?.invalidateShadow()
+    }
+}
+
+private struct PeekCard: View {
+    let picture: NSImage
+    let size: CGSize
+    let isSticker: Bool
+    let border: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        Image(nsImage: picture)
+            .resizable()
+            .interpolation(.high)
+            .aspectRatio(contentMode: isSticker ? .fit : .fill)
+            .frame(width: size.width, height: size.height)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .padding(border)
+            .background(Color(nsColor: .windowBackgroundColor), in: shape)
+            .overlay { shape.strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5) }
+            .accessibilityHidden(true)
+    }
+}
+
+/// Tells a peek where on the screen its small copy is.
+private struct PeekAnchor: NSViewRepresentable {
+    let peek: PicturePeek
+
+    func makeNSView(context: Context) -> NSView {
+        let view = Anchor()
+        view.peek = peek
+        peek.anchor = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) { peek.anchor = view }
+
+    private final class Anchor: NSView {
+        weak var peek: PicturePeek?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil { peek?.hide() }
+        }
+    }
+}

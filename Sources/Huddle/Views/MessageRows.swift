@@ -46,24 +46,25 @@ struct ModernRow<Content: View>: View {
     }
 }
 
-/// The IRC layout: time, sender, text on one line, with the names in a column so the text lines up.
+/// The IRC layout: time, sender, text on one line, with the names in a column so the text lines up,
+/// and between them a bar in the sender's colour (`IRCRail`).
 struct IRCRow<Content: View>: View {
     let message: MessageRow
     /// The time shown.
     let date: Date
+    /// Whether someone else goes on after it.
+    let endsRun: Bool
     let timeline: RoomTimeline
     let media: MediaLoader
     var alignment = VerticalAlignment.top
     @ViewBuilder let content: Content
     @Environment(\.ircNameWidth) private var nameWidth
 
-    static var gap: CGFloat { 8 }
-
     var body: some View {
         // Time and name share a baseline with each other, and sit at the top of the message. The
         // name is set in the body's own size, so against text its baseline matches the first
         // line; against a picture or an audio player, which have no baseline, it marks the top.
-        HStack(alignment: alignment, spacing: Self.gap) {
+        HStack(alignment: alignment, spacing: IRCRail.gap) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(date.formatted(date: .omitted, time: .shortened))
                     .font(.caption)
@@ -76,8 +77,14 @@ struct IRCRow<Content: View>: View {
                 .frame(width: nameWidth, alignment: .trailing)
                 .help(message.sender)
             }
+            // To the row's end, where what a message answers goes.
             VStack(alignment: .leading, spacing: 3) { content }
-            Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(alignment: .leading) {
+            IRCBar(color: NameColors.shared.color(for: message.sender, inRoom: timeline.roomID),
+                   startsRun: message.showsHeader, endsRun: endsRun)
+                .padding(.leading, IRCRail.edge(names: nameWidth))
         }
     }
 }
@@ -199,7 +206,7 @@ enum MessageLayoutWidths {
         case .modern:
             return max(120, available - 32 - 10)
         case .irc:
-            return max(120, available - IRCNameColumn.leading - nameWidth - 8)
+            return max(120, available - IRCRail.words(names: nameWidth))
         case .bubbles:
             // A bubble takes at most four fifths of the width, and no more than reads well.
             let avatar = showsSender ? Bubble.avatarSize + Bubble.avatarGap : 0
@@ -214,14 +221,14 @@ enum MessageLayoutWidths {
             + Bubble.tailWidth + Bubble.textInset.leading + Bubble.textInset.trailing
     }
 
-    /// A strip of pictures, which fills its full rows: to where the words of a message wrap (the
-    /// row's empty end has a gap of its own before it), or a bubble's sides.
+    /// A strip of pictures, which fills its full rows: to where the words of a message wrap (in
+    /// the modern layout the row's empty end has a gap of its own before it), or a bubble's sides.
     static func strip(in timelineWidth: CGFloat, layout: MessageLayout, names nameWidth: CGFloat, showsSender: Bool) -> CGFloat {
         let timelineWidth = timelineWidth > 0 ? timelineWidth : 700
         let content = content(in: timelineWidth, layout: layout, names: nameWidth, showsSender: showsSender)
         return switch layout {
         case .modern: content - ModernRow<EmptyView>.gap
-        case .irc: content - IRCRow<EmptyView>.gap
+        case .irc: content
         case .bubbles: content + Bubble.textInset.leading + Bubble.textInset.trailing
         }
     }

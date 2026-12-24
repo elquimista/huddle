@@ -254,6 +254,9 @@ enum DevHooks {
         ? ProcessInfo.processInfo.environment["HUDDLE_DEV_UPDATE_FEED"].flatMap { $0.isEmpty ? nil : $0 }
         : nil
 
+    /// The pointer is where it's said to be from outside (HUDDLE_DEV_POINTER).
+    static let simulatesPointer = AppEnvironment.isDev && ProcessInfo.processInfo.environment["HUDDLE_DEV_POINTER"] != nil
+
     static let hoverText: String? = AppEnvironment.isDev ? ProcessInfo.processInfo.environment["HUDDLE_DEV_HOVER"] : nil
 
     /// The pasteboard message fields paste from and messages are copied to, in place of the

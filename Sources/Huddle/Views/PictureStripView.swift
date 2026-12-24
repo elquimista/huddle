@@ -2,8 +2,9 @@ import SwiftUI
 
 /// Which part of a picture's message a view of it draws, where it's in a burst (`PictureStripView`).
 enum StripPiece: Equatable {
-    /// What the first picture is a reply to, above the strip.
-    case quote
+    /// What the first picture is a reply to, above the strip with the hover actions, or at the
+    /// right end of its line in the IRC layout, where there's room.
+    case quote(isBeside: Bool)
     /// What was said with the first picture, under the strip.
     case caption
     /// The picture, this large; with the hover actions, unless the quote above has them.
@@ -45,16 +46,17 @@ struct PictureStripView: View {
         // What it's a reply to, and its caption, are where one picture has them.
         let above = first?.replyTo != nil
         let under = first.map(Self.hasCaption) ?? false
+        let isBeside = Self.quoteFits(beside: strip.size, in: width, layout: layout, answering: first?.replyTo, in: timeline)
         let _ = places?.expect((above ? [.init(id: "above", member: burst.id)] : [])
             + shown.map { index, item in
                 .init(id: item.0.id, member: strip.more > 0 && index == shown.count - 1 ? nil : item.0.id)
             }
             + (under ? [.init(id: "under", member: MessageHoverState.wordsID(of: burst.id))] : []), of: burst.id)
         let pointedAt = burst.rows.first { hover.row($0.id).isActive }?.id
-        VStack(alignment: endsAtRight ? .trailing : .leading, spacing: 3) {
-            if above {
+        let pictures = VStack(alignment: endsAtRight ? .trailing : .leading, spacing: 3) {
+            if above, !isBeside {
                 // Under the pictures, whose actions go over it.
-                piece(burst.rows[0], .quote, id: "above")
+                piece(burst.rows[0], .quote(isBeside: false), id: "above")
             }
             FramesLayout(frames: strip.frames, size: strip.size) {
                 ForEach(shown, id: \.element.0.id) { index, item in
@@ -66,7 +68,7 @@ struct PictureStripView: View {
                         }
                         .modifier(PiecePlace(places: places, id: row.id))
                     } else {
-                        piece(row, .picture(frame.size, hasActions: !(above && index == 0)))
+                        piece(row, .picture(frame.size, hasActions: !(above && !isBeside && index == 0)))
                             .zIndex(row.id == pointedAt ? 1 : 0)
                     }
                 }
@@ -78,11 +80,30 @@ struct PictureStripView: View {
                     .zIndex(1)
             }
         }
+        Group {
+            if isBeside {
+                BesideWordsLayout(chipsBeside: false) {
+                    pictures
+                    piece(burst.rows[0], .quote(isBeside: true), id: "above")
+                        .layoutValue(key: BesideWordsLayout.PartKey.self, value: .quote)
+                }
+            } else {
+                pictures
+            }
+        }
         // Gone to, a picture past those showing is shown, with the rest.
         .onChange(of: highlightedRow, initial: true) { _, wanted in
             guard let wanted, strip.more > 0, !shown.dropLast().contains(where: { $0.element.0.id == wanted }) else { return }
             opened.showsAllPictures = true
         }
+    }
+
+    /// The IRC layout: whether there's room at the end of the line for what the pictures answer.
+    static func quoteFits(beside strip: CGSize, in width: CGFloat, layout: MessageLayout, answering reply: ReplyPreview?,
+                          in timeline: RoomTimeline) -> Bool {
+        guard layout == .irc, let reply else { return false }
+        let least = ReplyAside.leastWidth(for: reply, isPictureHidden: timeline.hiddenMedia.contains(reply.eventID))
+        return strip.width + BesideWordsLayout.gap + least <= width
     }
 
     /// - Parameter endsRun: whether someone's run ends with the strip, for what goes under it: its
@@ -180,8 +201,8 @@ struct PicturesRow: View, Equatable {
                     ModernRow(message: first, timeline: timeline, media: media) { strip(first) }
                 case .irc:
                     let pointedAt = burst.rows.first { hover.row($0.id).isActive }
-                    IRCRow(message: first, date: (pointedAt ?? burst.rows[0]).messageDate ?? first.date, timeline: timeline,
-                           media: media) { strip(first) }
+                    IRCRow(message: first, date: (pointedAt ?? burst.rows[0]).messageDate ?? first.date, endsRun: last.endsRun,
+                           timeline: timeline, media: media) { strip(first) }
                 case .bubbles:
                     let showsSender = MessageView.bubbleShowsSender(first, in: timeline)
                     BubbleRow(first: first, last: last, showsSender: showsSender, timeline: timeline, media: media) {
@@ -214,17 +235,20 @@ struct PicturesRow: View, Equatable {
 
     /// A guess at its height, for the table (`TimelineView.estimatedHeight`).
     static func estimatedHeight(of burst: PictureBurst, layout: MessageLayout, width: CGFloat, names nameWidth: CGFloat,
-                                isOneToOne: Bool) -> CGFloat {
+                                in timeline: RoomTimeline) -> CGFloat {
         guard let first = burst.messages.first else { return 0 }
-        let showsSender = !first.isOwn && !isOneToOne
-        let strip = PictureStrip(burst.messages.map(PictureStripView.size),
-                                 width: MessageLayoutWidths.strip(in: width, layout: layout, names: nameWidth, showsSender: showsSender))
+        let showsSender = MessageView.bubbleShowsSender(first, in: timeline)
+        let stripWidth = MessageLayoutWidths.strip(in: width, layout: layout, names: nameWidth, showsSender: showsSender)
+        let strip = PictureStrip(burst.messages.map(PictureStripView.size), width: stripWidth)
         var height = strip.size.height + MessageRowSpace.top(layout, startsRun: first.showsHeader) + MessageRowSpace.bottom(layout)
         if case .image(let image) = first.body, let caption = image.caption {
             let words = MessageLayoutWidths.content(in: width, layout: layout, names: nameWidth, showsSender: showsSender)
             height += max(1, ceil(CGFloat(caption.count) * 6.8 / words)) * 16 + (layout == .bubbles ? 16 : 3)
         }
-        if first.replyTo != nil { height += 40 }
+        if let reply = first.replyTo,
+           !PictureStripView.quoteFits(beside: strip.size, in: stripWidth, layout: layout, answering: reply, in: timeline) {
+            height += layout == .irc ? 24 : 40
+        }
         switch layout {
         case .modern: height += 6 + (first.showsHeader ? 19 : 0)
         case .irc: height += 6

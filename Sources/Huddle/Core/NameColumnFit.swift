@@ -65,7 +65,7 @@ struct NameColumnFit: Equatable {
         return min(IRCNameColumn.clamped(ceil(longest.width) + 1), limit)
     }
 
-    private static let font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+    private static let font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
 
     /// A name's width as `SenderColumnName` draws it: one that needs its user ID to tell it from
     /// another's has that under it, smaller.

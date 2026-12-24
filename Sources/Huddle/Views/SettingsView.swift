@@ -627,6 +627,8 @@ private struct ConversationPreview: View {
         Line(id: 0, sender: "Bob", color: 5, time: "9:41 AM", text: "Shall we ship the build today?"),
         Line(id: 1, sender: "Alice", color: 3, time: "9:42 AM", text: "🎉🙌", isEmoji: true),
     ]
+    /// The IRC layout's column of their names.
+    private let nameWidth: CGFloat = 44
 
     var body: some View {
         messages(in: layout, emojiSize: emojiSize)
@@ -705,19 +707,26 @@ private struct ConversationPreview: View {
     }
 
     private func ircRow(_ line: Line, emojiSize: EmojiSize) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(line.time)
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(.tertiary)
-                .frame(width: 54, alignment: .trailing)
-            Text(line.sender)
-                .fontWeight(.semibold)
-                .foregroundStyle(Decorative.text[line.color])
-                .frame(width: 44, alignment: .trailing)
+        HStack(alignment: .firstTextBaseline, spacing: IRCRail.gap) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(line.time)
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 54, alignment: .trailing)
+                Text(line.sender)
+                    .fontWeight(.medium)
+                    .foregroundStyle(Decorative.text[line.color])
+                    .frame(width: nameWidth, alignment: .trailing)
+            }
             text(line, emojiSize: emojiSize)
         }
-        .padding(.top, 3)
+        .background(alignment: .leading) {
+            IRCBar(color: Decorative.text[line.color], startsRun: true, endsRun: true)
+                .padding(.leading, IRCRail.edge(names: nameWidth))
+        }
+        .padding(.top, MessageRowSpace.top(.irc, startsRun: true))
+        .padding(.bottom, MessageRowSpace.bottom(.irc))
     }
 }
 
