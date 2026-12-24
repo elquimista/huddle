@@ -18,11 +18,9 @@ enum FlowColumns {
     /// tall without any, and those of two lines right under each other don't touch.
     static let wordsPadding: CGFloat = 1.5
     static let turnSpacing: CGFloat = 2
-    /// More, above what comes after a while of silence.
-    static let pauseSpacing: CGFloat = 12
 
     static func spacing(above line: FlowLine) -> CGFloat {
-        lineSpacing + (line.standsApart ? turnSpacing : 0) + (line.isAfterPause ? pauseSpacing : 0)
+        lineSpacing + (line.standsApart ? turnSpacing : 0)
     }
 
     private static let timeFont = NSFont.monospacedDigitSystemFont(

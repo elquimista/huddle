@@ -217,31 +217,6 @@ final class FlowLineTests: XCTestCase {
         XCTAssertGreaterThan(height(long, reacted: true, width: 300), height("ok", reacted: false, width: 300))
     }
 
-    /// What comes after a quarter of an hour of silence stands further apart, but not from a date
-    /// or the "New" line; and what happened in the room breaks a silence as a message does.
-    func testSpaceAfterAPause() {
-        func at(_ minutes: Double, _ id: String, from sender: String = "bob") -> TimelineRow {
-            row(id, noAnswer, from: sender, starts: true) { $0.date = Date(timeIntervalSince1970: minutes * 60) }
-        }
-        func notice(_ minutes: Double, _ id: String) -> TimelineRow {
-            TimelineRow(id: id, kind: .notice("Dan joined"), noticeDate: Date(timeIntervalSince1970: minutes * 60))
-        }
-        let rows = [
-            at(0, "a"), at(14, "b", from: "alice"), at(29, "c"),
-            notice(50, "n1"), at(60, "d"), notice(62, "n2"), notice(90, "n3"), at(100, "e"),
-            TimelineRow(id: "new", kind: .readMarker), at(160, "f"), at(180, "g", from: "alice"),
-        ]
-        let spaced = { (first: Int) in
-            FlowLine.items(for: rows, from: first).compactMap { item -> String? in
-                guard case .line(let line) = item, line.isAfterPause else { return nil }
-                return line.id
-            }
-        }
-        XCTAssertEqual(spaced(0), ["c", "n1", "g"])
-        // The same however far back the conversation is drawn.
-        XCTAssertEqual(spaced(2), ["c", "n1", "g"])
-    }
-
     /// Drawn from the middle of a line, all of it is there; what's before it isn't.
     func testFromARowInTheMiddleOfALine() {
         let rows = [row("a", starts: true), row("b", noAnswer, from: "alice", starts: true), row("c", from: "alice"), row("d", from: "alice")]
