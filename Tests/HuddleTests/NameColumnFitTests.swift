@@ -13,40 +13,39 @@ final class NameColumnFitTests: XCTestCase {
 
     func testAsWideAsTheLongestNameUpToALimit() {
         var fit = NameColumnFit()
-        XCTAssertEqual(fit.width(hasColon: true), IRCNameColumn.defaultWidth, "nobody named yet")
+        XCTAssertEqual(fit.width(), IRCNameColumn.defaultWidth, "nobody named yet")
         XCTAssertTrue(fit.note([row("Bob", from: "bob")]))
-        XCTAssertEqual(fit.width(hasColon: true), IRCNameColumn.widths.lowerBound)
+        XCTAssertEqual(fit.width(), IRCNameColumn.widths.lowerBound)
         XCTAssertTrue(fit.note([row("Bob", from: "bob"), row("Carolina", from: "carol")]))
-        let carolina = fit.width(hasColon: false)
+        let carolina = fit.width()
         XCTAssertGreaterThan(carolina, IRCNameColumn.widths.lowerBound)
         XCTAssertLessThan(carolina, IRCNameColumn.defaultWidth)
-        XCTAssertGreaterThan(fit.width(hasColon: true), carolina, "the colon goes in it too")
 
         XCTAssertTrue(fit.note([row("Bartholomew Featherstonehaugh", from: "bart")]))
-        XCTAssertEqual(fit.width(hasColon: true), NameColumnFit.widest)
-        XCTAssertGreaterThan(fit.width(hasColon: true, atMost: 260), NameColumnFit.widest)
+        XCTAssertEqual(fit.width(), NameColumnFit.widest)
+        XCTAssertGreaterThan(fit.width(atMost: 260), NameColumnFit.widest)
     }
 
     /// It starts where it was, and gets no narrower while the conversation is open.
     func testDoesNotShrink() {
         var fit = NameColumnFit()
         _ = fit.note([row("Bob", from: "bob"), row("Carolina", from: "carol")])
-        let wide = fit.width(hasColon: true)
+        let wide = fit.width()
         XCTAssertFalse(fit.note([row("Bob", from: "bob")]), "her messages are no longer loaded")
-        XCTAssertEqual(fit.width(hasColon: true), wide)
+        XCTAssertEqual(fit.width(), wide)
 
         // Next time, before anything has loaded, and with only his messages loaded.
         var next = NameColumnFit(start: fit.longest)
-        XCTAssertEqual(next.width(hasColon: true), wide)
+        XCTAssertEqual(next.width(), wide)
         _ = next.note([row("Bob", from: "bob")])
-        XCTAssertEqual(next.width(hasColon: true), wide)
+        XCTAssertEqual(next.width(), wide)
         XCTAssertEqual(next.toRemember(rowsLoaded: 20, isAll: false), fit.longest, "she may be further back")
         XCTAssertEqual(next.toRemember(rowsLoaded: 200, isAll: false)?.person, "@bob:example.org",
                        "no wider than he needs, the time after that")
         XCTAssertEqual(next.toRemember(rowsLoaded: 20, isAll: true)?.person, "@bob:example.org", "she isn't")
         _ = next.note([row("Carolina the Second", from: "carol")])
         XCTAssertEqual(next.toRemember(rowsLoaded: 20, isAll: false), next.longest)
-        XCTAssertGreaterThan(next.width(hasColon: true, atMost: 260), wide)
+        XCTAssertGreaterThan(next.width(atMost: 260), wide)
     }
 
     /// Someone known by an ID at first, or by a longer name than now, leaves no wide column behind.
@@ -55,14 +54,14 @@ final class NameColumnFitTests: XCTestCase {
         _ = fit.note([row("telegram_123456789", from: "eve"), row("Bob", from: "bob")])
         let known = fit.longest
         XCTAssertTrue(fit.note([row("Eve", from: "eve")]))
-        XCTAssertEqual(fit.width(hasColon: true), IRCNameColumn.widths.lowerBound)
+        XCTAssertEqual(fit.width(), IRCNameColumn.widths.lowerBound)
 
         // Named since the room was last open: as soon as a message of hers loads, however few do.
         var next = NameColumnFit(start: known)
         _ = next.note([row("Bob", from: "bob")])
-        XCTAssertGreaterThan(next.width(hasColon: true), IRCNameColumn.widths.lowerBound)
+        XCTAssertGreaterThan(next.width(), IRCNameColumn.widths.lowerBound)
         _ = next.note([row("Bob", from: "bob"), row("Eve", from: "eve")])
-        XCTAssertEqual(next.width(hasColon: true), IRCNameColumn.widths.lowerBound)
+        XCTAssertEqual(next.width(), IRCNameColumn.widths.lowerBound)
         XCTAssertEqual(next.toRemember(rowsLoaded: 2, isAll: false), next.longest)
         XCTAssertNotEqual(next.longest, known)
     }

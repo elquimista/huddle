@@ -1,6 +1,6 @@
 import AppKit
 
-/// How wide the names column has to be for the names in a conversation (the IRC layout and Flow),
+/// How wide the names column has to be for the names in a conversation (the IRC layout),
 /// where the user hasn't dragged it to a width of their own.
 ///
 /// It starts as wide as the room's longest name needed when it was last open, and gets wider as
@@ -59,18 +59,13 @@ struct NameColumnFit: Equatable {
     }
     static let enoughRows = 150
 
-    /// The column's width, with a colon after each name or without.
-    func width(hasColon: Bool, atMost limit: CGFloat = widest) -> CGFloat {
+    /// The column's width.
+    func width(atMost limit: CGFloat = widest) -> CGFloat {
         guard let longest else { return IRCNameColumn.defaultWidth }
-        return min(IRCNameColumn.clamped(ceil(longest.width + (hasColon ? Self.colon : 0)) + 1), limit)
+        return min(IRCNameColumn.clamped(ceil(longest.width) + 1), limit)
     }
 
     private static let font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-    private static let colon = width(of: ":", in: font)
-
-    /// The room for the name before an answer on another's line, in Flow, its colon included: whole
-    /// points, for the layout to go by (`SharedLineLayout.Hang`).
-    static func answerWidth(of name: String) -> CGFloat { ceil(width(of: name, in: font) + colon) }
 
     /// A name's width as `SenderColumnName` draws it: one that needs its user ID to tell it from
     /// another's has that under it, smaller.

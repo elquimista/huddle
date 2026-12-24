@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Where a message's sender, its time and what it says go in each layout but Flow, whatever that
-/// is: one message (`MessageView`), or pictures side by side (`PicturesRow`).
+/// Where a message's sender, its time and what it says go in each layout, whatever that is: one
+/// message (`MessageView`), or pictures side by side (`PicturesRow`).
 
 /// The modern layout: the sender's picture, and their name and the time above what they wrote.
 struct ModernRow<Content: View>: View {
@@ -71,7 +71,7 @@ struct IRCRow<Content: View>: View {
                     .foregroundStyle(.tertiary)
                     .frame(width: 54, alignment: .trailing)
                 SenderButton(message: message, timeline: timeline, media: media) {
-                    SenderColumnName(message: message, roomID: timeline.roomID, alignment: .trailing)
+                    SenderColumnName(message: message, roomID: timeline.roomID)
                 }
                 .frame(width: nameWidth, alignment: .trailing)
                 .help(message.sender)
@@ -159,7 +159,7 @@ struct BesideBubble: ViewModifier {
     }
 }
 
-/// The space around a row of messages, in every layout but Flow.
+/// The space around a row of messages.
 struct MessageRowSpace: ViewModifier {
     let layout: MessageLayout
     /// Whether someone starts to talk there.
@@ -170,7 +170,7 @@ struct MessageRowSpace: ViewModifier {
         switch layout {
         case .modern: startsRun ? 9 : 3
         case .bubbles: startsRun ? 8 : 1
-        case .irc, .flow: 3
+        case .irc: 3
         }
     }
 
@@ -200,8 +200,6 @@ enum MessageLayoutWidths {
             return max(120, available - 32 - 10)
         case .irc:
             return max(120, available - IRCNameColumn.leading - nameWidth - 8)
-        case .flow:
-            return FlowColumns.words(in: timelineWidth, names: nameWidth)
         case .bubbles:
             // A bubble takes at most four fifths of the width, and no more than reads well.
             let avatar = showsSender ? Bubble.avatarSize + Bubble.avatarGap : 0
@@ -224,7 +222,6 @@ enum MessageLayoutWidths {
         return switch layout {
         case .modern: content - ModernRow<EmptyView>.gap
         case .irc: content - IRCRow<EmptyView>.gap
-        case .flow: content
         case .bubbles: content + Bubble.textInset.leading + Bubble.textInset.trailing
         }
     }

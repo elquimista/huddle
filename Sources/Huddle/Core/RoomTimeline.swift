@@ -72,8 +72,8 @@ struct MessageRow: Equatable {
         var name: String
         var avatarURL: String?
         var date: Date?
-        /// In the Flow layout, where a line's messages share their receipts: the message they've
-        /// read up to, when it isn't the line's last.
+        /// Where pictures side by side share their receipts: what they've read up to, when it isn't
+        /// the last of them.
         var upTo: String?
     }
 
@@ -864,7 +864,7 @@ final class RoomTimeline {
         if PerfLog.isOn, isLive { PerfLog.rebuilt(items: items.count, rows: rows.count, converted: converted, started: started) }
     }
 
-    /// How wide the names in it need their column to be, in the layouts that have one.
+    /// How wide the names in it need their column to be, in the IRC layout.
     private(set) var nameColumn: NameColumnFit
 
     private func updateNameColumn() {

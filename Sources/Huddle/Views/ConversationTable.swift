@@ -7,10 +7,8 @@ enum ConversationItem: Equatable, Identifiable {
     /// The spinner above the first row drawn, while there's more history to draw or load.
     case historyEdge
     case row(TimelineRow)
-    /// In the Flow layout, a line of one or more messages, or of what happened in the room.
-    case line(FlowLine)
-    /// In the other layouts, pictures sent one after another, side by side.
-    case pictures(FlowLine, in: MessageLayout)
+    /// Pictures sent one after another, side by side.
+    case pictures(PictureBurst, in: MessageLayout)
     /// In a thread, between the root message and its replies.
     case repliesDivider(count: Int)
     /// Reminders come due in the room.
@@ -21,19 +19,18 @@ enum ConversationItem: Equatable, Identifiable {
         switch self {
         case .historyEdge: "conversation-history-edge"
         case .row(let row): row.id
-        case .line(let line), .pictures(let line, _): line.id
+        case .pictures(let burst, _): burst.id
         case .repliesDivider: "conversation-replies-divider"
         case .reminders: "conversation-due-reminders"
         case .typing: "conversation-typing"
         }
     }
 
-    /// The timeline's rows it shows, its own ID first: several on a line of the Flow layout, or
-    /// where pictures are side by side.
+    /// The timeline's rows it shows, its own ID first: several where pictures are side by side.
     var rowIDs: [String] {
         switch self {
         case .row(let row): [row.id]
-        case .line(let line), .pictures(let line, _): line.rows.map(\.id)
+        case .pictures(let burst, _): burst.rows.map(\.id)
         default: [id]
         }
     }
@@ -42,15 +39,7 @@ enum ConversationItem: Equatable, Identifiable {
     var receiptMessage: MessageRow? {
         switch self {
         case .row(let row): row.message
-        case .line(let line), .pictures(let line, _): line.receiptMessage
-        default: nil
-        }
-    }
-
-    /// The messages it shows several of, each in a place of its own (`FlowPlaces`).
-    var line: FlowLine? {
-        switch self {
-        case .line(let line), .pictures(let line, _): line
+        case .pictures(let burst, _): burst.receiptMessage
         default: nil
         }
     }
@@ -172,8 +161,6 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         let message: MessageRow
         /// Where its receipts go, in the layer.
         let frame: CGRect
-        /// The most faces there's room for.
-        var mostAvatars = 3
     }
 
     /// How far each cell's view reaches up over the row above: the hover bar rides the top edge
@@ -388,7 +375,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         fflush(stdout)
     }
 
-    /// Where each of the timeline's rows is, several at one place on a line of the Flow layout.
+    /// Where each of the timeline's rows is, several at one place where pictures are side by side.
     private func reindex() {
         indexes = Dictionary(items.enumerated().flatMap { index, item in item.rowIDs.map { ($0, index) } },
                              uniquingKeysWith: { first, _ in first })
@@ -545,16 +532,16 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
                 guard let self, let view, takeReceipts(of: view) else { return }
                 refreshReceipts(force: true)
             }
-            // A message has moved within its line: the pointer may be on another now, and one
-            // gone to is put in its place by where it is, not the whole line.
-            view.flowPlaces.changed = { [weak self, weak view] in
+            // A picture has moved within its burst: the pointer may be on another now, and one
+            // gone to is put in its place by where it is, not the whole row.
+            view.picturePlaces.changed = { [weak self, weak view] in
                 guard let self, let view, let id = view.itemID, let index = indexes[id], speaks(for: id, at: index, view) else { return }
                 if let held, indexes[held.id] == index { restore(currentPlace()) }
                 onPointerOrRowsMoved?()
             }
             view.host.rootView = AnyView(ConversationCell(cell: cell, laidOut: view.laidOut,
                                                           receiptPlacement: view.receiptPlacement,
-                                                          flowPlaces: view.flowPlaces) { [weak self, weak view] id, height in
+                                                          picturePlaces: view.picturePlaces) { [weak self, weak view] id, height in
                 guard let self, let view else { return }
                 rowReported(id, height: height, by: view)
             })
@@ -570,7 +557,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         withTransaction(Transaction(animation: animation)) {
             view.itemID = item.id
             view.receiptPlacement.item = item.id
-            view.flowPlaces.item = item.id
+            view.picturePlaces.item = item.id
             cell.id = item.id
             cell.view = content(item)
             cell.environment = environment
@@ -654,13 +641,13 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     private func rect(of id: String) -> NSRect? {
         guard let index = indexes[id] else { return nil }
         let row = table.rect(ofRow: index)
-        guard let line = items[index].line, line.rows.count > 1,
+        guard case .pictures(let burst, _) = items[index],
               let view = table.rowView(atRow: index, makeIfNecessary: false) as? ConversationRowView,
-              let frame = view.flowPlaces.frame(of: id, in: line) else { return row }
+              let frame = view.picturePlaces.frame(of: id, in: burst) else { return row }
         return NSRect(x: row.minX, y: row.minY + frame.minY, width: row.width, height: frame.height)
     }
 
-    /// Where a row's place in the view is told from: a message gone to, wherever on its line it
+    /// Where a row's place in the view is told from: a picture gone to, wherever in its burst it
     /// is; else the top of its row, as the row in the middle of the view is told (`middleRow`).
     private func rect(of id: String, at place: Place) -> NSRect? {
         if case .top = place { return indexes[id].map { table.rect(ofRow: $0) } }
@@ -773,7 +760,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
 
     /// Room at either side of the rows, which is no message's.
     static let margin: CGFloat = 16
-    /// How far across the names' edge reaches in the IRC and Flow layouts (`NameColumnHandle`): over the rows,
+    /// How far across the names' edge reaches in the IRC layout (`NameColumnHandle`): over the rows,
     /// but a message keeps the pointer as it crosses it.
     var nameColumnEdge: ClosedRange<CGFloat>?
 
@@ -825,11 +812,10 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         switch items[index] {
         case .row(let row):
             return row.isMessage ? row.id : nil
-        case .line(let line), .pictures(let line, _):
-            guard line.kind != .notices else { return nil }
-            // The one of the line's that the point is on, or nearest.
-            guard let view = table.rowView(atRow: index, makeIfNecessary: false) as? ConversationRowView else { return line.id }
-            return view.flowPlaces.member(at: CGPoint(x: point.x, y: point.y - table.rect(ofRow: index).minY), in: line)
+        case .pictures(let burst, _):
+            // The picture that the point is on.
+            guard let view = table.rowView(atRow: index, makeIfNecessary: false) as? ConversationRowView else { return burst.id }
+            return view.picturePlaces.member(at: CGPoint(x: point.x, y: point.y - table.rect(ofRow: index).minY), in: burst)
         default:
             return nil
         }
@@ -893,10 +879,8 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
                 let item = items[index]
                 guard let frame = receiptFrames[item.id], let message = item.receiptMessage else { continue }
                 let rowTop = table.rect(ofRow: index).minY
-                var receipt = PlacedReceipt(id: item.id, message: message,
-                                            frame: frame.offsetBy(dx: 0, dy: rowTop - page.minY))
-                if case .line = item { receipt.mostAvatars = FlowColumns.mostAvatars }
-                placed.append(receipt)
+                placed.append(PlacedReceipt(id: item.id, message: message,
+                                            frame: frame.offsetBy(dx: 0, dy: rowTop - page.minY)))
             }
         }
         if Self.traces {
@@ -977,7 +961,7 @@ struct ConversationCell: View {
     let laidOut: LaidOutSize
     /// Its row's (`ConversationRowView.receiptPlacement`).
     let receiptPlacement: ReceiptPlacement
-    let flowPlaces: FlowPlaces
+    let picturePlaces: PicturePlaces
     let reportHeight: (String, CGFloat) -> Void
 
     var body: some View {
@@ -988,7 +972,7 @@ struct ConversationCell: View {
             // item, so nothing of one item's view (a picker it had open) carries over to the next.
             VStack(spacing: 0) { cell.view }
                 .environment(\.receiptPlacement, receiptPlacement)
-                .environment(\.flowPlaces, flowPlaces)
+                .environment(\.picturePlaces, picturePlaces)
                 .id(id)
                 .fixedSize(horizontal: false, vertical: true)
                 .coordinateSpace(.named(Self.space))
@@ -1137,8 +1121,8 @@ final class ConversationRowView: NSTableRowView {
     let laidOut = LaidOutSize()
     /// Where its hosted view's row laid its read receipts out, for the table to take as this view's.
     let receiptPlacement = ReceiptPlacement()
-    /// Where the messages of a line of the Flow layout are in it.
-    let flowPlaces = FlowPlaces()
+    /// Where the pictures of a burst are in it.
+    let picturePlaces = PicturePlaces()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)

@@ -49,13 +49,8 @@ enum MessageLayout: String, CaseIterable, Identifiable {
     case bubbles
     /// One line per message: time, sender, text. No avatars.
     case irc
-    /// Short messages side by side, in columns like IRC's (`FlowLineView`).
-    case flow
 
     static let key = "messageLayout"
-
-    /// Whether names have a column of their own beside the messages, as wide as it's dragged to.
-    var hasNameColumn: Bool { self == .irc || self == .flow }
 
     var id: String { rawValue }
 
@@ -64,7 +59,6 @@ enum MessageLayout: String, CaseIterable, Identifiable {
         case .modern: "Modern"
         case .bubbles: "Bubbles"
         case .irc: "IRC"
-        case .flow: "Flow"
         }
     }
 
@@ -73,7 +67,6 @@ enum MessageLayout: String, CaseIterable, Identifiable {
         case .modern: "Avatars and names above messages"
         case .bubbles: "Your messages on the right"
         case .irc: "One line per message"
-        case .flow: "Short messages share a line"
         }
     }
 }
@@ -160,8 +153,8 @@ extension EnvironmentValues {
     @Entry var accountSession: AccountSession? = nil
 }
 
-/// The IRC layout's column of names, and Flow's: each room's as wide as it was last dragged to
-/// there, and as its names need in a room where it never was (`NameColumnFit`).
+/// The IRC layout's column of names: each room's as wide as it was last dragged to there, and as
+/// its names need in a room where it never was (`NameColumnFit`).
 enum IRCNameColumn {
     /// Before any name is known.
     static let defaultWidth: CGFloat = 88
@@ -626,14 +619,12 @@ private struct ConversationPreview: View {
         let color: Int
         let time: String
         let text: String
-        /// What they said right after, which shares its line in Flow.
-        var more: String?
         var isEmoji = false
     }
 
     /// Two people, so each layout shows how it tells them apart.
     private let lines = [
-        Line(id: 0, sender: "Bob", color: 5, time: "9:41 AM", text: "Shall we ship the build today?", more: "It’s ready"),
+        Line(id: 0, sender: "Bob", color: 5, time: "9:41 AM", text: "Shall we ship the build today?"),
         Line(id: 1, sender: "Alice", color: 3, time: "9:42 AM", text: "🎉🙌", isEmoji: true),
     ]
 
@@ -650,13 +641,11 @@ private struct ConversationPreview: View {
 
     private func messages(in layout: MessageLayout, emojiSize: EmojiSize) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            // In Flow, Alice's quick answer is on Bob's line.
-            ForEach(layout == .flow ? Array(lines.prefix(1)) : lines) { line in
+            ForEach(lines) { line in
                 switch layout {
                 case .modern: modernRow(line, emojiSize: emojiSize)
                 case .bubbles: bubbleRow(line, emojiSize: emojiSize)
                 case .irc: ircRow(line, emojiSize: emojiSize)
-                case .flow: flowRow(line, emojiSize: emojiSize)
                 }
             }
         }
@@ -728,47 +717,6 @@ private struct ConversationPreview: View {
                 .frame(width: 44, alignment: .trailing)
             text(line, emojiSize: emojiSize)
         }
-        .padding(.top, 3)
-    }
-
-    /// Bob's message with a second on its line, and Alice's answer: what Flow is for.
-    private func flowRow(_ line: Line, emojiSize: EmojiSize) -> some View {
-        let names = lines.map { NameColumnFit.answerWidth(of: $0.sender) }.max() ?? 0
-        return HStack(alignment: .firstTextBaseline, spacing: FlowColumns.gap) {
-            Text(verbatim: line.sender + ":")
-                .fontWeight(.semibold)
-                .foregroundStyle(Decorative.text[line.color])
-                .frame(width: names, alignment: .trailing)
-            SharedLineLayout(times: .init(lead: FlowColumns.leading + names + FlowColumns.gap - FlowColumns.inset,
-                                          width: FlowColumns.time), names: names) {
-                // Clear where a message has no name of its own to go in their column.
-                FlowTime(written: line.time)
-                Color.clear
-                text(line, emojiSize: emojiSize).padding(.horizontal, FlowColumns.inset)
-                if let more = line.more {
-                    FlowDivider()
-                    FlowTime(written: line.time)
-                    Color.clear
-                    Text(more).padding(.horizontal, FlowColumns.inset)
-                }
-                ForEach(lines.dropFirst()) { answer in
-                    FlowDivider(isBeforeAnswer: true)
-                    FlowTime(written: answer.time)
-                    Color.clear
-                    HStack(alignment: .firstTextBaseline, spacing: FlowColumns.gap) {
-                        Text(verbatim: answer.sender + ":")
-                            .fontWeight(.semibold)
-                            .foregroundStyle(Decorative.text[answer.color])
-                        text(answer, emojiSize: emojiSize)
-                    }
-                    .padding(.horizontal, FlowColumns.inset)
-                    .layoutValue(key: SharedLineLayout.Hang.self, value: NameColumnFit.answerWidth(of: answer.sender) + FlowColumns.gap)
-                }
-            }
-            .padding(.leading, -FlowColumns.inset)
-            Spacer(minLength: 0)
-        }
-        .padding(.leading, FlowColumns.leading)
         .padding(.top, 3)
     }
 }
