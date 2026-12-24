@@ -241,8 +241,8 @@ private struct ThreadTimelineHost: View {
         Group {
             if let timeline {
                 TimelineView(timeline: timeline, media: account.media, placeholder: "Reply in thread")
-                    // The panel is narrow; the compact layout crams it.
-                    .environment(\.forcedMessageLayout, chosenLayout == .irc ? .modern : nil)
+                    // The panel is narrow: a column of names crams it.
+                    .environment(\.forcedMessageLayout, chosenLayout.hasNameColumn ? .modern : nil)
                     .environment(\.bubblesOnContentBackground, true)
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -8,9 +8,8 @@ struct MessageActions {
     var reply: (MessageRow) -> Void
     /// Goes to the message a reply answers.
     var showOriginal: (ReplyPreview) -> Void
-    /// Opens an image at full size, with what the timeline is showing of it to start from, and
-    /// a way to hide it there (HiddenMedia.swift) for one that's been sent.
-    var openImage: (ImageAttachment, NSImage?, (() -> Void)?) -> Void
+    /// Opens a message's image at full size, with what the timeline is showing of it to start from.
+    var openImage: (MessageRow, ImageAttachment, NSImage?) -> Void
     /// Starts editing a message in the composer.
     var edit: (MessageRow) -> Void
     /// Asks whether to delete a message, and does.

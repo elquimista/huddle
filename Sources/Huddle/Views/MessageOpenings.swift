@@ -17,6 +17,10 @@ final class MessageOpenings {
         /// Its code blocks, by their place among the message's pieces: shown in full (true) or
         /// cut short (false) with their button; until then, as the preference has it.
         var codeBlocks: [Int: Bool] = [:]
+        /// In the Flow layout, for the line it starts: every picture of a long strip shown, and
+        /// everything that happened in the room.
+        var showsAllPictures = false
+        var showsAllNotices = false
     }
 
     /// For messages shown outside a conversation (the pinned messages panel, search), which keep

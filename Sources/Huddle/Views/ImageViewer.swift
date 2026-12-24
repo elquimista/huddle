@@ -6,20 +6,30 @@ import SwiftUI
 final class ImageViewerState {
     static let shared = ImageViewerState()
 
-    struct Item: Identifiable {
-        let id = UUID()
+    struct Picture {
+        /// The event it was sent in, for one sent in a message.
+        var id: String?
         let image: ImageAttachment
-        let media: MediaLoader
         /// What the timeline was already showing, so there is something on screen at once.
-        let placeholder: NSImage?
+        var placeholder: NSImage?
         /// Hides it on this Mac (HiddenMedia.swift), for one sent in a message.
         var hide: (() -> Void)?
     }
 
+    struct Item: Identifiable {
+        let id = UUID()
+        let picture: Picture
+        let media: MediaLoader
+        /// The pictures it was sent with, one after another, itself among them: the viewer goes
+        /// through them. Asked for anew each time, as more may be on their way.
+        let burst: () -> [Picture]
+    }
+
     private(set) var item: Item?
 
-    func open(_ image: ImageAttachment, media: MediaLoader, placeholder: NSImage?, hide: (() -> Void)? = nil) {
-        item = Item(image: image, media: media, placeholder: placeholder, hide: hide)
+    func open(_ image: ImageAttachment, media: MediaLoader, placeholder: NSImage?, id: String? = nil,
+              hide: (() -> Void)? = nil, burst: @escaping () -> [Picture] = { [] }) {
+        item = Item(picture: Picture(id: id, image: image, placeholder: placeholder, hide: hide), media: media, burst: burst)
     }
 
     func close() {
@@ -92,17 +102,21 @@ private final class ViewerContainer: NSView {
     override func menu(for event: NSEvent) -> NSMenu? { nil }
 }
 
-/// An image at full size over the whole window: zoom, rotate, drag around, copy, save.
-/// Clicking outside the picture, or pressing Escape, closes it.
+/// An image at full size over the whole window: zoom, rotate, drag around, copy, save. The arrow
+/// keys go through those it was sent with. Clicking outside the picture, or pressing Escape, closes it.
 struct ImageViewer: View {
     let item: ImageViewerState.Item
     let close: () -> Void
 
+    /// The picture showing: the one opened, or another of its burst since.
+    @State private var current: ImageViewerState.Picture
     @State private var full: NSImage?
     @State private var hasFailed = false
     /// Too large to decode at all (MediaLoader.largestShownPixels): it can only be saved.
     @State private var tooLarge: MediaLoader.Withheld?
     @State private var attempt = 0
+    /// Whether it's taking long enough to say so: most are there at once.
+    @State private var isSlow = false
     /// 1 is the size that fits the window.
     @State private var zoom: CGFloat = 1
     /// The last click on the picture, so a double-click's second click is let go.
@@ -120,6 +134,19 @@ struct ImageViewer: View {
     private static let largestSide = 8192
     /// Space kept clear around the picture for the bars at the top and bottom.
     private static let margin = CGSize(width: 48, height: 76)
+
+    init(item: ImageViewerState.Item, close: @escaping () -> Void) {
+        self.item = item
+        self.close = close
+        _current = State(initialValue: item.picture)
+    }
+
+    private struct LoadKey: Equatable {
+        /// Which message's: the same picture may have been sent twice in a row.
+        let id: String?
+        let url: String
+        let attempt: Int
+    }
 
     var body: some View {
         // Everything that isn't the picture or a control is "outside": clicking it closes.
@@ -149,7 +176,10 @@ struct ImageViewer: View {
                 input.start()
             }
             .onDisappear { input.stop() }
-            .task(id: attempt) { await load() }
+            .task(id: LoadKey(id: current.id, url: current.image.media.url, attempt: attempt)) {
+                await load()
+                await loadNeighbors()
+            }
             .accessibilityAddTraits(.isModal)
     }
 
@@ -173,7 +203,7 @@ struct ImageViewer: View {
 
     // MARK: Picture
 
-    private var shown: NSImage? { full ?? item.placeholder }
+    private var shown: NSImage? { full ?? current.placeholder }
 
     /// The image's own size, one point per pixel: from the image once loaded, from the message
     /// until then. (The loaded image is given its pixel dimensions as its size. Its list of
@@ -181,8 +211,8 @@ struct ImageViewer: View {
     private var naturalSize: CGSize {
         if let full, full.size.width > 0, full.size.height > 0 { return full.size }
         // Until then the timeline's idea of its shape, which corrects a wrongly reported size.
-        if let size = ImageShapes.corrected(for: item.image) ?? item.image.pixelSize { return size }
-        return item.placeholder?.size ?? CGSize(width: 400, height: 300)
+        if let size = ImageShapes.corrected(for: current.image) ?? current.image.pixelSize { return size }
+        return current.placeholder?.size ?? CGSize(width: 400, height: 300)
     }
 
     private var isSideways: Bool { abs(turns) % 2 == 1 }
@@ -210,7 +240,7 @@ struct ImageViewer: View {
         return ZStack {
             if let shown {
                 Group {
-                    if item.image.isAnimated, let full {
+                    if current.image.isAnimated, let full {
                         AnimatedImage(image: full, isPlaying: true)
                     } else {
                         Image(nsImage: shown)
@@ -226,13 +256,13 @@ struct ImageViewer: View {
                 // The picture's own menu: what the bar at the foot does with it.
                 .contextMenu {
                     Button("Copy Image", action: copy)
-                    Button("Save Image As…") { AttachmentSaver.save(item.image, media: item.media) }
+                    Button("Save Image As…") { AttachmentSaver.save(current.image, media: item.media) }
                     Divider()
                     Button("Rotate Left") { turn(-1) }
                         .disabled(tooLarge != nil)
                     Button("Rotate Right") { turn(1) }
                         .disabled(tooLarge != nil)
-                    if item.hide != nil {
+                    if current.hide != nil {
                         Divider()
                         Button("Hide \(hiddenNoun)", action: hide)
                     }
@@ -259,7 +289,7 @@ struct ImageViewer: View {
                         }
                         .onEnded { _ in dragOrigin = nil }
                 )
-                .accessibilityLabel(item.image.caption ?? item.image.filename)
+                .accessibilityLabel(current.image.caption ?? current.image.filename)
                 .accessibilityAddTraits(.isImage)
             }
             if let tooLarge, case .pixels(let width, let height) = tooLarge {
@@ -270,7 +300,7 @@ struct ImageViewer: View {
                         .font(.headline)
                     Text("It’s \(width.formatted()) × \(height.formatted()) pixels. Save it to open it in another app.")
                         .foregroundStyle(.white.opacity(0.75))
-                    Button("Save Image As…") { AttachmentSaver.save(item.image, media: item.media) }
+                    Button("Save Image As…") { AttachmentSaver.save(current.image, media: item.media) }
                         .controlSize(.large)
                         .padding(.top, 4)
                 }
@@ -290,7 +320,7 @@ struct ImageViewer: View {
                 .foregroundStyle(.white)
                 .padding(24)
                 .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            } else if full == nil {
+            } else if full == nil, isSlow {
                 ProgressView()
                     .controlSize(shown == nil ? .regular : .small)
                     .padding(10)
@@ -301,14 +331,20 @@ struct ImageViewer: View {
 
     private func load() async {
         hasFailed = false
+        let progress = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            if !Task.isCancelled { isSlow = true }
+        }
+        defer { progress.cancel() }
         do {
-            let data = try await item.media.imageFile(source: item.image.media.source)
+            let data = try await item.media.imageFile(source: current.image.media.source)
+            guard !Task.isCancelled else { return }
             // Read from its header before anything is decoded: a small file can unpack to gigabytes.
             if let excess = MediaLoader.excessPixels(in: data, limit: MediaLoader.largestShownPixels) {
                 tooLarge = excess
                 return
             }
-            let isAnimated = item.image.isAnimated
+            let isAnimated = current.image.isAnimated
             let side = Self.largestSide
             let decoded = await Task.detached(priority: .userInitiated) { () -> NSImage? in
                 // An animation keeps its frames. Anything else is decoded the right way up (a
@@ -318,10 +354,55 @@ struct ImageViewer: View {
                 guard let image = ImagePreparer.scaled(data, to: side) else { return nil }
                 return NSImage(cgImage: image, size: CGSize(width: image.width, height: image.height))
             }.value
+            // Another has been gone to since.
+            guard !Task.isCancelled else { return }
             guard let decoded else { throw CocoaError(.fileReadCorruptFile) }
             full = decoded
+            isSlow = false
         } catch {
             if !Task.isCancelled { hasFailed = true }
+        }
+    }
+
+    // MARK: The others sent with it
+
+    /// The pictures it was sent with, itself among them, and where it is in them.
+    private var burst: (pictures: [ImageViewerState.Picture], index: Int)? {
+        guard let id = current.id else { return nil }
+        let pictures = item.burst()
+        guard pictures.count > 1, let index = pictures.firstIndex(where: { $0.id == id }) else { return nil }
+        return (pictures, index)
+    }
+
+    /// Goes to the picture before this one, or after it, if there is one.
+    private func go(_ step: Int) {
+        guard let burst, burst.pictures.indices.contains(burst.index + step) else { return }
+        var next = burst.pictures[burst.index + step]
+        next.placeholder = item.media.cachedDisplayImage(for: next.image)
+        // Not in the conversation yet: the sender's blur of it, where its size is known to draw it at.
+        if next.placeholder == nil, let size = next.image.pixelSize, let blur = next.image.blurhash.flatMap(BlurCache.image(for:)) {
+            next.placeholder = NSImage(cgImage: blur, size: size)
+        }
+        current = next
+        full = nil
+        hasFailed = false
+        tooLarge = nil
+        isSlow = false
+        zoom = 1
+        turns = 0
+        offset = .zero
+        dragOrigin = nil
+    }
+
+    /// Fetches the picture after this one and the one before, so that they're there when gone to;
+    /// none so large that the conversation wouldn't fetch it unasked.
+    private func loadNeighbors() async {
+        guard let burst else { return }
+        for index in [burst.index + 1, burst.index - 1] where burst.pictures.indices.contains(index) && !Task.isCancelled {
+            let image = burst.pictures[index].image
+            guard await item.media.exceeds(image.media.source, claimed: image.byteCount,
+                                           limit: MediaLoader.largestAutomaticPicture) == nil else { continue }
+            _ = try? await item.media.imageFile(source: image.media.source)
         }
     }
 
@@ -395,13 +476,18 @@ struct ImageViewer: View {
 
     /// Keeps the picture from being dragged off: it can move only as far as it overflows.
     private func clamped(_ value: CGSize) -> CGSize {
+        guard overflows else { return .zero }
         let size = displayedSize
         let limitX = max(0, (size.width - container.width) / 2 + Self.margin.width)
         let limitY = max(0, (size.height - container.height) / 2 + Self.margin.height)
-        guard size.width > container.width - Self.margin.width * 2 || size.height > container.height - Self.margin.height * 2 else {
-            return .zero
-        }
         return CGSize(width: min(max(value.width, -limitX), limitX), height: min(max(value.height, -limitY), limitY))
+    }
+
+    /// Whether the picture is larger than the room there is for it, and so can be moved.
+    private var overflows: Bool {
+        let size = displayedSize
+        return size.width > container.width - Self.margin.width * 2 + 0.5
+            || size.height > container.height - Self.margin.height * 2 + 0.5
     }
 
     // MARK: Keys
@@ -417,7 +503,10 @@ struct ImageViewer: View {
         case .turnRight: turn(1)
         case .turnLeft: turn(-1)
         case .copy: copy()
-        case .save: AttachmentSaver.save(item.image, media: item.media)
+        case .save: AttachmentSaver.save(current.image, media: item.media)
+        case .move(let dx, _) where dx != 0 && !overflows:
+            // Nothing of it out of sight to move to: the next one, or the one before.
+            go(dx > 0 ? -1 : 1)
         case .move(let dx, let dy):
             withAnimation(.snappy(duration: 0.12)) {
                 offset = clamped(CGSize(width: offset.width + dx, height: offset.height + dy))
@@ -428,7 +517,7 @@ struct ImageViewer: View {
 
     private func copy() {
         Task {
-            guard let data = try? await item.media.imageFile(source: item.image.media.source) else { return }
+            guard let data = try? await item.media.imageFile(source: current.image.media.source) else { return }
             ImagePasteboard.copy(data)
             withAnimation(.easeOut(duration: 0.15)) { notice = "Copied" }
             try? await Task.sleep(for: .seconds(1.4))
@@ -441,7 +530,7 @@ struct ImageViewer: View {
     private var topBar: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.image.suggestedFilename)
+                Text(current.image.suggestedFilename)
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -462,7 +551,7 @@ struct ImageViewer: View {
     private var details: String {
         let size = naturalSize
         var parts = ["\(Int(size.width)) × \(Int(size.height))"]
-        if let bytes = item.image.byteCount {
+        if let bytes = current.image.byteCount {
             parts.append(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
         }
         return parts.joined(separator: " · ")
@@ -470,6 +559,23 @@ struct ImageViewer: View {
 
     private var controls: some View {
         HStack(spacing: 2) {
+            if let burst {
+                ViewerButton(symbol: "chevron.left", help: "Previous Image (←)") { go(-1) }
+                    .disabled(burst.index == 0)
+                // As wide as it gets, so that the arrows stay where they are.
+                Text("\(burst.pictures.count) of \(burst.pictures.count)")
+                    .hidden()
+                    .overlay { Text("\(burst.index + 1) of \(burst.pictures.count)").fixedSize() }
+                    .font(.callout.weight(.medium))
+                    .monospacedDigit()
+                    .padding(.horizontal, 4)
+                    .accessibilityElement()
+                    .accessibilityAddTraits(.isStaticText)
+                    .accessibilityLabel("Image \(burst.index + 1) of \(burst.pictures.count)")
+                ViewerButton(symbol: "chevron.right", help: "Next Image (→)") { go(1) }
+                    .disabled(burst.index == burst.pictures.count - 1)
+                separator
+            }
             ViewerButton(symbol: "minus.magnifyingglass", help: "Zoom Out (−)") { step(0.8) }
                 .disabled(zoom <= zoomRange.lowerBound || tooLarge != nil)
             Button(action: fit) {
@@ -496,9 +602,9 @@ struct ImageViewer: View {
             separator
             ViewerButton(symbol: "doc.on.doc", help: "Copy Image (⌘C)", action: copy)
             ViewerButton(symbol: "square.and.arrow.down", help: "Save Image As… (⌘S)") {
-                AttachmentSaver.save(item.image, media: item.media)
+                AttachmentSaver.save(current.image, media: item.media)
             }
-            if item.hide != nil {
+            if current.hide != nil {
                 separator
                 ViewerButton(symbol: "eye.slash", help: "Hide \(hiddenNoun)", action: hide)
             }
@@ -512,12 +618,12 @@ struct ImageViewer: View {
 
     /// "Image", or "Sticker".
     private var hiddenNoun: String {
-        (item.image.isSticker ? HiddenMediaKind.sticker : .image).noun
+        (current.image.isSticker ? HiddenMediaKind.sticker : .image).noun
     }
 
     /// Hidden in the conversation, and so no longer shown here either.
     private func hide() {
-        item.hide?()
+        current.hide?()
         close()
     }
 
@@ -611,7 +717,8 @@ final class ViewerInput {
         let key: Key?
         switch (event.keyCode, character) {
         case (53, _), (49, _): key = command ? nil : .close       // Escape, Space
-        case (123, _): key = .move(80, 0)                          // arrows move the picture
+        // The arrows move the picture, or go to the next.
+        case (123, _): key = .move(80, 0)
         case (124, _): key = .move(-80, 0)
         case (125, _): key = .move(0, -80)
         case (126, _): key = .move(0, 80)

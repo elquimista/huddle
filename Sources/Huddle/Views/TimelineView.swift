@@ -253,7 +253,7 @@ struct TimelineView: View {
     @State private var firstShownID: String?
     private static let rowsAtFirst = 30
 
-    /// The IRC layout's names column: as dragged just now, or as saved for the room.
+    /// The names column (IRC's and Flow's): as dragged just now, or as saved for the room.
     private var nameWidth: CGFloat {
         draggedNameWidth ?? IRCNameWidths.shared.width(for: timeline.roomID)
     }
@@ -795,19 +795,7 @@ struct TimelineView: View {
                         .onGeometryChange(for: Bool.self, of: Self.isInView) { historyEdgeInView = $0 }
                 }
                 ForEach(shownRows) { row in
-                    TimelineRowView(row: row, timeline: timeline, media: media,
-                                    actions: MessageActions(openThread: onOpenThread,
-                                                            reply: { startReply(to: $0) },
-                                                            showOriginal: { showOriginal($0, proxy) },
-                                                            openImage: { image, shown, hide in
-                                                                ImageViewerState.shared.open(image, media: media, placeholder: shown, hide: hide)
-                                                            },
-                                                            edit: { startEdit($0) },
-                                                            delete: { askToDelete($0) },
-                                                            forward: { startForward($0) },
-                                                            ignore: { pendingIgnore = IgnoreRequest(userID: $0.sender, name: $0.senderName) },
-                                                            remind: { setReminder(for: $0, at: $1) },
-                                                            remindAtTime: { askReminderTime(for: $0) }),
+                    TimelineRowView(row: row, timeline: timeline, media: media, actions: messageActions(proxy),
                                     isHighlighted: row.id == highlightedRow,
                                     editingItem: editTarget?.itemID,
                                     searchingFor: searchingFor,
@@ -850,7 +838,7 @@ struct TimelineView: View {
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .overlay(alignment: .topLeading) {
-                if forcedLayout ?? chosenLayout == .irc {
+                if layout == .irc {
                     NameColumnHandle(width: nameWidth, dragged: $draggedNameWidth,
                                      fitted: fittedNameWidth) { width in
                         IRCNameWidths.shared.setWidth(width, for: timeline.roomID)
@@ -860,7 +848,8 @@ struct TimelineView: View {
                     .offset(x: 16 + IRCNameColumn.leading + nameWidth + 4 - NameColumnHandle.width / 2)
                 }
             }
-            .environment(\.messageLayout, forcedLayout ?? chosenLayout)
+            // (Flow's lines are the table's.)
+            .environment(\.messageLayout, layout == .flow ? .irc : layout)
             .environment(\.emojiSize, emojiSize)
             .environment(\.mediaLoader, media)
             .environment(\.ircNameWidth, nameWidth)
@@ -909,7 +898,7 @@ struct TimelineView: View {
                                      itemsRevision: conversationItemsRevision, width: messagesWidth ?? 0,
                                      insets: NSEdgeInsets(top: tableInsets.top + 8, left: 0,
                                                           bottom: tableInsets.bottom + 8, right: 0),
-                                     nameColumnEdge: forcedLayout ?? chosenLayout == .irc
+                                     nameColumnEdge: layout.hasNameColumn
                                          ? nameColumnEdge...(nameColumnEdge + NameColumnHandle.width) : nil,
                                      configuration: rowConfiguration, followsNewest: followsNewest,
                                      alignsToBottom: timeline.threadRoot == nil && timeline.focusedEvent == nil) { item in
@@ -920,7 +909,7 @@ struct TimelineView: View {
         .ignoresSafeArea(.container, edges: .vertical)
         .onGeometryChange(for: EdgeInsets.self, of: { $0.safeAreaInsets }) { tableInsets = $0 }
         .overlay(alignment: .topLeading) {
-            if forcedLayout ?? chosenLayout == .irc {
+            if layout.hasNameColumn {
                 NameColumnHandle(width: nameWidth, dragged: $draggedNameWidth, fitted: fittedNameWidth) { width in
                     IRCNameWidths.shared.setWidth(width, for: timeline.roomID)
                 }
@@ -950,9 +939,9 @@ struct TimelineView: View {
         }
     }
 
-    /// Where the IRC layout's handle for the names' width starts, across the rows.
+    /// Where the handle for the names' width starts, across the rows, in the IRC layout and Flow.
     private var nameColumnEdge: CGFloat {
-        ConversationTableController.margin + IRCNameColumn.leading + nameWidth + 4 - NameColumnHandle.width / 2
+        ConversationTableController.margin + (layout == .flow ? FlowColumns.leading : IRCNameColumn.leading) + nameWidth + 4 - NameColumnHandle.width / 2
     }
 
     /// The message HUDDLE_DEV_HOVER shows the hover actions on, as `MessageView` finds it.
@@ -975,6 +964,9 @@ struct TimelineView: View {
             AnyHashable(account != nil && room?.live === timeline),
             AnyHashable(account?.sharesTyping ?? true),
             AnyHashable(timeline.typistsRevision),
+            // Whether messages share lines, and which don't for their links' previews.
+            AnyHashable(layout == .flow),
+            AnyHashable(layout == .flow && showsLinkPreviews),
         ]
     }
 
@@ -983,9 +975,21 @@ struct TimelineView: View {
         var items: [ConversationItem] = []
         if timeline.hasMoreHistory || hasUndrawnRows, !timeline.isLoading { items.append(.historyEdge) }
         let rootID = threadRootRowID
-        for row in shownRows {
-            items.append(.row(row))
-            if row.id == rootID { items.append(.repliesDivider(count: replyCount)) }
+        if layout == .flow {
+            // From all the rows, so that a line the first one drawn is on is whole.
+            for item in FlowLine.items(for: timeline.rows, from: shownRows.startIndex, lastOfLine: rootID,
+                                       standsAlone: hasLinkPreview) {
+                switch item {
+                case .line(let line): items.append(.line(line))
+                case .row(let row): items.append(.row(row))
+                }
+                if let rootID, items.last?.rowIDs.contains(rootID) == true { items.append(.repliesDivider(count: replyCount)) }
+            }
+        } else {
+            for row in shownRows {
+                items.append(.row(row))
+                if row.id == rootID { items.append(.repliesDivider(count: replyCount)) }
+            }
         }
         if account != nil, room?.live === timeline { items.append(.reminders) }
         if account?.sharesTyping ?? true, !timeline.typists.isEmpty { items.append(.typing(timeline.typists)) }
@@ -995,8 +999,22 @@ struct TimelineView: View {
     /// What changes how every row in view is drawn.
     private var rowConfiguration: AnyHashable {
         [highlightedRow ?? "", editTarget.map { String(describing: $0.itemID) } ?? "", searchingFor ?? "",
-         String(describing: forcedLayout ?? chosenLayout), String(describing: emojiSize), "\(nameWidth)",
+         String(describing: layout), String(describing: emojiSize), "\(nameWidth)",
          "\(showsLinkPreviews)"]
+    }
+
+    /// The layout messages are drawn in here.
+    private var layout: MessageLayout { forcedLayout ?? chosenLayout }
+
+    /// Whether a message has a link that may get a preview, which needs a line to itself in the
+    /// Flow layout. (By its words; most have nothing in them that could be a link.)
+    private func hasLinkPreview(_ message: MessageRow) -> Bool {
+        guard showsLinkPreviews, case .text(let text) = message.body, text.contains(".") else { return false }
+        return MessageFormatter.renderMessageCached(text: text, html: message.html, mentionsRoom: message.mentionsRoom,
+                                                    ownUserID: timeline.ownUserID, names: 0,
+                                                    shownSpoilers: [], toggledSections: [],
+                                                    name: timeline.knownName(for:), roomName: timeline.roomName)
+            .previewableLink != nil
     }
 
     /// Whether messages' links get previews here: as Settings has it for a room that's
@@ -1008,6 +1026,36 @@ struct TimelineView: View {
                                          inEncryptedRoom: encrypted)
     }
 
+    /// Opens a message's picture in the viewer, which goes on to those sent with it, one after
+    /// another; but not to any hidden on this Mac.
+    private func openImage(_ image: ImageAttachment, of message: MessageRow, placeholder: NSImage?) {
+        guard let eventID = message.eventID, message.sendState == nil else {
+            return ImageViewerState.shared.open(image, media: media, placeholder: placeholder)
+        }
+        ImageViewerState.shared.open(image, media: media, placeholder: placeholder, id: eventID,
+                                     hide: { [timeline] in timeline.setMediaHidden(true, eventID) }) { [timeline] in
+            FlowLine.burst(around: eventID, in: timeline.rows).compactMap { message in
+                guard let id = message.eventID, message.sendState == nil, case .image(let image) = message.body,
+                      id == eventID || !timeline.hiddenMedia.contains(id) else { return nil }
+                return .init(id: id, image: image, hide: { timeline.setMediaHidden(true, id) })
+            }
+        }
+    }
+
+    /// What a message's menu and buttons do here.
+    private func messageActions(_ proxy: ScrollViewProxy) -> MessageActions {
+        MessageActions(openThread: onOpenThread,
+                       reply: { startReply(to: $0) },
+                       showOriginal: { showOriginal($0, proxy) },
+                       openImage: { openImage($1, of: $0, placeholder: $2) },
+                       edit: { startEdit($0) },
+                       delete: { askToDelete($0) },
+                       forward: { startForward($0) },
+                       ignore: { pendingIgnore = IgnoreRequest(userID: $0.sender, name: $0.senderName) },
+                       remind: { setReminder(for: $0, at: $1) },
+                       remindAtTime: { askReminderTime(for: $0) })
+    }
+
     /// One item's view, in its cell of the table.
     private func conversationItemView(_ item: ConversationItem, _ proxy: ScrollViewProxy) -> AnyView {
         let view: AnyView
@@ -1015,23 +1063,21 @@ struct TimelineView: View {
         case .historyEdge:
             view = AnyView(ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(12))
         case .row(let row):
-            view = AnyView(TimelineRowView(row: row, timeline: timeline, media: media,
-                                           actions: MessageActions(openThread: onOpenThread,
-                                                                   reply: { startReply(to: $0) },
-                                                                   showOriginal: { showOriginal($0, proxy) },
-                                                                   openImage: { image, shown, hide in
-                                                                       ImageViewerState.shared.open(image, media: media, placeholder: shown, hide: hide)
-                                                                   },
-                                                                   edit: { startEdit($0) },
-                                                                   delete: { askToDelete($0) },
-                                                                   forward: { startForward($0) },
-                                                                   ignore: { pendingIgnore = IgnoreRequest(userID: $0.sender, name: $0.senderName) },
-                                                                   remind: { setReminder(for: $0, at: $1) },
-                                                                   remindAtTime: { askReminderTime(for: $0) }),
+            view = AnyView(TimelineRowView(row: row, timeline: timeline, media: media, actions: messageActions(proxy),
                                            isHighlighted: row.id == highlightedRow,
                                            editingItem: editTarget?.itemID,
                                            searchingFor: searchingFor,
                                            receipts: receipts)
+                .equatable())
+        case .line(let line):
+            let rowIDs = item.rowIDs
+            view = AnyView(FlowLineView(line: line, timeline: timeline, media: media, actions: messageActions(proxy),
+                                        highlightedRow: highlightedRow.flatMap { rowIDs.contains($0) ? $0 : nil },
+                                        editingRow: editTarget.flatMap { target in
+                                            line.rows.first { $0.message?.itemID == target.itemID }?.id
+                                        },
+                                        searchingFor: searchingFor,
+                                        receipts: receipts)
                 .equatable())
         case .repliesDivider(let count):
             view = AnyView(RepliesDivider(count: count))
@@ -1042,7 +1088,7 @@ struct TimelineView: View {
         }
         return AnyView(view
             .padding(.horizontal, ConversationTableController.margin)
-            .environment(\.messageLayout, forcedLayout ?? chosenLayout)
+            .environment(\.messageLayout, layout)
             .environment(\.emojiSize, emojiSize)
             .environment(\.mediaLoader, media)
             .environment(\.ircNameWidth, nameWidth)
@@ -1062,6 +1108,7 @@ struct TimelineView: View {
         case .repliesDivider: return 32
         case .reminders: return 1
         case .typing: return 30
+        case .line(let line): return FlowLineView.estimatedHeight(of: line, width: width)
         case .row(let row):
             switch row.kind {
             case .dateDivider: return 36
@@ -3282,7 +3329,7 @@ private struct TimelineRowView: View, Equatable {
     }
 }
 
-private struct MessageView: View {
+struct MessageView: View {
     /// The timeline row it is, which names it to the conversation's hover state.
     let rowID: String
     let message: MessageRow
@@ -3295,6 +3342,10 @@ private struct MessageView: View {
     let isBeingEdited: Bool
     let searchingFor: String?
     let receipts: Namespace.ID
+    /// In the Flow layout, the part of the message this draws in its line (`FlowLineView`).
+    var piece = FlowPiece.whole(isShared: false)
+    /// Told when its picture turns out to be of another shape than its sender said.
+    var pictureReshaped: () -> Void = {}
 
     /// Opens this message's thread, when it can have one from here.
     private var openThread: (() -> Void)? {
@@ -3330,8 +3381,6 @@ private struct MessageView: View {
     @Environment(\.messageOpenings) private var openings
     /// In the conversation's table, which draws the read receipts over its rows (`ReceiptPlacement`).
     @Environment(\.receiptPlacement) private var receiptPlacement
-    /// The layout the row was last drawn in, for its receipts to check before they say where they are.
-    @State private var drawnLayout = DrawnLayout()
     private var opened: MessageOpenings.Row { openings.row(rowID) }
     /// Its spoilers clicked to show, by number.
     private var shownSpoilers: Set<Int> { opened.spoilers }
@@ -3343,6 +3392,8 @@ private struct MessageView: View {
     @State private var bubbleRowWidth: CGFloat = 0
     @State private var bubbleActionsWidth: CGFloat = 86
     @State private var receiptsWidth: CGFloat = 0
+    /// The Flow layout: how far the row goes on from this message's start, for its hover actions.
+    @State private var flowRoom: CGFloat = 0
     private static let bubbleRowSpace = "bubbleRow"
     @Environment(\.messageLayout) private var layout
     @Environment(\.emojiSize) private var emojiSize
@@ -3361,6 +3412,8 @@ private struct MessageView: View {
             return max(120, available - 32 - 10)
         case .irc:
             return max(120, available - IRCNameColumn.leading - nameWidth - 8)
+        case .flow:
+            return FlowColumns.words(in: timelineWidth, names: nameWidth)
         case .bubbles:
             // A bubble takes at most four fifths of the width, and no more than reads well.
             let avatar = bubbleShowsSender ? Bubble.avatarSize + Bubble.avatarGap : 0
@@ -3401,9 +3454,9 @@ private struct MessageView: View {
                 // only while the row is drawn in the layout these were laid out in. Switched from
                 // Bubbles to Modern, say, the Bubbles ones can be worked out once more after the
                 // Modern ones, and would put them back beside the bubble.
-                .onGeometryChange(for: CGRect.self, of: { [rowID, layout, drawnLayout] proxy in
+                .onGeometryChange(for: CGRect.self, of: { [rowID, layout] proxy in
                     let frame = proxy.frame(in: .named(ConversationCell.space))
-                    if drawnLayout.layout == layout { receiptPlacement.note(rowID, frame) }
+                    if receiptPlacement.layout == layout { receiptPlacement.note(rowID, frame) }
                     return frame
                 }) { _ in }
         } else {
@@ -3412,14 +3465,33 @@ private struct MessageView: View {
     }
 
     var body: some View {
-        let _ = drawnLayout.layout = layout
+        let _ = receiptPlacement?.layout = layout
         // Not asked for while it's hidden.
         let link = shownPreviewLink
+        Group {
+            if layout == .flow { flowPiece } else { row }
+        }
+        .onAppear {
+            if isDevHovered, DevHooks.hoverText?.hasSuffix("!") == true { showsPicker = true }
+        }
+        .onDisappear { hover.forget(rowID) }
+        .onHover { hover.pointer(isOver: $0, message: rowID) }
+        .modifier(MessageActionsMenus(sections: { menuSections(includingReplies: true) }))
+        .animation(.easeOut(duration: 0.15), value: isBeingEdited)
+        // Asks the server what its link leads to, once for each link while Huddle runs.
+        .task(id: link) {
+            guard let link, let account else { return }
+            await account.linkPreviews.load(link, sentAt: message.date, from: account)
+        }
+    }
+
+    /// The message as a row of its own, in every layout but Flow.
+    private var row: some View {
         Group {
             switch layout {
             case .modern: modernRow
             case .bubbles: bubbleRow
-            case .irc: ircRow
+            case .irc, .flow: ircRow
             }
         }
         .environment(\.messageContentWidth, contentWidth)
@@ -3476,18 +3548,6 @@ private struct MessageView: View {
                     .offset(x: -ReceiptView.gutter, y: actionBarOffset)
             }
         }
-        .onAppear {
-            if isDevHovered, DevHooks.hoverText?.hasSuffix("!") == true { showsPicker = true }
-        }
-        .onDisappear { hover.forget(rowID) }
-        .onHover { hover.pointer(isOver: $0, message: rowID) }
-        .modifier(MessageActionsMenus(sections: { menuSections(includingReplies: true) }))
-        .animation(.easeOut(duration: 0.15), value: isBeingEdited)
-        // Asks the server what its link leads to, once for each link while Huddle runs.
-        .task(id: link) {
-            guard let link, let account else { return }
-            await account.linkPreviews.load(link, sentAt: message.date, from: account)
-        }
     }
 
     /// How tall the hover bar is: its buttons and the padding around them.
@@ -3504,7 +3564,7 @@ private struct MessageView: View {
         switch layout {
         case .modern: message.showsHeader ? 9 : 3
         case .bubbles: message.showsHeader ? 8 : 1
-        case .irc: 3
+        case .irc, .flow: 3
         }
     }
 
@@ -3543,7 +3603,7 @@ private struct MessageView: View {
         case .text(let text), .emote(let text):
             share.append(.init("Copy Text") { MessageClipboard.copy(text: text, html: message.html) })
         case .image(let image) where message.sendState == nil:
-            share.append(.init("Open") { actions.openImage(image, nil, hideFromViewer) })
+            share.append(.init("Open") { actions.openImage(message, image, nil) })
             share.append(.init("Copy Image") {
                 Task {
                     if let data = try? await media.imageFile(source: image.media.source) { ImagePasteboard.copy(data) }
@@ -3599,12 +3659,6 @@ private struct MessageView: View {
     func setMediaHidden(_ isHidden: Bool) {
         guard let eventID = message.eventID else { return }
         timeline.setMediaHidden(isHidden, eventID)
-    }
-
-    /// For the image viewer: hides the picture it shows, for a message that's been sent.
-    private var hideFromViewer: (() -> Void)? {
-        guard let eventID = message.eventID, message.sendState == nil else { return nil }
-        return { [timeline] in timeline.setMediaHidden(true, eventID) }
     }
 
     /// When this account is to be reminded of the message, if it is, and whether that's now.
@@ -3669,41 +3723,12 @@ private struct MessageView: View {
                     .monospacedDigit()
                     .foregroundStyle(.tertiary)
                     .frame(width: 54, alignment: .trailing)
-                senderButton { ircName }
+                senderButton { SenderColumnName(message: message, roomID: timeline.roomID, alignment: .trailing) }
                     .frame(width: nameWidth, alignment: .trailing)
                     .help(message.sender)
             }
             VStack(alignment: .leading, spacing: 3) { content }
             Spacer(minLength: 0)
-        }
-    }
-
-    /// The sender, in the IRC layout's narrow column. A name someone else here goes by too comes
-    /// with the sender's Matrix ID (ShownName.person): here on a line of its own under the name,
-    /// shortened in the middle if it must be, so that both what tells two people on one server
-    /// apart ("@alice", "@alice_") and the server ("…:example.org", "…:evil.org") stay in view.
-    /// Cut short on one line, one or the other would go.
-    @ViewBuilder private var ircName: some View {
-        let color = NameColors.shared.color(for: message.sender, inRoom: timeline.roomID)
-        let idSuffix = " (\(message.sender))"
-        if message.senderName.hasSuffix(idSuffix) {
-            VStack(alignment: .trailing, spacing: 0) {
-                Text(message.senderName.dropLast(idSuffix.count))
-                    .fontWeight(.semibold)
-                    .foregroundStyle(color)
-                    .lineLimit(1)
-                Text(message.sender)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-        } else {
-            Text(message.senderName)
-                .fontWeight(.semibold)
-                .foregroundStyle(color)
-                .lineLimit(1)
-                .truncationMode(.tail)
         }
     }
 
@@ -3774,7 +3799,8 @@ private struct MessageView: View {
         if let shield = message.shield {
             ShieldNote(shield: shield)
         }
-        if !message.reactions.isEmpty {
+        // The Flow layout has them beside the message (`flowPiece`).
+        if !message.reactions.isEmpty, layout != .flow {
             // Another reaction, from right where the others are, as Slack has it: shown while
             // the message is hovered, so quiet messages stay uncluttered. On the open side of
             // the reactions, so they stay put as it comes and goes: after them, except under a
@@ -3782,13 +3808,7 @@ private struct MessageView: View {
             let addsFirst = layout == .bubbles && message.isOwn
             HStack(spacing: 4) {
                 if addsFirst, showsActions { addReactionChip }
-                ForEach(message.reactions) { reaction in
-                    ReactionChipView(reaction: reaction, names: reactorNames(reaction),
-                                     emoticon: reaction.key.hasPrefix("mxc://")
-                                        ? timeline.emoticons().emoticon(forURL: reaction.key) : nil) {
-                        Task { await timeline.toggleReaction(reaction.key, on: message.itemID) }
-                    }
-                }
+                ForEach(message.reactions) { reactionChip($0) }
                 if !addsFirst, showsActions { addReactionChip }
             }
         }
@@ -3808,6 +3828,14 @@ private struct MessageView: View {
         }
     }
 
+    private func reactionChip(_ reaction: MessageRow.ReactionChip, style: ReactionChipView.Style = .standard) -> some View {
+        ReactionChipView(reaction: reaction, names: reactorNames(reaction),
+                         emoticon: reaction.key.hasPrefix("mxc://")
+                            ? timeline.emoticons().emoticon(forURL: reaction.key) : nil, style: style) {
+            Task { await timeline.toggleReaction(reaction.key, on: message.itemID) }
+        }
+    }
+
     /// The reactions you've made to this message.
     private var ownReactions: [String] { message.reactions.filter(\.isOwn).map(\.key) }
 
@@ -3821,6 +3849,183 @@ private struct MessageView: View {
                 }
                 .onAppear { timeline.refreshEmoticons() }
             }
+    }
+
+    // MARK: Flow
+
+    /// The message, or a part of it, in a line of the Flow layout (`FlowLineView`): lit up, and
+    /// with its hover actions, on its own, others being on the line with it.
+    private var flowPiece: some View {
+        flowContent
+            .environment(\.messageContentWidth, contentWidth)
+            .environment(\.messageIsHovered, hover.row(rowID).isActive || isDevHovered)
+            .environment(\.messageOpenRow, opened)
+            .opacity(message.sendState != nil && message.sendState != .failed && !isImage ? 0.55 : 1)
+    }
+
+    @ViewBuilder private var flowContent: some View {
+        switch piece {
+        case .whole(let isShared, let isAnswer):
+            flowBox {
+                if isShared {
+                    WordsAndReactionsLayout {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            if isAnswer {
+                                senderButton { SenderColumnName(message: message, roomID: timeline.roomID, alignment: .leading, hasColon: true) }
+                                    .fixedSize()
+                                    .help(message.sender)
+                                    .padding(.trailing, 1)
+                            }
+                            if hasMarks { flowMarks }
+                            bodyView
+                        }
+                        if !message.reactions.isEmpty { flowReactions }
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if hasMarks {
+                            MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue)
+                        }
+                        replyQuote
+                        if isImage || isAudio {
+                            bodyView
+                            // A picture has its own on it.
+                            if !message.reactions.isEmpty, !hasReactionsOnPicture { flowReactions }
+                        } else {
+                            WordsAndReactionsLayout {
+                                bodyView
+                                if !message.reactions.isEmpty { flowReactions }
+                            }
+                        }
+                        linkPreview(maxWidth: contentWidth)
+                        underneath
+                    }
+                }
+            }
+        case .caption:
+            flowBox {
+                VStack(alignment: .leading, spacing: 3) {
+                    replyQuote
+                    if case .image(let image) = message.body, let caption = image.caption { captionText(caption) }
+                }
+                .mentionCards(timeline: timeline, media: media)
+            }
+        case .picture(let size, let hasActions):
+            if case .image(let image) = message.body {
+                let isLit = isHighlighted || isBeingEdited
+                picture(image, frame: size)
+                    .overlay(alignment: .bottomLeading) { flowPictureReactions(in: size) }
+                    .overlay(alignment: .topLeading) {
+                        if hasMarks { flowMarks.modifier(OnPicture()).padding(5) }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if let thread = message.thread, let openThread { flowThread(thread, open: openThread).padding(5) }
+                    }
+                    .overlay {
+                        if isLit || showsActions {
+                            RoundedRectangle(cornerRadius: min(10, min(size.width, size.height) * 0.18), style: .continuous)
+                                .strokeBorder(Color.accentColor.opacity(isLit ? 1 : 0.7), lineWidth: isLit ? 3 : 1.5)
+                                .allowsHitTesting(false)
+                                .transition(.fade)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    // After the picture's shape for clicks, which would leave them out, above it.
+                    .overlay { if hasActions { flowActions } }
+                    .modifier(RoomFromHere(room: $flowRoom, width: contentWidth))
+            }
+        }
+    }
+
+    /// A message's words on a line, lit up behind them alone, the actions over them.
+    private func flowBox(@ViewBuilder content: () -> some View) -> some View {
+        content()
+            .padding(.horizontal, FlowColumns.inset)
+            .padding(.vertical, 1)
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+                if isBeingEdited { shape.fill(Color.accentColor.opacity(0.1)).transition(.fade) }
+                if isHighlighted { shape.fill(Color.accentColor.opacity(0.2)).transition(.fade) }
+                if showsActions { shape.fill(Color.primary.opacity(0.06)) }
+            }
+            .overlay { flowActions }
+            .modifier(RoomFromHere(room: $flowRoom, width: contentWidth))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // The rest of the line is the last message's on it, to click as to point at. Behind
+            // the message, as a shape for clicks of its own would leave out the actions above it.
+            .background { Color.clear.contentShape(Rectangle()) }
+    }
+
+    @ViewBuilder private var flowActions: some View {
+        if showsActions, flowRoom > 0 {
+            FlowActionsLayout(room: flowRoom) { actionBar.fixedSize() }
+        }
+    }
+
+    private var isAudio: Bool {
+        if case .audio = message.body { return true }
+        return false
+    }
+
+    /// Whether its reactions are on its picture, at the corner, rather than beside or under it.
+    private var hasReactionsOnPicture: Bool {
+        if case .image = message.body { return !isMediaHidden }
+        return false
+    }
+
+    private var flowReactions: some View {
+        HStack(spacing: 3) {
+            ForEach(message.reactions) { reactionChip($0, style: .small) }
+        }
+        // Level with the letters beside them by their middle: a custom emoji's picture has no
+        // baseline to go by.
+        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4.5 }
+    }
+
+    /// On a picture's lower left corner: all of them, or, where it's too narrow, the first and
+    /// how many others.
+    @ViewBuilder private func flowPictureReactions(in size: CGSize) -> some View {
+        if let first = message.reactions.first {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 3) {
+                    ForEach(message.reactions) { reactionChip($0, style: .onPicture) }
+                }
+                HStack(spacing: 3) {
+                    reactionChip(first, style: .onPicture)
+                    if message.reactions.count > 1 {
+                        Text("+\(message.reactions.count - 1)")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .modifier(OnPicture())
+                    }
+                }
+                reactionChip(first, style: .onPicture)
+            }
+            .frame(maxWidth: max(20, size.width - 10), alignment: .leading)
+            .padding(5)
+        }
+    }
+
+    private func flowThread(_ thread: ThreadInfo, open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            HStack(spacing: 3) {
+                Image(systemName: "bubble.left.and.text.bubble.right")
+                    .font(.system(size: 10, weight: .medium))
+                Text("\(thread.replyCount)")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(thread.hasNewReplies ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+            .modifier(OnPicture())
+        }
+        .buttonStyle(.plain)
+        .help(thread.replyCount == 1 ? "Open thread, 1 reply" : "Open thread, \(thread.replyCount) replies")
+        .accessibilityLabel(thread.replyCount == 1 ? "Open thread, 1 reply" : "Open thread, \(thread.replyCount) replies")
+    }
+
+    private var flowMarks: some View {
+        MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue, isCompact: true)
     }
 
     // MARK: Bubbles
@@ -3971,15 +4176,7 @@ private struct MessageView: View {
         case .image(let image):
             VStack(alignment: side, spacing: 3) {
                 replyQuote.padding(bubbleSide, Bubble.tailWidth)
-                ImageMessageView(image: image, media: media, sendState: message.sendState,
-                                 uploadProgress: message.uploadProgress,
-                                 localPreview: message.localPreview,
-                                 open: { actions.openImage(image, $0, hideFromViewer) },
-                                 cancelUpload: message.sendState == nil ? nil : {
-                                     Task { await timeline.discard(message.itemID) }
-                                 },
-                                 isHidden: isMediaHidden,
-                                 show: { setMediaHidden(false) })
+                picture(image)
                     .padding(bubbleSide, Bubble.tailWidth)
                     .help(message.date.formatted(date: .abbreviated, time: .shortened))
                 if let caption = image.caption {
@@ -4170,6 +4367,24 @@ private struct MessageView: View {
         return html.components(separatedBy: "data-mx-spoiler").count - 1
     }
 
+    private func picture(_ image: ImageAttachment, frame: CGSize? = nil) -> some View {
+        ImageMessageView(image: image, media: media, sendState: message.sendState,
+                         uploadProgress: message.uploadProgress,
+                         localPreview: message.localPreview,
+                         open: { actions.openImage(message, image, $0) },
+                         cancelUpload: message.sendState == nil ? nil : {
+                             Task { await timeline.discard(message.itemID) }
+                         },
+                         isHidden: isMediaHidden,
+                         show: { setMediaHidden(false) },
+                         frame: frame,
+                         reshaped: pictureReshaped)
+    }
+
+    private func captionText(_ caption: String) -> some View {
+        RichMessageText(rendered: rendered(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled)
+    }
+
     @ViewBuilder private var bodyContent: some View {
         switch message.body {
         case .text(let text) where isLargeEmoji:
@@ -4200,19 +4415,16 @@ private struct MessageView: View {
                 .textSelection(.enabled)
         case .image(let image):
             VStack(alignment: .leading, spacing: 4) {
-                ImageMessageView(image: image, media: media, sendState: message.sendState,
-                                 uploadProgress: message.uploadProgress,
-                                 localPreview: message.localPreview,
-                                 open: { actions.openImage(image, $0, hideFromViewer) },
-                                 cancelUpload: message.sendState == nil ? nil : {
-                                     Task { await timeline.discard(message.itemID) }
-                                 },
-                                 isHidden: isMediaHidden,
-                                 show: { setMediaHidden(false) })
+                // Above it in Flow, where it is once more pictures join it in a strip.
+                if layout == .flow, let caption = image.caption { captionText(caption) }
+                picture(image)
+                    .overlay(alignment: .bottomLeading) {
+                        if layout == .flow, hasReactionsOnPicture {
+                            flowPictureReactions(in: image.displaySize(for: image.pixelSize, maxWidth: contentWidth))
+                        }
+                    }
                     .padding(.vertical, 3)
-                if let caption = image.caption {
-                    RichMessageText(rendered: rendered(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled)
-                }
+                if layout != .flow, let caption = image.caption { captionText(caption) }
             }
         case .file(let file):
             VStack(alignment: .leading, spacing: 4) {
@@ -4247,6 +4459,76 @@ private struct MessageView: View {
             Text(text)
                 .foregroundStyle(.secondary)
         }
+    }
+}
+
+/// The sender, in a narrow column (the IRC layout's and Flow's). A name someone else here goes by
+/// too comes with the sender's Matrix ID (ShownName.person): here on a line of its own under the
+/// name, shortened in the middle if it must be, so that both what tells two people on one server
+/// apart ("@alice", "@alice_") and the server ("…:example.org", "…:evil.org") stay in view.
+/// Cut short on one line, one or the other would go.
+struct SenderColumnName: View {
+    let message: MessageRow
+    let roomID: String
+    let alignment: HorizontalAlignment
+    /// A colon right after the name, as the Flow layout has it.
+    var hasColon = false
+
+    var body: some View {
+        let idSuffix = " (\(message.sender))"
+        if message.senderName.hasSuffix(idSuffix) {
+            VStack(alignment: alignment, spacing: 0) {
+                name(message.senderName.dropLast(idSuffix.count))
+                Text(message.sender)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        } else {
+            name(message.senderName[...])
+        }
+    }
+
+    private func name(_ name: Substring) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text(name)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            // By itself, so a name too long for its column loses its own end, not the colon.
+            if hasColon { Text(verbatim: ":").fixedSize().accessibilityHidden(true) }
+        }
+        .fontWeight(.semibold)
+        .foregroundStyle(NameColors.shared.color(for: message.sender, inRoom: roomID))
+    }
+}
+
+/// Behind what sits on a picture (its reactions, a thread's count), to read on any picture.
+private struct OnPicture: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 7)
+            // As tall as the reactions there.
+            .frame(height: 20)
+            .background(.background.opacity(0.92), in: Capsule())
+            .overlay { Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5) }
+            .contentShape(Capsule())
+    }
+}
+
+/// How far a line of the Flow layout goes on from where a message on it starts, for the message's
+/// hover actions to stay within it (`FlowActionsLayout`).
+private struct RoomFromHere: ViewModifier {
+    @Binding var room: CGFloat
+    /// The words' column, which the line's end is that of.
+    let width: CGFloat
+    @Environment(\.ircNameWidth) private var nameWidth
+
+    func body(content: Content) -> some View {
+        let start = ConversationTableController.margin + FlowColumns.leading + nameWidth + FlowColumns.gap
+        content.onGeometryChange(for: CGFloat.self, of: { proxy in
+            max(1, start + (width.isFinite ? width : 600) - proxy.frame(in: .named(ConversationCell.space)).minX)
+        }) { room = $0 }
     }
 }
 
@@ -4481,13 +4763,25 @@ private struct MentionSuggestions: View {
 /// colour, filled and outlined, so they stand apart from other people's at a glance. Clicking
 /// adds or takes back your own.
 private struct ReactionChipView: View {
+    enum Style {
+        case standard
+        /// The Flow layout's, beside a message's words: the emoji as large, the chip closer around
+        /// it, to stay within the line.
+        case small
+        /// The same, on a picture.
+        case onPicture
+    }
+
     let reaction: MessageRow.ReactionChip
     /// Who reacted, "You" first if you did.
     let names: [String]
     /// The custom emoji it is, where it's one to write with here: its name.
     var emoticon: Emoticon?
+    var style = Style.standard
     let toggle: () -> Void
     @State private var isHovering = false
+
+    private var isSmall: Bool { style != .standard }
 
     /// A custom emoji: its picture's address is the key.
     private var isCustom: Bool { reaction.key.hasPrefix("mxc://") }
@@ -4500,22 +4794,23 @@ private struct ReactionChipView: View {
 
     var body: some View {
         Button(action: toggle) {
-            HStack(spacing: 4) {
+            HStack(spacing: isSmall ? 3 : 4) {
                 if isCustom {
-                    EmoticonImage(url: reaction.key, size: 18)
+                    EmoticonImage(url: reaction.key, size: isSmall ? 16 : 18)
                 } else {
                     Text(reaction.key)
                         .font(.system(size: 14))
                 }
                 Text("\(reaction.count)")
-                    .font(.system(size: 12, weight: reaction.isOwn ? .bold : .medium))
+                    .font(.system(size: isSmall ? 11.5 : 12, weight: reaction.isOwn ? .bold : .medium))
                     .monospacedDigit()
                     .foregroundStyle(reaction.isOwn ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
             }
-            .padding(.leading, 7)
-            .padding(.trailing, 8)
-            .frame(height: 24)
+            .padding(.leading, isSmall ? 6 : 7)
+            .padding(.trailing, isSmall ? 7 : 8)
+            .frame(height: isSmall ? 20 : 24)
             .background(fill, in: Capsule())
+            .background { if style == .onPicture { Capsule().fill(.background.opacity(0.92)) } }
             .overlay {
                 Capsule().strokeBorder(stroke, lineWidth: reaction.isOwn ? 1.2 : 0.5)
             }
@@ -4645,13 +4940,14 @@ struct ActionButton<Label: View>: View {
 
 /// What sits at the right of a message: who has read up to it (group rooms), or how far your
 /// own message has got (one grey tick while sending, two grey when sent, two coloured when read).
-private struct ReceiptView: View {
+struct ReceiptView: View {
     static let gutter: CGFloat = 64
-    private static let maxAvatars = 3
 
     let message: MessageRow
     let media: MediaLoader
     let space: Namespace.ID
+    /// The most faces shown, the rest counted.
+    var mostAvatars = 3
     @State private var showsReaders = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -4669,8 +4965,8 @@ private struct ReceiptView: View {
                 showsReaders = true
             } label: {
                 HStack(spacing: 3) {
-                    if message.readers.count > Self.maxAvatars {
-                        Text("+\(message.readers.count - Self.maxAvatars)")
+                    if message.readers.count > mostAvatars {
+                        Text("+\(message.readers.count - mostAvatars)")
                             .font(.system(size: 10, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
@@ -4678,7 +4974,7 @@ private struct ReceiptView: View {
                             .transition(.fade)
                     }
                     HStack(spacing: -4) {
-                        ForEach(message.readers.prefix(Self.maxAvatars).reversed()) { reader in
+                        ForEach(message.readers.prefix(mostAvatars).reversed()) { reader in
                             AvatarView(media: media, url: reader.avatarURL, name: reader.name, seed: reader.id, size: 16)
                                 .overlay { Circle().strokeBorder(.background, lineWidth: 1.5) }
                                 .matchedGeometryEffect(id: reader.id, in: space, isSource: true)
@@ -4711,7 +5007,7 @@ private struct ReceiptsLayer: View {
     var body: some View {
         PlacedLayout {
             ForEach(layout.placed) { receipt in
-                ReceiptView(message: receipt.message, media: media, space: space)
+                ReceiptView(message: receipt.message, media: media, space: space, mostAvatars: receipt.mostAvatars)
                     .fixedSize()
                     .layoutValue(key: PlacedFrame.self, value: receipt.frame)
             }
@@ -4742,13 +5038,6 @@ private struct ReceiptsLayer: View {
 @MainActor
 private final class ReadCheck {
     var isPending = false
-}
-
-/// The layout a message's row was last drawn in (`MessageView.drawnLayout`): noted as it's drawn,
-/// not watched, so noting it draws nothing again. Written as the row is drawn and read in its
-/// layout, both on the main thread.
-private final class DrawnLayout: @unchecked Sendable {
-    var layout: MessageLayout?
 }
 
 /// Notes when the user last scrolled (wheel or trackpad, the scroller, paging keys), to
@@ -4851,7 +5140,7 @@ private final class ScrollInputTracker {
     }
 }
 
-/// The edge between the IRC layout's names and messages, all the way down the conversation:
+/// The edge between the IRC and Flow layouts' names and messages, all the way down the conversation:
 /// dragged, it makes the names' column wider or narrower (this room's, remembered for it);
 /// double-clicked, it fits the column to the longest name. A line marks it while the pointer is
 /// on it, with the resizing pointer.
@@ -5093,8 +5382,16 @@ private struct ReadersList: View {
             ForEach(readers) { reader in
                 HStack(spacing: 8) {
                     AvatarView(media: media, url: reader.avatarURL, name: reader.name, seed: reader.id, size: 22)
-                    Text(reader.name)
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(reader.name)
+                            .lineLimit(1)
+                        if let upTo = reader.upTo {
+                            Text("Up to \(upTo)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
                     Spacer(minLength: 16)
                     if let date = reader.date {
                         Text(date.roomListLabel)

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Under the newest message while others are writing: three dots where a sender's avatar would
-/// be (or their name, in the IRC layout), and who it is where the text would be.
+/// be (or their name, in the IRC layout and Flow), and who it is where the text would be.
 struct TypingRow: View {
     let typists: [Typist]
     /// A direct chat between two: in the bubble layout, the bubble alone says who.
@@ -11,11 +11,14 @@ struct TypingRow: View {
     @State private var isShown = false
 
     var body: some View {
-        HStack(alignment: .center, spacing: layout == .irc ? 8 : 10) {
+        HStack(alignment: .center, spacing: layout.hasNameColumn ? 8 : 10) {
             switch layout {
             case .irc:
                 // The time column, then the names'.
                 Color.clear.frame(width: IRCNameColumn.leading - 8, height: 1)
+                TypingDots().frame(width: nameWidth, alignment: .trailing)
+            case .flow:
+                Color.clear.frame(width: FlowColumns.leading - 8, height: 1)
                 TypingDots().frame(width: nameWidth, alignment: .trailing)
             case .bubbles:
                 // Where the next bubble will be: an incoming one, its dots for text.

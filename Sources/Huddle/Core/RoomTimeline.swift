@@ -72,6 +72,9 @@ struct MessageRow: Equatable {
         var name: String
         var avatarURL: String?
         var date: Date?
+        /// In the Flow layout, where a line's messages share their receipts: the message they've
+        /// read up to, when it isn't the line's last.
+        var upTo: String?
     }
 
     struct ReactionChip: Equatable, Identifiable {

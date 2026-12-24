@@ -1,0 +1,797 @@
+import SwiftUI
+
+/// The Flow layout's columns: the time, the sender's name, what they wrote, and who has read it,
+/// at the right edge.
+@MainActor
+enum FlowColumns {
+    static let gap: CGFloat = 8
+    /// Room for the read receipts: two faces and how many more.
+    static let receipts: CGFloat = 50
+    static let mostAvatars = 2
+    /// How far a message's highlight reaches past its words, either side.
+    static let inset: CGFloat = 6
+    /// Above and below a line, and above one where someone starts to talk: as close as the IRC
+    /// layout's rows there, and a little closer where the same person goes on.
+    static let lineSpacing: CGFloat = 1
+    static let turnSpacing: CGFloat = 2
+
+    private static let timeFont = NSFont.monospacedDigitSystemFont(
+        ofSize: NSFont.preferredFont(forTextStyle: .caption1).pointSize, weight: .regular)
+    /// The middle of the time's digits, above the line they stand on.
+    static let middleOfTime: CGFloat = timeFont.capHeight / 2
+
+    /// As wide as a time gets, as this Mac writes them ("23:59", "12:59 PM").
+    static let time: CGFloat = {
+        let day = Calendar.current.startOfDay(for: .now)
+        let widths = [10, 12, 22].map { hour in
+            let time = day.addingTimeInterval(Double(hour) * 3600 + 3540).formatted(date: .omitted, time: .shortened)
+            return (time as NSString).size(withAttributes: [.font: timeFont]).width
+        }
+        return ceil(widths.max() ?? 48) + 2
+    }()
+    /// Where the names start: after the time.
+    static let leading: CGFloat = time + gap
+
+    /// What's left for what they wrote, in a conversation this wide.
+    static func words(in timelineWidth: CGFloat, names nameWidth: CGFloat) -> CGFloat {
+        let margins = 2 * ConversationTableController.margin
+        return max(120, timelineWidth - margins - leading - nameWidth - gap - gap - receipts)
+    }
+}
+
+/// Which part of a message a view of it in the Flow layout draws.
+enum FlowPiece: Equatable {
+    /// All of it: on a line with others, or by itself; with who it's from before it, for an answer
+    /// on someone else's line.
+    case whole(isShared: Bool, isAnswer: Bool = false)
+    /// What was said with the first picture of a strip, above the strip.
+    case caption
+    /// A picture in a strip, this large; with the hover actions, unless its caption has them.
+    case picture(CGSize, hasActions: Bool)
+}
+
+/// A line of the Flow layout: the time, and who it's from, where they start to talk; one message,
+/// or a few short ones side by side, with others' quick answers, or a strip of pictures. The time
+/// is the first message's, or that of the one the pointer is on.
+struct FlowLineView: View, Equatable {
+    /// As `TimelineRowView` has it: the closures always do the same.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.line == rhs.line && lhs.highlightedRow == rhs.highlightedRow && lhs.editingRow == rhs.editingRow
+            && lhs.searchingFor == rhs.searchingFor && lhs.receipts == rhs.receipts
+            && lhs.timeline === rhs.timeline && lhs.media === rhs.media
+            && (lhs.actions.openThread == nil) == (rhs.actions.openThread == nil)
+    }
+
+    let line: FlowLine
+    let timeline: RoomTimeline
+    let media: MediaLoader
+    let actions: MessageActions
+    /// The message lit up after a jump to it, if it's on this line.
+    let highlightedRow: String?
+    /// The message being edited, if it's on this line.
+    let editingRow: String?
+    let searchingFor: String?
+    let receipts: Namespace.ID
+
+    @Environment(\.messageHover) private var hover
+    @Environment(\.messageOpenings) private var openings
+    @Environment(\.ircNameWidth) private var nameWidth
+    @Environment(\.timelineWidth) private var timelineWidth
+    @Environment(\.flowPlaces) private var places
+    @Environment(\.receiptPlacement) private var receiptPlacement
+    /// Counts the pictures found to be of another shape than their sender said.
+    @State private var reshaped = 0
+
+    var body: some View {
+        if line.kind == .notices {
+            FlowNotices(line: line, opened: openings.row(line.id), leading: FlowColumns.leading + nameWidth + FlowColumns.gap)
+        } else {
+            messages
+        }
+    }
+
+    // MARK: Messages
+
+    private var messages: some View {
+        let _ = receiptPlacement?.layout = .flow
+        let pointedAt = line.rows.first { hover.row($0.id).isActive }
+        return HStack(alignment: .firstTextBaseline, spacing: 0) {
+            if line.kind == .shared {
+                // Its times are its messages', each line of them its own (`words`).
+                Color.clear.frame(width: FlowColumns.leading, height: 1)
+            } else {
+                FlowTime(date: (pointedAt ?? line.rows[0]).messageDate)
+                    .frame(width: FlowColumns.time, height: FlowTime.height)
+                    .alignmentGuide(.firstTextBaseline) { _ in FlowTime.baseline }
+                    .padding(.trailing, FlowColumns.gap)
+            }
+            if line.startsTurn, let first = line.messages.first {
+                sender(first)
+            } else {
+                Color.clear.frame(width: nameWidth, height: 1)
+            }
+            words(pointedAt: pointedAt?.id)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // The highlights reach a little past the words, which start in line with the rest.
+                .padding(.leading, FlowColumns.gap - FlowColumns.inset)
+            // Level with the time, by their middles, however tall the line; and without a say in
+            // how tall it is.
+            Color.clear.frame(width: FlowColumns.gap + FlowColumns.receipts, height: 0)
+                .overlay(alignment: .trailing) { receiptMarks.fixedSize() }
+                .alignmentGuide(.firstTextBaseline) { _ in FlowColumns.middleOfTime }
+        }
+        .padding(.top, FlowColumns.lineSpacing + (line.standsApart ? FlowColumns.turnSpacing : 0))
+        .padding(.bottom, FlowColumns.lineSpacing)
+    }
+
+    private func sender(_ message: MessageRow) -> some View {
+        PersonCardButton(userID: message.sender, timeline: timeline, media: media, avatarURL: message.senderAvatarURL) {
+            SenderColumnName(message: message, roomID: timeline.roomID, alignment: .trailing, hasColon: true)
+        }
+        .help(message.sender)
+        .frame(width: nameWidth, alignment: .trailing)
+    }
+
+    // MARK: What they wrote
+
+    @ViewBuilder private func words(pointedAt: String?) -> some View {
+        if line.kind == .pictures {
+            strip(pointedAt: pointedAt)
+        } else {
+            let _ = places?.expect(line.rows.map { .init(id: $0.id, member: $0.id) }, of: line.id)
+            let answers = line.answers
+            let hasTimes = line.kind == .shared
+            SharedLineLayout(times: hasTimes ? .init(lead: FlowColumns.leading + nameWidth + FlowColumns.gap - FlowColumns.inset,
+                                                     width: FlowColumns.time,
+                                                     pointedAt: line.rows.firstIndex { $0.id == pointedAt }) : nil) {
+                ForEach(line.rows) { row in
+                    if row.id != line.id {
+                        FlowDivider(isBeforeAnswer: answers.contains(row.id))
+                    }
+                    if hasTimes {
+                        FlowTime(date: row.messageDate)
+                    }
+                    piece(row, .whole(isShared: line.kind == .shared, isAnswer: answers.contains(row.id)))
+                        .zIndex(row.id == pointedAt ? 1 : 0)
+                }
+            }
+            .modifier(TopBaseline(isOn: !startsWithWords))
+        }
+    }
+
+    @ViewBuilder private func piece(_ row: TimelineRow, _ piece: FlowPiece, id: String? = nil) -> some View {
+        // Always a message: a line of notices has no pieces.
+        if let message = row.message {
+            MessageView(rowID: row.id, message: message, timeline: timeline, media: media, actions: actions,
+                        isHighlighted: row.id == highlightedRow, isBeingEdited: row.id == editingRow,
+                        searchingFor: searchingFor, receipts: receipts, piece: piece,
+                        pictureReshaped: { reshaped += 1 })
+                .modifier(FlowPieceFrame(places: places, id: id ?? row.id))
+        }
+    }
+
+    /// Whether the line starts with words for the name and the time to sit level with, rather
+    /// than a picture, a file or a block of code: they're level with its top then.
+    private var startsWithWords: Bool {
+        guard let message = line.messages.first else { return true }
+        if message.replyTo != nil { return true }
+        return switch message.body {
+        case .text: message.html.map { !$0.hasPrefix("<pre") && !$0.hasPrefix("<table") } ?? true
+        case .emote, .redacted, .undecryptable, .unsupported: true
+        case .image(let image): image.caption != nil
+        case .audio, .file, .attachment: false
+        }
+    }
+
+    // MARK: Pictures
+
+    private func strip(pointedAt: String?) -> some View {
+        let opened = openings.row(line.id)
+        let width = FlowColumns.words(in: timelineWidth > 0 ? timelineWidth : 700, names: nameWidth)
+        // Read here, so that a picture found to be of another shape has the strip laid out again.
+        let _ = reshaped
+        let strip = PictureStrip(line.messages.map(Self.pictureSize), width: width, showsAll: opened.showsAllPictures)
+        let shown = Array(zip(line.rows, strip.frames).enumerated())
+        let hasCaption = line.messages.first.map(Self.hasCaption) ?? false
+        let _ = places?.expect((hasCaption ? [.init(id: Self.captionID, member: line.id)] : [])
+            + shown.map { index, item in
+                .init(id: item.0.id, member: strip.more > 0 && index == shown.count - 1 ? nil : item.0.id)
+            }, of: line.id)
+        return VStack(alignment: .leading, spacing: 2) {
+            if hasCaption {
+                piece(line.rows[0], .caption, id: Self.captionID)
+                    .zIndex(1)
+            }
+            FramesLayout(frames: strip.frames, size: strip.size) {
+                ForEach(shown, id: \.element.0.id) { index, item in
+                    let (row, frame) = item
+                    if strip.more > 0, index == shown.count - 1 {
+                        MorePicturesTile(message: row.message, count: strip.more, size: frame.size, media: media,
+                                         isHidden: row.eventID.map(timeline.hiddenMedia.contains) ?? false) {
+                            opened.showsAllPictures = true
+                        }
+                        .modifier(FlowPieceFrame(places: places, id: row.id))
+                    } else {
+                        piece(row, .picture(frame.size, hasActions: !(hasCaption && index == 0)))
+                            .zIndex(row.id == pointedAt ? 1 : 0)
+                    }
+                }
+            }
+            .padding(.leading, FlowColumns.inset)
+            .padding(.vertical, 2)
+        }
+        .modifier(TopBaseline(isOn: !hasCaption))
+        // Gone to, a picture past those showing is shown, with the rest.
+        .onChange(of: highlightedRow, initial: true) { _, wanted in
+            guard let wanted, strip.more > 0, !shown.dropLast().contains(where: { $0.element.0.id == wanted }) else { return }
+            opened.showsAllPictures = true
+        }
+    }
+
+    private static let captionID = "caption"
+
+    /// Whether something was said with a picture: a caption, or that it's a reply.
+    private static func hasCaption(_ message: MessageRow) -> Bool {
+        guard case .image(let image) = message.body else { return false }
+        return image.caption != nil || message.replyTo != nil
+    }
+
+    /// A picture's size as it would be by itself, in the shape it's known to have.
+    private static func pictureSize(_ message: MessageRow) -> CGSize {
+        guard case .image(let image) = message.body else { return .zero }
+        return image.displaySize(for: ImageShapes.corrected(for: image) ?? image.pixelSize)
+    }
+
+    // MARK: Receipts
+
+    /// The line's read receipts, or its last message's ticks, as `MessageView.receiptMarks` has a
+    /// message's: laid out here, drawn by the table.
+    @ViewBuilder private var receiptMarks: some View {
+        if let message = line.receiptMessage {
+            if let receiptPlacement {
+                ReceiptView(message: message, media: media, space: receipts, mostAvatars: FlowColumns.mostAvatars)
+                    .mask { Color.clear }
+                    .allowsHitTesting(false)
+                    .onGeometryChange(for: CGRect.self, of: { [id = line.id] proxy in
+                        let frame = proxy.frame(in: .named(ConversationCell.space))
+                        if receiptPlacement.layout == .flow { receiptPlacement.note(id, frame) }
+                        return frame
+                    }) { _ in }
+            } else {
+                ReceiptView(message: message, media: media, space: receipts, mostAvatars: FlowColumns.mostAvatars)
+            }
+        }
+    }
+
+    // MARK: Before it's drawn
+
+    /// A guess at a line's height, for the table (`TimelineView.estimatedHeight`).
+    static func estimatedHeight(of line: FlowLine, width: CGFloat) -> CGFloat {
+        let words = FlowColumns.words(in: width, names: IRCNameColumn.defaultWidth)
+        let above = 2 * FlowColumns.lineSpacing + (line.standsApart ? FlowColumns.turnSpacing : 0)
+        func textHeight(_ text: String) -> CGFloat { 2 + max(1, ceil(CGFloat(text.count) * 6.8 / words)) * 16 }
+        switch line.kind {
+        case .notices:
+            return above + 14
+        case .shared:
+            var lines: CGFloat = 1, x: CGFloat = 0
+            let answers = line.answers
+            for (row, message) in zip(line.rows, line.messages) {
+                var length = 20
+                if case .text(let text) = message.body { length = text.count }
+                if answers.contains(row.id) { length += message.senderName.count + 3 }
+                let width = CGFloat(length) * 6.8 + 21
+                if x > 0, x + width > words { lines += 1; x = 0 }
+                x += width
+            }
+            return above + lines * 18
+        case .pictures:
+            let caption = line.messages.first.map(hasCaption) ?? false
+            return above + 4 + PictureStrip(line.messages.map(pictureSize), width: words).size.height + (caption ? 20 : 0)
+        case .single:
+            guard let message = line.messages.first else { return above + 18 }
+            var height = above
+            switch message.body {
+            case .text(let text), .emote(let text): height += textHeight(text)
+            case .image(let image):
+                height += pictureSize(message).height + 8 + (image.caption.map { textHeight($0) + 3 } ?? 0)
+            case .audio: height += 52
+            case .file: height += 58
+            default: height += 24
+            }
+            if message.replyTo != nil { height += 40 }
+            if message.thread != nil { height += 30 }
+            return height
+        }
+    }
+}
+
+/// The last picture showing of a long burst, dimmed, and how many are behind it, itself among
+/// them; clicked, they all show.
+private struct MorePicturesTile: View {
+    let message: MessageRow?
+    let count: Int
+    let size: CGSize
+    let media: MediaLoader
+    let isHidden: Bool
+    let showAll: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: showAll) {
+            ZStack {
+                if case .image(let image)? = message?.body {
+                    ImageMessageView(image: image, media: media, sendState: nil, localPreview: message?.localPreview,
+                                     open: { _ in }, isHidden: isHidden, frame: size)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                Color.black.opacity(isHovering ? 0.4 : 0.52)
+                Text("+\(count)")
+                    .font(.system(size: size.width < 60 ? 15 : 20, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+            }
+            .frame(width: size.width, height: size.height)
+            .clipShape(RoundedRectangle(cornerRadius: min(10, min(size.width, size.height) * 0.18), style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHoverInFrontWindow { isHovering = $0 }
+        .help("Show \(count) more pictures")
+        .accessibilityLabel("Show \(count) more pictures")
+    }
+}
+
+// MARK: - What happened
+
+/// What happened in the room, small and gray where the messages are, several on a line; past a
+/// few, the newest, and how many came before, which show when clicked.
+private struct FlowNotices: View {
+    let line: FlowLine
+    let opened: MessageOpenings.Row
+    let leading: CGFloat
+    /// The most that show at first, and how many of the newest do when there are more.
+    private static let most = 3
+    private static let shown = 2
+
+    var body: some View {
+        let folds = line.rows.count > Self.most && !opened.showsAllNotices
+        let rows = folds ? Array(line.rows.suffix(Self.shown)) : line.rows
+        SharedLineLayout(times: .init(lead: leading - FlowColumns.inset, width: FlowColumns.time)) {
+            if folds {
+                // As the first of those shown: these came before it.
+                FlowTime(date: rows.first?.noticeDate)
+                Button { opened.showsAllNotices = true } label: {
+                    Text("\(line.rows.count - Self.shown) earlier")
+                        .underline()
+                }
+                .buttonStyle(.plain)
+                .linkPointer()
+                .help("Show them all")
+                .modifier(NoticePiece())
+            }
+            ForEach(rows) { row in
+                if folds || row.id != rows.first?.id {
+                    FlowDivider()
+                }
+                FlowTime(date: row.noticeDate)
+                if case .notice(let text) = row.kind {
+                    Text(text).modifier(NoticePiece())
+                }
+            }
+        }
+        .padding(.leading, leading - FlowColumns.inset)
+        .padding(.top, FlowColumns.lineSpacing + (line.standsApart ? FlowColumns.turnSpacing : 0))
+        .padding(.bottom, FlowColumns.lineSpacing)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private struct NoticePiece: ViewModifier {
+        func body(content: Content) -> some View {
+            content
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, FlowColumns.inset)
+                .padding(.vertical, 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// Between two messages on one line: a dot, level with the middle of the words, where the same
+/// person goes on; only space, and more of it, before someone else's answer, which starts with
+/// their name. Given no height where a new line starts, it draws nothing.
+struct FlowDivider: View {
+    var isBeforeAnswer = false
+    static let width: CGFloat = 3
+
+    var body: some View {
+        Dot()
+            .fill(Color.primary.opacity(isBeforeAnswer ? 0 : 0.35))
+            .accessibilityHidden(true)
+            .layoutValue(key: Space.self, value: isBeforeAnswer ? 16 : Space.defaultValue)
+    }
+
+    /// The space between the two, the dot's own included; the messages' insets come on top.
+    struct Space: LayoutValueKey {
+        static let defaultValue: CGFloat = 9
+    }
+
+    private struct Dot: Shape {
+        func path(in rect: CGRect) -> Path {
+            guard rect.height >= FlowDivider.width else { return Path() }
+            let radius = FlowDivider.width / 2
+            return Path(ellipseIn: CGRect(x: rect.midX - radius, y: rect.midY - radius, width: 2 * radius, height: 2 * radius))
+        }
+    }
+}
+
+/// When a message was sent, or what a notice says happened, in the column of times. Given no
+/// room, it draws nothing.
+struct FlowTime: View {
+    var date: Date?
+    /// The time as written, where there's no date (the preview in Settings).
+    var written: String?
+    static let height: CGFloat = 14
+    /// Where the digits stand, from its top.
+    static let baseline: CGFloat = 11
+
+    var body: some View {
+        Color.clear
+            .overlay(alignment: .bottomTrailing) {
+                Text(written ?? date?.formatted(date: .omitted, time: .shortened) ?? "")
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+                    .fixedSize()
+                    .alignmentGuide(.bottom) { $0[.firstTextBaseline] + Self.height - Self.baseline }
+            }
+            .clipped()
+            .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Laying lines out
+
+/// Messages one after another, as words are, each whole: one that doesn't fit what's left of a
+/// line starts the next. Given for each: a divider from the one before it (not for the first),
+/// which only shows between two on one line; its time, where there are `times`; and the message.
+/// A line's last message is given what's left of it, so that all of the line is some message's.
+struct SharedLineLayout: Layout {
+    /// The column of times, before the messages: on each line its first message's, or that of the
+    /// one pointed at.
+    struct Times {
+        /// How far before the messages it starts.
+        var lead: CGFloat
+        var width: CGFloat
+        /// The message pointed at, by its place among them.
+        var pointedAt: Int?
+    }
+
+    var times: Times?
+
+    struct Row: Equatable {
+        var members: [Int] = []
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var height: CGFloat { ascent + descent }
+    }
+
+    struct Member: Equatable {
+        var width: CGFloat
+        var height: CGFloat
+        var baseline: CGFloat
+        /// Before it, where it's not the first on its line.
+        var space = FlowDivider.Space.defaultValue
+    }
+
+    struct Cache {
+        var width: CGFloat?
+        var members: [Member] = []
+        var rows: [Row] = []
+    }
+
+    /// How many views each message comes with, itself among them, and where the message is.
+    private var views: Int { times == nil ? 2 : 3 }
+    private func message(_ index: Int) -> Int { views * index + views - 2 }
+
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+    func updateCache(_ cache: inout Cache, subviews: Subviews) { cache = Cache() }
+
+    /// Which messages go on which line, in this width.
+    static func rows(of members: [Member], width: CGFloat) -> [Row] {
+        var rows: [Row] = []
+        var row = Row()
+        var x: CGFloat = 0
+        for (index, member) in members.enumerated() {
+            let gap = row.members.isEmpty ? 0 : member.space
+            if !row.members.isEmpty, x + gap + member.width > width {
+                rows.append(row)
+                row = Row()
+                x = 0
+            } else {
+                x += gap
+            }
+            row.members.append(index)
+            row.ascent = max(row.ascent, member.baseline)
+            row.descent = max(row.descent, member.height - member.baseline)
+            x += member.width
+        }
+        if !row.members.isEmpty { rows.append(row) }
+        return rows
+    }
+
+    private func arrange(_ width: CGFloat, _ subviews: Subviews, _ cache: inout Cache) {
+        guard cache.width != width else { return }
+        cache.width = width
+        cache.members = (0..<(subviews.count + 1) / views).map { index in
+            // As wide as its words, or the whole line, wrapping.
+            let subview = subviews[message(index)]
+            var proposal = ProposedViewSize.unspecified
+            var dimensions = subview.dimensions(in: proposal)
+            if dimensions.width > width {
+                proposal = ProposedViewSize(width: width, height: nil)
+                dimensions = subview.dimensions(in: proposal)
+            }
+            return Member(width: min(width, ceil(dimensions.width)), height: dimensions.height,
+                          baseline: dimensions[VerticalAlignment.firstTextBaseline],
+                          space: index == 0 ? 0 : subviews[views * index - 1][FlowDivider.Space.self])
+        }
+        cache.rows = Self.rows(of: cache.members, width: width)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        arrange(proposal.width ?? .infinity, subviews, &cache)
+        let widest = cache.rows.map { row in
+            row.members.reduce(-cache.members[row.members[0]].space) { $0 + cache.members[$1].space + cache.members[$1].width }
+        }.max() ?? 0
+        let width = proposal.width.map { $0.isFinite ? $0 : widest } ?? widest
+        return CGSize(width: width, height: cache.rows.reduce(0) { $0 + $1.height })
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        arrange(bounds.width, subviews, &cache)
+        var y = bounds.minY
+        for row in cache.rows {
+            var x = bounds.minX
+            let timed = times?.pointedAt.flatMap { row.members.contains($0) ? $0 : nil } ?? row.members.first
+            for index in row.members {
+                let member = cache.members[index]
+                if let times {
+                    subviews[views * index].place(at: CGPoint(x: bounds.minX - times.lead, y: y + row.ascent - FlowTime.baseline),
+                                                  proposal: index == timed ? ProposedViewSize(width: times.width, height: FlowTime.height) : .zero)
+                }
+                if index > 0 {
+                    let divider = subviews[views * index - 1]
+                    if index == row.members.first {
+                        divider.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: FlowDivider.width, height: 0))
+                    } else {
+                        // As tall as the letters it stands between.
+                        divider.place(at: CGPoint(x: x + (member.space - FlowDivider.width) / 2, y: y + row.ascent - 11),
+                                      proposal: ProposedViewSize(width: FlowDivider.width, height: 13))
+                        x += member.space
+                    }
+                }
+                let isLast = index == row.members.last
+                subviews[message(index)].place(at: CGPoint(x: x, y: y + row.ascent - member.baseline),
+                                               proposal: ProposedViewSize(width: isLast ? max(member.width, bounds.maxX - x) : member.width,
+                                                                          height: member.height))
+                x += member.width
+            }
+            y += row.height
+        }
+    }
+
+    /// The first line's, for the name and the time beside it.
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout Cache) -> CGFloat? {
+        guard guide == .firstTextBaseline else { return nil }
+        arrange(bounds.width, subviews, &cache)
+        return cache.rows.first.map { bounds.minY + $0.ascent }
+    }
+}
+
+/// Views each at a frame of its own.
+private struct FramesLayout: Layout {
+    let frames: [CGRect]
+    let size: CGSize
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { size }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (subview, frame) in zip(subviews, frames) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                          proposal: ProposedViewSize(frame.size))
+        }
+    }
+}
+
+/// Words, and their reactions right after them, on the last line; or under them, where there's no
+/// room beside.
+struct WordsAndReactionsLayout: Layout {
+    private static let gap: CGFloat = 7
+    private static let spacing: CGFloat = 3
+    /// How far the reactions, taller than a line of words, reach into the space above and below
+    /// it (`flowBox`'s, `FlowColumns.lineSpacing`), for the line to be only a little taller.
+    private static let overhang: CGFloat = 1
+
+    private struct Placing {
+        var words: ViewDimensions
+        var chips: ViewDimensions?
+        var isBeside = false
+        var wordsY: CGFloat = 0
+        var chipsY: CGFloat = 0
+        var size: CGSize
+    }
+
+    private func placing(_ width: CGFloat?, _ subviews: Subviews) -> Placing? {
+        guard let first = subviews.first else { return nil }
+        let words = first.dimensions(in: ProposedViewSize(width: width, height: nil))
+        guard subviews.count > 1 else {
+            return Placing(words: words, size: CGSize(width: words.width, height: words.height))
+        }
+        let chips = subviews[1].dimensions(in: ProposedViewSize(width: width, height: nil))
+        if words.width + Self.gap + chips.width <= width ?? .infinity {
+            // Level with the last line's letters, which make room above where they must.
+            let above = words[VerticalAlignment.lastTextBaseline] - chips[VerticalAlignment.firstTextBaseline]
+            let wordsY = max(0, -above - Self.overhang)
+            let chipsY = above + wordsY
+            return Placing(words: words, chips: chips, isBeside: true, wordsY: wordsY, chipsY: chipsY,
+                           size: CGSize(width: words.width + Self.gap + chips.width,
+                                        height: max(wordsY + words.height, chipsY + chips.height - Self.overhang)))
+        }
+        return Placing(words: words, chips: chips, chipsY: words.height + Self.spacing,
+                       size: CGSize(width: max(words.width, chips.width),
+                                    height: words.height + Self.spacing + chips.height))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        placing(proposal.width, subviews)?.size ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let placing = placing(proposal.width, subviews) else { return }
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY + placing.wordsY),
+                          proposal: ProposedViewSize(width: placing.words.width, height: placing.words.height))
+        guard let chips = placing.chips else { return }
+        subviews[1].place(at: CGPoint(x: bounds.minX + (placing.isBeside ? placing.words.width + Self.gap : 0),
+                                      y: bounds.minY + placing.chipsY),
+                          proposal: ProposedViewSize(width: chips.width, height: chips.height))
+    }
+
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout ()) -> CGFloat? {
+        guard guide == .firstTextBaseline, let placing = placing(proposal.width, subviews) else { return nil }
+        return bounds.minY + placing.wordsY + placing.words[.firstTextBaseline]
+    }
+}
+
+/// The hover actions right above the message they're for, over its end where it's longer than
+/// they are and else from its start on: up from the message is always on to them, where the
+/// line's edge would have the pointer cross the messages after it. Moved in where they'd run past
+/// the line's end (`room`, from the message's start).
+struct FlowActionsLayout: Layout {
+    let room: CGFloat
+
+    static func x(message: CGFloat, actions: CGFloat, room: CGFloat) -> CGFloat {
+        min(max(0, message - actions), room - actions)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            // Their foot just inside the message's top, so the pointer goes from one to the other.
+            subview.place(at: CGPoint(x: bounds.minX + Self.x(message: bounds.width, actions: size.width, room: room),
+                                      y: bounds.minY + 2 - size.height), proposal: ProposedViewSize(size))
+        }
+    }
+}
+
+/// For a line that starts with something other than words: the name and the time are level with
+/// its top, as if a line of words were there.
+private struct TopBaseline: ViewModifier {
+    let isOn: Bool
+
+    func body(content: Content) -> some View {
+        if isOn {
+            content.alignmentGuide(.firstTextBaseline) { _ in 15 }
+        } else {
+            content
+        }
+    }
+}
+
+// MARK: - Where each message is
+
+/// Where the messages of a line are in its row, for telling which one the pointer is on: one for
+/// each row view of the conversation's table, as `ReceiptPlacement` is, and noted as that is, in layout.
+final class FlowPlaces: @unchecked Sendable {
+    /// A part of the line, and the message it's of; nil for one that's none's (the "+5" tile).
+    struct Piece: Equatable {
+        let id: String
+        let member: String?
+    }
+
+    /// The line the row shows now: one it showed before, on its way out, isn't noted
+    /// (`ReceiptPlacement.item`).
+    var item: String?
+    private var lineID: String?
+    private var pieces: [Piece] = []
+    private var frames: [String: CGRect] = [:]
+    /// Told soon after they move, once the layout is done.
+    var changed: @MainActor () -> Void = {}
+    private var isPending = false
+
+    /// What the line being drawn has on it.
+    func expect(_ pieces: [Piece], of lineID: String) {
+        guard lineID == item else { return }
+        if self.lineID != lineID { frames = [:] }
+        self.lineID = lineID
+        self.pieces = pieces
+    }
+
+    func note(_ id: String, _ frame: CGRect) {
+        guard frames[id] != frame else { return }
+        frames[id] = frame
+        guard !isPending else { return }
+        isPending = true
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                self.isPending = false
+                self.changed()
+            }
+        }
+    }
+
+    /// The message at a point of the row's, once the line has been laid out; nil on the "+5" tile.
+    /// Between messages or beside them, the nearest on the same line, but beside pictures none, as
+    /// a click there is on none. `line.id` until it's known.
+    func member(at point: CGPoint, in line: FlowLine) -> String? {
+        guard lineID == line.id else { return line.id }
+        let placed = pieces.compactMap { piece in frames[piece.id].map { (piece.member, $0) } }
+        guard !placed.isEmpty else { return line.id }
+        return Self.nearest(to: point, among: placed, within: line.kind == .pictures ? PictureStrip.spacing : .infinity)
+    }
+
+    /// - Parameter reach: how far beside a piece still counts as on it.
+    static func nearest(to point: CGPoint, among pieces: [(member: String?, frame: CGRect)],
+                        within reach: CGFloat = .infinity) -> String? {
+        func distance(_ frame: CGRect) -> (CGFloat, CGFloat) {
+            (max(frame.minY - point.y, 0, point.y - frame.maxY), max(frame.minX - point.x, 0, point.x - frame.maxX))
+        }
+        guard let nearest = pieces.min(by: { distance($0.frame) < distance($1.frame) }),
+              distance(nearest.frame).1 <= reach else { return nil }
+        return nearest.member
+    }
+
+    /// Where a message is in the row: all of it, a picture and its caption.
+    func frame(of member: String, in line: FlowLine) -> CGRect? {
+        guard lineID == line.id else { return nil }
+        return pieces.filter { $0.member == member }.compactMap { frames[$0.id] }.reduce(nil) { $0?.union($1) ?? $1 }
+    }
+}
+
+/// Notes where a piece of a line is (`FlowPlaces`), as each layout works it out.
+private struct FlowPieceFrame: ViewModifier {
+    let places: FlowPlaces?
+    let id: String
+
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGRect.self, of: { [places, id] proxy in
+            let frame = proxy.frame(in: .named(ConversationCell.space))
+            places?.note(id, frame)
+            return frame
+        }) { _ in }
+    }
+}
+
+extension EnvironmentValues {
+    /// Set in the conversation's table (`FlowPlaces`).
+    @Entry var flowPlaces: FlowPlaces? = nil
+}

@@ -7,6 +7,8 @@ enum ConversationItem: Equatable, Identifiable {
     /// The spinner above the first row drawn, while there's more history to draw or load.
     case historyEdge
     case row(TimelineRow)
+    /// In the Flow layout, a line of one or more messages, or of what happened in the room.
+    case line(FlowLine)
     /// In a thread, between the root message and its replies.
     case repliesDivider(count: Int)
     /// Reminders come due in the room.
@@ -17,9 +19,28 @@ enum ConversationItem: Equatable, Identifiable {
         switch self {
         case .historyEdge: "conversation-history-edge"
         case .row(let row): row.id
+        case .line(let line): line.id
         case .repliesDivider: "conversation-replies-divider"
         case .reminders: "conversation-due-reminders"
         case .typing: "conversation-typing"
+        }
+    }
+
+    /// The timeline's rows it shows, its own ID first: several on a line of the Flow layout.
+    var rowIDs: [String] {
+        switch self {
+        case .row(let row): [row.id]
+        case .line(let line): line.rows.map(\.id)
+        default: [id]
+        }
+    }
+
+    /// The message whose read receipts it shows, if it's of messages.
+    var receiptMessage: MessageRow? {
+        switch self {
+        case .row(let row): row.message
+        case .line(let line): line.receiptMessage
+        default: nil
         }
     }
 }
@@ -128,6 +149,8 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         let message: MessageRow
         /// Where its receipts go, in the layer.
         let frame: CGRect
+        /// The most faces there's room for.
+        var mostAvatars = 3
     }
 
     /// How far each cell's view reaches up over the row above: the hover bar rides the top edge
@@ -332,8 +355,10 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         fflush(stdout)
     }
 
+    /// Where each of the timeline's rows is, several at one place on a line of the Flow layout.
     private func reindex() {
-        indexes = Dictionary(items.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        indexes = Dictionary(items.enumerated().flatMap { index, item in item.rowIDs.map { ($0, index) } },
+                             uniquingKeysWith: { first, _ in first })
     }
 
     // MARK: Heights
@@ -342,7 +367,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         if let height = heights[item.id] { return height }
         if let earlier = earlierHeights[item.id], earlier.width > 0, width > 0 {
             // Text re-wraps about in proportion; pictures and the rest keep their height.
-            guard case .row(let row) = item, row.isMessage else { return earlier.height }
+            guard item.receiptMessage != nil else { return earlier.height }
             return max(24, (earlier.height * min(2, earlier.width / width)).rounded())
         }
         return estimate(item, width)
@@ -487,8 +512,16 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
                 guard let self, let view, takeReceipts(of: view) else { return }
                 refreshReceipts(force: true)
             }
+            // A message has moved within its line: the pointer may be on another now, and one
+            // gone to is put in its place by where it is, not the whole line.
+            view.flowPlaces.changed = { [weak self, weak view] in
+                guard let self, let view, let id = view.itemID, let index = indexes[id], speaks(for: id, at: index, view) else { return }
+                if let held, indexes[held.id] == index { restore(currentPlace()) }
+                onPointerOrRowsMoved?()
+            }
             view.host.rootView = AnyView(ConversationCell(cell: cell, laidOut: view.laidOut,
-                                                          receiptPlacement: view.receiptPlacement) { [weak self, weak view] id, height in
+                                                          receiptPlacement: view.receiptPlacement,
+                                                          flowPlaces: view.flowPlaces) { [weak self, weak view] id, height in
                 guard let self, let view else { return }
                 rowReported(id, height: height, by: view)
             })
@@ -503,6 +536,8 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         let animation = transaction.disablesAnimations || view.itemID != item.id ? nil : transaction.animation
         withTransaction(Transaction(animation: animation)) {
             view.itemID = item.id
+            view.receiptPlacement.item = item.id
+            view.flowPlaces.item = item.id
             cell.id = item.id
             cell.view = content(item)
             cell.environment = environment
@@ -531,7 +566,13 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         guard y > view.bounds.height - Self.overhang else { return false }
         let row = table.row(for: view)
         guard row >= 0, row + 1 < items.count else { return false }
-        return showsHoverBar(items[row + 1].id)
+        return items[row + 1].rowIDs.contains(where: showsHoverBar)
+    }
+
+    /// Whether a message of the row view's is showing its hover bar.
+    fileprivate func showsHoverBar(in view: ConversationRowView) -> Bool {
+        guard let id = view.itemID, let index = indexes[id] else { return false }
+        return items[index].rowIDs.contains(where: showsHoverBar)
     }
 
     // MARK: The place
@@ -558,8 +599,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
             candidates.append(middle + offset)
         }
         for index in candidates where items.indices.contains(index) {
-            let id = items[index].id
-            guard ids?.contains(id) ?? true else { continue }
+            guard let id = items[index].rowIDs.first(where: { ids?.contains($0) ?? true }) else { continue }
             return (id, table.rect(ofRow: index).minY - visible.minY)
         }
         return nil
@@ -567,8 +607,25 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
 
     /// Where a row is, from the top of the view; nil if it isn't drawn.
     func frame(of id: String) -> CGRect? {
+        rect(of: id)?.offsetBy(dx: 0, dy: -visibleRect.minY)
+    }
+
+    /// Where a message is in the table: its row, or its own part of one it shares, once that has
+    /// been laid out.
+    private func rect(of id: String) -> NSRect? {
         guard let index = indexes[id] else { return nil }
-        return table.rect(ofRow: index).offsetBy(dx: 0, dy: -visibleRect.minY)
+        let row = table.rect(ofRow: index)
+        guard case .line(let line) = items[index], line.rows.count > 1,
+              let view = table.rowView(atRow: index, makeIfNecessary: false) as? ConversationRowView,
+              let frame = view.flowPlaces.frame(of: id, in: line) else { return row }
+        return NSRect(x: row.minX, y: row.minY + frame.minY, width: row.width, height: frame.height)
+    }
+
+    /// Where a row's place in the view is told from: a message gone to, wherever on its line it
+    /// is; else the top of its row, as the row in the middle of the view is told (`middleRow`).
+    private func rect(of id: String, at place: Place) -> NSRect? {
+        if case .top = place { return indexes[id].map { table.rect(ofRow: $0) } }
+        return rect(of: id)
     }
 
     func isFullyVisible(_ id: String) -> Bool {
@@ -598,8 +655,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         case .end:
             scroll(toY: contentHeight + insets.bottom - clip.bounds.height)
         case .row(let id, let place):
-            guard let index = indexes[id] else { return }
-            let rect = table.rect(ofRow: index)
+            guard let rect = rect(of: id, at: place) else { return }
             scroll(toY: rect.minY - top(of: rect, at: place) - insets.top)
         case .none:
             break
@@ -651,8 +707,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         guard indexes[id] != nil else { return }
         held = seconds > 0 ? Held(id: id, place: place, since: Date(), until: Date().addingTimeInterval(seconds)) : nil
         if animated {
-            guard let index = indexes[id] else { return }
-            let rect = table.rect(ofRow: index)
+            guard let rect = rect(of: id, at: place) else { return }
             scroll(toY: rect.minY - top(of: rect, at: place) - insets.top, animated: true)
         } else {
             restore(.row(id, place))
@@ -673,7 +728,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
 
     /// Room at either side of the rows, which is no message's.
     static let margin: CGFloat = 16
-    /// How far across the names' edge reaches in the IRC layout (`NameColumnHandle`): over the rows,
+    /// How far across the names' edge reaches in the IRC and Flow layouts (`NameColumnHandle`): over the rows,
     /// but a message keeps the pointer as it crosses it.
     var nameColumnEdge: ClosedRange<CGFloat>?
 
@@ -706,8 +761,18 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         guard point.x >= Self.margin, point.x < width - Self.margin else { return nil }
         // By its height alone: the table's own width follows a panel's slide, the rows' doesn't.
         let index = table.row(at: NSPoint(x: 1, y: point.y))
-        guard items.indices.contains(index), case .row(let row) = items[index], row.isMessage else { return nil }
-        return row.id
+        guard items.indices.contains(index) else { return nil }
+        switch items[index] {
+        case .row(let row):
+            return row.isMessage ? row.id : nil
+        case .line(let line):
+            guard line.kind != .notices else { return nil }
+            // The one of the line's that the point is on, or nearest.
+            guard let view = table.rowView(atRow: index, makeIfNecessary: false) as? ConversationRowView else { return line.id }
+            return view.flowPlaces.member(at: CGPoint(x: point.x, y: point.y - table.rect(ofRow: index).minY), in: line)
+        default:
+            return nil
+        }
     }
 
     /// Where the pointer is on the table; nil when it's off the conversation, or on something over it.
@@ -765,11 +830,13 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         let rows = table.rows(in: page)
         if rows.length > 0 {
             for index in rows.location..<min(items.count, rows.location + rows.length) {
-                guard case .row(let row) = items[index], let message = row.message,
-                      let frame = receiptFrames[row.id] else { continue }
+                let item = items[index]
+                guard let frame = receiptFrames[item.id], let message = item.receiptMessage else { continue }
                 let rowTop = table.rect(ofRow: index).minY
-                placed.append(PlacedReceipt(id: row.id, message: message,
-                                            frame: frame.offsetBy(dx: 0, dy: rowTop - page.minY)))
+                var receipt = PlacedReceipt(id: item.id, message: message,
+                                            frame: frame.offsetBy(dx: 0, dy: rowTop - page.minY))
+                if case .line = item { receipt.mostAvatars = FlowColumns.mostAvatars }
+                placed.append(receipt)
             }
         }
         if Self.traces {
@@ -836,6 +903,7 @@ struct ConversationCell: View {
     let laidOut: LaidOutSize
     /// Its row's (`ConversationRowView.receiptPlacement`).
     let receiptPlacement: ReceiptPlacement
+    let flowPlaces: FlowPlaces
     let reportHeight: (String, CGFloat) -> Void
 
     var body: some View {
@@ -846,6 +914,7 @@ struct ConversationCell: View {
             // item, so nothing of one item's view (a picker it had open) carries over to the next.
             VStack(spacing: 0) { cell.view }
                 .environment(\.receiptPlacement, receiptPlacement)
+                .environment(\.flowPlaces, flowPlaces)
                 .id(id)
                 .fixedSize(horizontal: false, vertical: true)
                 .coordinateSpace(.named(Self.space))
@@ -918,6 +987,13 @@ final class ReceiptsLayout {
 /// that came after the last layout's with an earlier one's (from a pass at the row's old height),
 /// and nothing came after. Written in layout and read after it, both on the main thread.
 final class ReceiptPlacement: @unchecked Sendable {
+    /// The layout the row was last drawn in: what's laid out in another is of a view on its way
+    /// out, or an earlier pass, and isn't noted. Set as the row is drawn; not watched, so setting
+    /// it draws nothing again.
+    var layout: MessageLayout?
+    /// The item the row shows now. The one it showed before can be laid out once more after it,
+    /// on its way out, and isn't noted either: it would leave the row's own receipts nowhere.
+    var item: String?
     /// The item and where, in the row's own coordinates (`ConversationCell.space`).
     fileprivate(set) var laidOut: (id: String, frame: CGRect)?
     /// Told soon after they move, once the layout is done.
@@ -925,7 +1001,7 @@ final class ReceiptPlacement: @unchecked Sendable {
     private var isPending = false
 
     func note(_ id: String, _ frame: CGRect) {
-        guard laidOut?.id != id || laidOut?.frame != frame else { return }
+        guard id == item, laidOut?.id != id || laidOut?.frame != frame else { return }
         laidOut = (id, frame)
         guard !isPending else { return }
         isPending = true
@@ -987,6 +1063,8 @@ final class ConversationRowView: NSTableRowView {
     let laidOut = LaidOutSize()
     /// Where its hosted view's row laid its read receipts out, for the table to take as this view's.
     let receiptPlacement = ReceiptPlacement()
+    /// Where the messages of a line of the Flow layout are in it.
+    let flowPlaces = FlowPlaces()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1075,7 +1153,7 @@ final class ConversationHostView: NSHostingView<AnyView> {
             if controller.pointBelongsBelow(row, atRowY: local.y - overhang) { return nil }
             return super.hitTest(point)
         }
-        guard let id = row.itemID, controller.showsHoverBar(id) else { return nil }
+        guard controller.showsHoverBar(in: row) else { return nil }
         return super.hitTest(point)
     }
 
