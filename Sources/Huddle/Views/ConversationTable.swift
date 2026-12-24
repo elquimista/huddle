@@ -9,6 +9,8 @@ enum ConversationItem: Equatable, Identifiable {
     case row(TimelineRow)
     /// Pictures sent one after another, side by side.
     case pictures(PictureBurst, in: MessageLayout)
+    /// In the IRC layout, a message or pictures side by side, and yours beside them.
+    case line(IRCLine)
     /// In a thread, between the root message and its replies.
     case repliesDivider(count: Int)
     /// Reminders come due in the room.
@@ -20,17 +22,19 @@ enum ConversationItem: Equatable, Identifiable {
         case .historyEdge: "conversation-history-edge"
         case .row(let row): row.id
         case .pictures(let burst, _): burst.id
+        case .line(let line): line.id
         case .repliesDivider: "conversation-replies-divider"
         case .reminders: "conversation-due-reminders"
         case .typing: "conversation-typing"
         }
     }
 
-    /// The timeline's rows it shows, its own ID first: several where pictures are side by side.
+    /// The timeline's rows it shows, its own ID first: several where messages are side by side.
     var rowIDs: [String] {
         switch self {
         case .row(let row): [row.id]
         case .pictures(let burst, _): burst.rows.map(\.id)
+        case .line(let line): line.rowIDs
         default: [id]
         }
     }
@@ -40,6 +44,7 @@ enum ConversationItem: Equatable, Identifiable {
         switch self {
         case .row(let row): row.message
         case .pictures(let burst, _): burst.receiptMessage
+        case .line(let line): line.receiptMessage
         default: nil
         }
     }
@@ -375,7 +380,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         fflush(stdout)
     }
 
-    /// Where each of the timeline's rows is, several at one place where pictures are side by side.
+    /// Where each of the timeline's rows is, several at one place where messages are side by side.
     private func reindex() {
         indexes = Dictionary(items.enumerated().flatMap { index, item in item.rowIDs.map { ($0, index) } },
                              uniquingKeysWith: { first, _ in first })
@@ -641,9 +646,9 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     private func rect(of id: String) -> NSRect? {
         guard let index = indexes[id] else { return nil }
         let row = table.rect(ofRow: index)
-        guard case .pictures(let burst, _) = items[index],
+        guard items[index].rowIDs.count > 1,
               let view = table.rowView(atRow: index, makeIfNecessary: false) as? ConversationRowView,
-              let frame = view.picturePlaces.frame(of: id, in: burst) else { return row }
+              let frame = view.picturePlaces.frame(of: id, in: items[index].id) else { return row }
         return NSRect(x: row.minX, y: row.minY + frame.minY, width: row.width, height: frame.height)
     }
 
@@ -809,13 +814,18 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         // By its height alone: the table's own width follows a panel's slide, the rows' doesn't.
         let index = table.row(at: NSPoint(x: 1, y: point.y))
         guard items.indices.contains(index) else { return nil }
+        let places = (table.rowView(atRow: index, makeIfNecessary: false) as? ConversationRowView)?.picturePlaces
+        let spot = CGPoint(x: point.x, y: point.y - table.rect(ofRow: index).minY)
         switch items[index] {
         case .row(let row):
             return row.isMessage ? row.id : nil
         case .pictures(let burst, _):
             // The picture that the point is on.
-            guard let view = table.rowView(atRow: index, makeIfNecessary: false) as? ConversationRowView else { return burst.id }
-            return view.picturePlaces.member(at: CGPoint(x: point.x, y: point.y - table.rect(ofRow: index).minY), in: burst)
+            return places.map { $0.member(at: spot, in: burst) } ?? burst.id
+        case .line(let line):
+            if let answer = places?.answer(at: spot, of: line.id) { return answer }
+            guard case .burst(let burst) = line.first else { return line.id }
+            return places.map { $0.member(at: spot, in: burst) } ?? burst.id
         default:
             return nil
         }
@@ -1052,14 +1062,19 @@ final class ReceiptPlacement: @unchecked Sendable {
     /// The item the row shows now. The one it showed before can be laid out once more after it,
     /// on its way out, and isn't noted either: it would leave the row's own receipts nowhere.
     var item: String?
+    /// The message whose receipts are the row's, of those on it (or its first picture): set as they're
+    /// drawn, as the layout is. As yours joins another's row, in the IRC layout, the other's are laid
+    /// out once more on their way out, with nobody's among them.
+    var message: String?
     /// The item and where, in the row's own coordinates (`ConversationCell.space`).
     fileprivate(set) var laidOut: (id: String, frame: CGRect)?
     /// Told soon after they move, once the layout is done.
     fileprivate var changed: @MainActor () -> Void = {}
     private var isPending = false
 
-    func note(_ id: String, _ frame: CGRect) {
-        guard id == item, laidOut?.id != id || laidOut?.frame != frame else { return }
+    func note(_ id: String, _ frame: CGRect, of message: String, in layout: MessageLayout) {
+        guard layout == self.layout, message == self.message, id == item,
+              laidOut?.id != id || laidOut?.frame != frame else { return }
         laidOut = (id, frame)
         guard !isPending else { return }
         isPending = true

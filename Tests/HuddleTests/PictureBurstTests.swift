@@ -244,11 +244,11 @@ final class PictureBurstTests: XCTestCase {
     /// showed before is laid out once more on its way out.
     func testAReusedRowGoesByWhatItShowsNow() {
         let receipts = ReceiptPlacement()
-        receipts.item = "a"
-        receipts.note("a", CGRect(x: 10, y: 0, width: 16, height: 16))
-        receipts.item = "b"
-        receipts.note("b", CGRect(x: 20, y: 0, width: 16, height: 16))
-        receipts.note("a", CGRect(x: 30, y: 0, width: 16, height: 16))
+        (receipts.item, receipts.layout, receipts.message) = ("a", .modern, "a")
+        receipts.note("a", CGRect(x: 10, y: 0, width: 16, height: 16), of: "a", in: .modern)
+        (receipts.item, receipts.message) = ("b", "b")
+        receipts.note("b", CGRect(x: 20, y: 0, width: 16, height: 16), of: "b", in: .modern)
+        receipts.note("a", CGRect(x: 30, y: 0, width: 16, height: 16), of: "a", in: .modern)
         XCTAssertEqual(receipts.laidOut?.id, "b")
         XCTAssertEqual(receipts.laidOut?.frame.minX, 20)
 

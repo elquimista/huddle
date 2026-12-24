@@ -32,7 +32,7 @@ struct TypingRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     // Where the words of a message start.
-                    .padding(.leading, layout == .irc ? IRCRail.gap - 8 : 0)
+                    .padding(.leading, layout == .irc ? IRCColumns.gap - 8 : 0)
             }
             Spacer(minLength: 0)
         }

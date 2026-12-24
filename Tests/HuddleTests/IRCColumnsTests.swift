@@ -5,7 +5,7 @@ import XCTest
 
 /// The IRC layout's rows: what goes beside a message's words, and where.
 @MainActor
-final class IRCRailTests: XCTestCase {
+final class IRCColumnsTests: XCTestCase {
     private typealias Beside = BesideWordsLayout
 
     /// Where each part was laid out, in the row.
@@ -14,10 +14,11 @@ final class IRCRailTests: XCTestCase {
     }
 
     private func laidOut(_ text: String, chips: CGFloat? = nil, extra: CGFloat = 0, quote: CGFloat? = nil,
-                         picture: CGSize? = nil, width: CGFloat) -> (size: CGSize, seen: Seen) {
+                         picture: CGSize? = nil, yours: Bool = false, widest: CGFloat = .infinity,
+                         width: CGFloat) -> (size: CGSize, seen: Seen) {
         let seen = Seen()
         func note(_ key: ReferenceWritableKeyPath<Seen, CGRect>) -> some ViewModifier { Note(seen: seen, key: key) }
-        let host = NSHostingView(rootView: Beside(chipsBeside: picture == nil) {
+        let host = NSHostingView(rootView: Beside(chipsBeside: picture == nil, endsAtRight: yours, widestWords: widest) {
             Group {
                 if let picture { Color.clear.frame(width: picture.width, height: picture.height) } else { Text(text) }
             }
@@ -35,7 +36,7 @@ final class IRCRailTests: XCTestCase {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .frame(width: width, alignment: .leading)
+        .frame(width: width, alignment: yours ? .trailing : .leading)
         .coordinateSpace(.named("row")))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -62,11 +63,47 @@ final class IRCRailTests: XCTestCase {
         XCTAssertGreaterThan(plain.size.height, 0)
         XCTAssertEqual(full.size.height, plain.size.height)
         XCTAssertEqual(full.seen.chips.minX, full.seen.words.maxX + Beside.gap, accuracy: 1)
-        XCTAssertEqual(full.seen.quote.maxX, 600, accuracy: 0.5, "at the right end")
+        XCTAssertEqual(full.seen.quote.minX, full.seen.chips.maxX + Beside.gap, accuracy: 1, "right after them")
         XCTAssertEqual(full.seen.quote.width, 80, accuracy: 0.5)
         // Level with the words, on either side of them.
         XCTAssertEqual(full.seen.chips.midY, full.seen.words.midY, accuracy: 1)
         XCTAssertEqual(full.seen.quote.midY, full.seen.words.midY, accuracy: 1)
+    }
+
+    /// Yours: the same the other way round, from the right end.
+    func testYoursAreMirrored() {
+        let theirs = laidOut("that's my boat!", chips: 60, quote: 80, width: 600).seen
+        let yours = laidOut("that's my boat!", chips: 60, quote: 80, yours: true, width: 600).seen
+        XCTAssertEqual(yours.words.maxX, 600, accuracy: 0.5)
+        for (one, other) in [(theirs.words, yours.words), (theirs.chips, yours.chips), (theirs.quote, yours.quote)] {
+            XCTAssertEqual(other.maxX, 600 - one.minX, accuracy: 1)
+            XCTAssertEqual(other.width, one.width, accuracy: 1)
+            XCTAssertEqual(other.minY, one.minY, accuracy: 0.5)
+        }
+        // A long one keeps to its side, its reactions under it, there too.
+        let long = laidOut(long, chips: 60, yours: true, widest: 360, width: 600).seen
+        XCTAssertEqual(long.words.maxX, 600, accuracy: 0.5)
+        XCTAssertGreaterThan(long.words.minX, 239)
+        XCTAssertEqual(long.chips.maxX, long.words.minX - Beside.gap, accuracy: 1)
+        XCTAssertEqual(IRCColumns.widestWords(in: 800), 480)
+        XCTAssertEqual(IRCColumns.widestWords(in: 400), 330)
+        XCTAssertEqual(IRCColumns.widestWords(in: 200), 200)
+    }
+
+    /// The chips of yours: each row up to the words, the one that adds a reaction before the rest.
+    func testChipsFromTheRight() {
+        let chips: [(width: CGFloat, isExtra: Bool)] = [(40, false), (50, false), (30, true)]
+        let one = ChipRows.places(chips, width: 200)
+        XCTAssertEqual(ChipRows.fromRight(one.places, chips, width: one.size.width).map { $0?.x }, [33, 76, 0])
+        // Without the extra, those there are stay where they were, from the right.
+        let without = ChipRows.places(Array(chips.dropLast()), width: 200)
+        XCTAssertEqual(ChipRows.fromRight(without.places, Array(chips.dropLast()), width: without.size.width).map { $0?.x }, [0, 43])
+        // In two rows, the shorter one up to the words as well.
+        let two = ChipRows.places(chips, width: 95)
+        XCTAssertEqual(ChipRows.fromRight(two.places, chips, width: two.size.width).map { $0?.x }, [0, 43, nil])
+        let narrow = ChipRows.places(chips, width: 60)
+        XCTAssertEqual(narrow.places.map { $0?.y }, [0, 23, nil])
+        XCTAssertEqual(ChipRows.fromRight(narrow.places, chips, width: narrow.size.width).map { $0?.x }, [10, 0, nil])
     }
 
     /// Reactions go under words that fill the line; what's answered stays on the first.
@@ -90,8 +127,9 @@ final class IRCRailTests: XCTestCase {
         XCTAssertGreaterThan(narrow.seen.words.width, 200)
     }
 
-    /// The chip that adds a reaction moves nothing as it comes, even where it has no room.
-    func testAnotherReactionMovesNothing() {
+    /// The room kept for the chip that adds a reaction puts none of the rest elsewhere, where there's
+    /// none to spare.
+    func testRoomForAnotherReaction() {
         for width in [600, 175] as [CGFloat] {
             let without = laidOut("that's my boat!", chips: 60, width: width)
             let with = laidOut("that's my boat!", chips: 60, extra: 33, width: width)
@@ -106,7 +144,7 @@ final class IRCRailTests: XCTestCase {
         let picture = CGSize(width: 300, height: 200)
         let row = laidOut("", chips: 60, quote: 80, picture: picture, width: 600)
         XCTAssertEqual(row.size.height, 200 + Beside.lineGap + 20)
-        XCTAssertEqual(row.seen.quote.maxX, 600, accuracy: 0.5)
+        XCTAssertEqual(row.seen.quote.minX, 300 + Beside.gap, accuracy: 0.5)
         XCTAssertEqual(row.seen.quote.minY, 3)
         XCTAssertEqual(laidOut("", quote: 80, picture: picture, width: 340).seen.words.minY, 18 + Beside.lineGap, "no room beside it")
     }

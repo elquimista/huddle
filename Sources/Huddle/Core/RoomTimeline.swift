@@ -72,8 +72,8 @@ struct MessageRow: Equatable {
         var name: String
         var avatarURL: String?
         var date: Date?
-        /// Where pictures side by side share their receipts: what they've read up to, when it isn't
-        /// the last of them.
+        /// Where messages on one row share their receipts: what they've read up to, when it isn't the
+        /// last of them.
         var upTo: String?
     }
 
@@ -528,7 +528,7 @@ final class RoomTimeline {
          focusedOn focusedEvent: String? = nil) {
         self.room = room
         roomID = room.id()
-        nameColumn = NameColumnFit(start: IRCNameWidths.shared.longestName(in: room.id()))
+        nameColumn = NameColumnFit(start: IRCNameWidths.shared.longestName(in: room.id()), own: room.ownUserId())
         self.threadRoot = threadRoot
         self.isPinnedList = isPinnedList
         self.isMediaList = isMediaList

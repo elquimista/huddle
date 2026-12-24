@@ -79,6 +79,22 @@ final class NameColumnFitTests: XCTestCase {
         XCTAssertLessThan(fit.longest?.width ?? 0, whole.longest?.width ?? 0)
     }
 
+    /// Yours stands at the row's other end, in a column of its own: however long, it doesn't widen
+    /// the others'.
+    func testYoursHasAColumnOfItsOwn() {
+        let own = "@me:example.org"
+        var fit = NameColumnFit(start: .init(person: own, width: 110), own: own)
+        XCTAssertNil(fit.longest)
+        _ = fit.note([row("Bob", from: "bob"), row("Bartholomew F.", from: "me")])
+        XCTAssertEqual(fit.width(), IRCNameColumn.widths.lowerBound)
+        XCTAssertEqual(fit.longest?.person, "@bob:example.org")
+        XCTAssertGreaterThan(fit.ownWidth, 80)
+        _ = fit.note([row("Al", from: "me")])
+        XCTAssertLessThan(fit.ownWidth, 20, "as wide as it is, no more")
+        _ = fit.note([row("Bartholomew Featherstonehaugh", from: "me")])
+        XCTAssertEqual(fit.ownWidth, NameColumnFit.widest)
+    }
+
     /// Whoever goes on isn't named again.
     func testOnlyNamesThatShow() {
         var fit = NameColumnFit()

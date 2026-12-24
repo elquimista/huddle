@@ -46,46 +46,70 @@ struct ModernRow<Content: View>: View {
     }
 }
 
-/// The IRC layout: time, sender, text on one line, with the names in a column so the text lines up,
-/// and between them a bar in the sender's colour (`IRCRail`).
+/// The IRC layout: time, sender, text on one line, with the names in a column so the text lines up
+/// (`IRCColumns`). Yours at the right, the other way round.
 struct IRCRow<Content: View>: View {
     let message: MessageRow
     /// The time shown.
     let date: Date
-    /// Whether someone else goes on after it.
-    let endsRun: Bool
     let timeline: RoomTimeline
     let media: MediaLoader
     var alignment = VerticalAlignment.top
     @ViewBuilder let content: Content
     @Environment(\.ircNameWidth) private var nameWidth
+    @Environment(\.ircOwnNameWidth) private var ownNameWidth
 
     var body: some View {
         // Time and name share a baseline with each other, and sit at the top of the message. The
         // name is set in the body's own size, so against text its baseline matches the first
         // line; against a picture or an audio player, which have no baseline, it marks the top.
-        HStack(alignment: alignment, spacing: IRCRail.gap) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(date.formatted(date: .omitted, time: .shortened))
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 54, alignment: .trailing)
-                SenderButton(message: message, timeline: timeline, media: media) {
-                    SenderColumnName(message: message, roomID: timeline.roomID)
+        HStack(alignment: alignment, spacing: IRCColumns.afterColon) {
+            if message.isOwn {
+                VStack(alignment: .trailing, spacing: 3) { content }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                HStack(alignment: .firstTextBaseline, spacing: IRCColumns.afterTime) {
+                    HStack(alignment: .firstTextBaseline, spacing: 0) {
+                        colon
+                        name.frame(width: ownNameWidth, alignment: .leading)
+                    }
+                    time.frame(width: IRCColumns.time, alignment: .leading)
                 }
-                .frame(width: nameWidth, alignment: .trailing)
-                .help(message.sender)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: IRCColumns.afterTime) {
+                    time.frame(width: IRCColumns.time, alignment: .trailing)
+                    HStack(alignment: .firstTextBaseline, spacing: 0) {
+                        name.frame(width: nameWidth, alignment: .trailing)
+                        colon
+                    }
+                }
+                VStack(alignment: .leading, spacing: 3) { content }
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            // To the row's end, where what a message answers goes.
-            VStack(alignment: .leading, spacing: 3) { content }
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(alignment: .leading) {
-            IRCBar(color: NameColors.shared.color(for: message.sender, inRoom: timeline.roomID),
-                   startsRun: message.showsHeader, endsRun: endsRun)
-                .padding(.leading, IRCRail.edge(names: nameWidth))
+    }
+
+    private var time: some View {
+        Text(date.formatted(date: .omitted, time: .shortened))
+            .font(.caption)
+            .monospacedDigit()
+            .foregroundStyle(.tertiary)
+            .lineLimit(1)
+    }
+
+    private var name: some View {
+        SenderButton(message: message, timeline: timeline, media: media) {
+            SenderColumnName(message: message, roomID: timeline.roomID)
         }
+        .help(message.sender)
+    }
+
+    /// Outside the name, which can be cut short.
+    private var colon: some View {
+        Text(":")
+            .fontWeight(.medium)
+            .foregroundStyle(NameColors.shared.color(for: message.sender, inRoom: timeline.roomID))
+            .frame(width: IRCColumns.colon, alignment: message.isOwn ? .leading : .trailing)
+            .accessibilityHidden(true)
     }
 }
 
@@ -171,6 +195,9 @@ struct MessageRowSpace: ViewModifier {
     let layout: MessageLayout
     /// Whether someone starts to talk there.
     let startsRun: Bool
+    /// Room at its end for read receipts, so they never sit on top of the text
+    /// (`MessageLayoutWidths.gutter`); none where yours is beside it, which has the row's.
+    let gutter: CGFloat
 
     /// Space above: more where a run of one person's messages starts.
     static func top(_ layout: MessageLayout, startsRun: Bool) -> CGFloat {
@@ -185,9 +212,7 @@ struct MessageRowSpace: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            // A gutter on the right for read receipts, so they never sit on top of the text. Bubbles
-            // keep theirs beside each bubble instead, so yours reach the margin as others' do.
-            .padding(.trailing, layout == .bubbles ? 0 : ReceiptView.gutter)
+            .padding(.trailing, gutter)
             .padding(.top, Self.top(layout, startsRun: startsRun))
             .padding(.bottom, Self.bottom(layout))
     }
@@ -195,18 +220,45 @@ struct MessageRowSpace: ViewModifier {
 
 /// How wide messages can be in each layout, in a conversation of some width.
 @MainActor
+/// Puts a row's read receipts level with its last line of text; or its only one, however large the
+/// emoji on it are, by its baseline.
+struct ReceiptsFoot: ViewModifier {
+    let layout: MessageLayout
+
+    func body(content: Content) -> some View {
+        content
+            // Level with the time beside them, in the IRC layout.
+            .padding(.bottom, layout == .irc ? 4 : 3)
+            .alignmentGuide(.lastTextBaseline) { $0[.bottom] - Self.belowBaseline }
+    }
+
+    /// From the baseline of a line of text to its row's end.
+    private static let belowBaseline: CGFloat = MessageRowSpace.bottom(.irc) + ceil(-NSFont.systemFont(ofSize: NSFont.systemFontSize).descender)
+}
+
 enum MessageLayoutWidths {
+    /// The read receipts' room at the right of the rows. Bubbles have theirs beside each bubble
+    /// instead, so yours reach the margin as others' do. In the IRC layout yours end at it, so it's
+    /// no wider than the ticks or the one face there can be in a chat between two.
+    static func gutter(_ layout: MessageLayout, isOneToOne: Bool) -> CGFloat {
+        switch layout {
+        case .modern: ReceiptView.gutter
+        case .bubbles: 0
+        case .irc: isOneToOne ? 24 : ReceiptView.gutter
+        }
+    }
+
     /// What is left for the message itself once the margins, the read-receipt gutter and the
-    /// avatar (or, in the IRC layout, the time and name columns) have taken theirs.
-    static func content(in timelineWidth: CGFloat, layout: MessageLayout, names nameWidth: CGFloat, showsSender: Bool) -> CGFloat {
+    /// avatar (or, in the IRC layout, the time and the name, in a column this wide) have taken theirs.
+    static func content(in timelineWidth: CGFloat, layout: MessageLayout, names nameWidth: CGFloat, showsSender: Bool,
+                        isOneToOne: Bool) -> CGFloat {
         guard timelineWidth > 0 else { return .infinity }
-        // Bubbles keep their read receipts beside them, not in a gutter.
-        let available = timelineWidth - 32 - (layout == .bubbles ? 0 : ReceiptView.gutter)
+        let available = timelineWidth - 32 - gutter(layout, isOneToOne: isOneToOne)
         switch layout {
         case .modern:
             return max(120, available - 32 - 10)
         case .irc:
-            return max(120, available - IRCRail.words(names: nameWidth))
+            return max(120, available - IRCColumns.words(names: nameWidth))
         case .bubbles:
             // A bubble takes at most four fifths of the width, and no more than reads well.
             let avatar = showsSender ? Bubble.avatarSize + Bubble.avatarGap : 0
@@ -217,15 +269,16 @@ enum MessageLayoutWidths {
 
     /// A bubble at its widest, the room for its tail included.
     static func bubble(in timelineWidth: CGFloat, showsSender: Bool) -> CGFloat {
-        content(in: timelineWidth, layout: .bubbles, names: 0, showsSender: showsSender)
+        content(in: timelineWidth, layout: .bubbles, names: 0, showsSender: showsSender, isOneToOne: false)
             + Bubble.tailWidth + Bubble.textInset.leading + Bubble.textInset.trailing
     }
 
     /// A strip of pictures, which fills its full rows: to where the words of a message wrap (in
     /// the modern layout the row's empty end has a gap of its own before it), or a bubble's sides.
-    static func strip(in timelineWidth: CGFloat, layout: MessageLayout, names nameWidth: CGFloat, showsSender: Bool) -> CGFloat {
+    static func strip(in timelineWidth: CGFloat, layout: MessageLayout, names nameWidth: CGFloat, showsSender: Bool,
+                      isOneToOne: Bool) -> CGFloat {
         let timelineWidth = timelineWidth > 0 ? timelineWidth : 700
-        let content = content(in: timelineWidth, layout: layout, names: nameWidth, showsSender: showsSender)
+        let content = content(in: timelineWidth, layout: layout, names: nameWidth, showsSender: showsSender, isOneToOne: isOneToOne)
         return switch layout {
         case .modern: content - ModernRow<EmptyView>.gap
         case .irc: content

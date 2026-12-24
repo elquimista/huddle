@@ -47,7 +47,7 @@ enum MessageLayout: String, CaseIterable, Identifiable {
     case modern
     /// Chat bubbles: yours on the right, others' on the left.
     case bubbles
-    /// One line per message: time, sender, text. No avatars.
+    /// One line per message: time, sender, text. No avatars. Yours the other way round, at the right.
     case irc
 
     static let key = "messageLayout"
@@ -66,7 +66,7 @@ enum MessageLayout: String, CaseIterable, Identifiable {
         switch self {
         case .modern: "Avatars and names above messages"
         case .bubbles: "Your messages on the right"
-        case .irc: "One line per message"
+        case .irc: "One line per message, yours on the right"
         }
     }
 }
@@ -138,6 +138,8 @@ extension EnvironmentValues {
     @Entry var roomListStyle: RoomListStyle = .standard
     /// How wide the IRC layout's column of names is; read once by the timeline, like the layout.
     @Entry var ircNameWidth: CGFloat = IRCNameColumn.defaultWidth
+    /// And your own name's, at the other end of the row.
+    @Entry var ircOwnNameWidth: CGFloat = IRCNameColumn.widths.lowerBound
     /// How wide a message's content (text, pictures, players) can be where it is shown.
     /// Pictures and players shrink to fit it instead of spilling out of a narrow column.
     @Entry var messageContentWidth: CGFloat = .infinity
@@ -160,7 +162,7 @@ enum IRCNameColumn {
     static let defaultWidth: CGFloat = 88
     static let widths: ClosedRange<CGFloat> = 40...260
     /// Where the column starts: after the time.
-    static let leading: CGFloat = 54 + 8
+    static let leading = IRCColumns.time + IRCColumns.afterTime
 
     static func clamped(_ width: CGFloat) -> CGFloat {
         min(max(width.rounded(), widths.lowerBound), widths.upperBound)
@@ -627,9 +629,6 @@ private struct ConversationPreview: View {
         Line(id: 0, sender: "Bob", color: 5, time: "9:41 AM", text: "Shall we ship the build today?"),
         Line(id: 1, sender: "Alice", color: 3, time: "9:42 AM", text: "🎉🙌", isEmoji: true),
     ]
-    /// The IRC layout's column of their names.
-    private let nameWidth: CGFloat = 44
-
     var body: some View {
         messages(in: layout, emojiSize: emojiSize)
         // A row of the Messages box, which frames it: a card of its own would be a box in a box.
@@ -643,11 +642,11 @@ private struct ConversationPreview: View {
 
     private func messages(in layout: MessageLayout, emojiSize: EmojiSize) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(lines) { line in
-                switch layout {
-                case .modern: modernRow(line, emojiSize: emojiSize)
-                case .bubbles: bubbleRow(line, emojiSize: emojiSize)
-                case .irc: ircRow(line, emojiSize: emojiSize)
+            if layout == .irc {
+                ircRow(lines[0], answer: lines[1], emojiSize: emojiSize)
+            } else {
+                ForEach(lines) { line in
+                    if layout == .modern { modernRow(line, emojiSize: emojiSize) } else { bubbleRow(line, emojiSize: emojiSize) }
                 }
             }
         }
@@ -706,27 +705,38 @@ private struct ConversationPreview: View {
         .padding(.top, 8)
     }
 
-    private func ircRow(_ line: Line, emojiSize: EmojiSize) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: IRCRail.gap) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(line.time)
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 54, alignment: .trailing)
-                Text(line.sender)
-                    .fontWeight(.medium)
-                    .foregroundStyle(Decorative.text[line.color])
-                    .frame(width: nameWidth, alignment: .trailing)
+    /// Alice's message stands for yours, beside Bob's, the other way round.
+    private func ircRow(_ line: Line, answer: Line, emojiSize: EmojiSize) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: IRCColumns.afterColon) {
+            HStack(alignment: .firstTextBaseline, spacing: IRCColumns.afterTime) {
+                ircTime(line)
+                ircName(line, "\(line.sender):")
             }
             text(line, emojiSize: emojiSize)
-        }
-        .background(alignment: .leading) {
-            IRCBar(color: Decorative.text[line.color], startsRun: true, endsRun: true)
-                .padding(.leading, IRCRail.edge(names: nameWidth))
+            Spacer(minLength: 8)
+            text(answer, emojiSize: emojiSize)
+            HStack(alignment: .firstTextBaseline, spacing: IRCColumns.afterTime) {
+                ircName(answer, ":\(answer.sender)")
+                ircTime(answer)
+            }
         }
         .padding(.top, MessageRowSpace.top(.irc, startsRun: true))
         .padding(.bottom, MessageRowSpace.bottom(.irc))
+    }
+
+    private func ircTime(_ line: Line) -> some View {
+        Text(line.time)
+            .font(.caption)
+            .monospacedDigit()
+            .foregroundStyle(.tertiary)
+            .fixedSize()
+    }
+
+    private func ircName(_ line: Line, _ name: String) -> some View {
+        Text(name)
+            .fontWeight(.medium)
+            .foregroundStyle(Decorative.text[line.color])
+            .fixedSize()
     }
 }
 

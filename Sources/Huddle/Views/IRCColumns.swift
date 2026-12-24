@@ -1,66 +1,30 @@
 import AppKit
 import SwiftUI
 
-/// The IRC layout's look: times and names on a strip a little darker than the conversation, a bar
-/// in each person's colour at its edge, and what goes with a message (its reactions, its thread,
-/// what it answers) beside its words rather than in rows of its own.
-enum IRCRail {
-    /// From the names to the bars, how wide those are, and from them to the words.
-    static let beforeBar: CGFloat = 7
-    static let bar: CGFloat = 3
-    static let afterBar: CGFloat = 10
-    /// From the names to the words.
-    static let gap = beforeBar + bar + afterBar
+/// The IRC layout's columns: a message's time, its sender's name with a colon, then what it says.
+/// Yours are the same the other way round, from the row's other end.
+enum IRCColumns {
+    static let time: CGFloat = 54
+    /// Between the time and the name.
+    static let afterTime: CGFloat = 8
+    /// The colon at the name, and from it to the words.
+    static let colon: CGFloat = 4
+    static let afterColon: CGFloat = 8
+    /// From the name to the words.
+    static let gap = colon + afterColon
 
-    /// What's left between two people's bars: this much off the end of each.
-    static let barInset: CGFloat = 2
-
-    /// How far into a row the words start.
+    /// How far into a row the words start; or, for yours, how far short of its end they stop, but
+    /// for the read receipts' gutter.
     static func words(names nameWidth: CGFloat) -> CGFloat { IRCNameColumn.leading + nameWidth + gap }
 
-    /// How far into a row the bars start, which is as far as the strip goes.
-    static func edge(names nameWidth: CGFloat) -> CGFloat { IRCNameColumn.leading + nameWidth + beforeBar }
-
-    /// The strip, over whatever the conversation is on.
-    static let strip = Color(nsColor: NSColor(name: nil) { appearance in
-        NSColor.black.withAlphaComponent(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0.16 : 0.045)
-    })
-}
-
-/// The strip under the times and names, all the way down the conversation.
-struct IRCStrip: View {
-    let nameWidth: CGFloat
-
-    var body: some View {
-        IRCRail.strip
-            .frame(width: ConversationTableController.margin + IRCRail.edge(names: nameWidth))
-            .frame(maxHeight: .infinity)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-}
-
-/// A row's stretch of the bar in its sender's colour: unbroken while they go on.
-struct IRCBar: View {
-    let color: Color
-    let startsRun: Bool
-    let endsRun: Bool
-
-    var body: some View {
-        Rectangle()
-            .fill(color)
-            .frame(width: IRCRail.bar)
-            // The row's own space above and below is outside this.
-            .padding(.top, (startsRun ? IRCRail.barInset : 0) - MessageRowSpace.top(.irc, startsRun: startsRun))
-            // Into the next row by the part of a point its row is rounded up by, or a hairline shows.
-            .padding(.bottom, (endsRun ? IRCRail.barInset : -1) - MessageRowSpace.bottom(.irc))
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
+    /// The widest your words get, of the room there is for them: a long message as wide as the
+    /// conversation would start where others' do, and not read as yours.
+    static func widestWords(in room: CGFloat) -> CGFloat { min(room, max(330, (room * 0.6).rounded())) }
 }
 
 /// A message's words with what goes with them on the same line: its chips (reactions, thread)
-/// right after the words, and what it answers at the right end.
+/// right after the words, and what it answers after those. For yours, at the right, all of it the
+/// other way round.
 ///
 /// The chips are level with the last line of the words, and don't make it taller: they reach a
 /// little into the space above and below, so that nothing moves as someone reacts. With no room
@@ -74,14 +38,21 @@ struct BesideWordsLayout: Layout {
         static let defaultValue = Part.words
     }
 
-    /// How much of a view's width is there only while the message is pointed at (the chip that
-    /// adds a reaction): it's shown where there's room, and never moves anything.
+    /// How much of the chips' width is kept, after them, for what shows only while the message is
+    /// pointed at (the chip that adds a reaction): kept where there's room, so nothing ever moves.
     struct ExtraWidth: LayoutValueKey {
         static let defaultValue: CGFloat = 0
     }
 
     /// Whether the chips may go beside the words: not beside a picture or a file.
     var chipsBeside = true
+    /// Yours: the words at the right, the rest before them.
+    var endsAtRight = false
+    /// Whether another message is on the row (`IRCLine`). Asked for as little as it can do with (no
+    /// width at all), it's then as wide as it is with everything beside the words, none of them
+    /// wrapped and the quote cut as short as it gets.
+    var isShared = false
+    var widestWords = CGFloat.infinity
 
     static let gap: CGFloat = 10
     /// Between the words and what's under or over them.
@@ -106,19 +77,28 @@ struct BesideWordsLayout: Layout {
         guard let words = subviews.first(where: { $0[PartKey.self] == .words }) else { return Places() }
         let chips = subviews.first { $0[PartKey.self] == .chips }
         let quote = subviews.first { $0[PartKey.self] == .quote }
-        let width = proposed ?? .infinity
         let quoteIdeal = quote.map { min($0.sizeThatFits(.unspecified).width, Self.widestQuote) } ?? 0
         let quoteLeast = min(quoteIdeal, Self.shortestQuote)
         let chipsWidth = chips.map { $0.sizeThatFits(.unspecified).width - $0[ExtraWidth.self] } ?? 0
+
+        var width = proposed ?? .infinity
+        if isShared, width <= 0 {
+            width = min(words.sizeThatFits(.unspecified).width, widestWords)
+                + (chips != nil && chipsBeside ? Self.gap + chipsWidth : 0) + (quote != nil ? Self.gap + quoteLeast : 0)
+        }
+        func laidOut(in width: CGFloat) -> ViewDimensions {
+            let width = min(width, widestWords)
+            return words.dimensions(in: ProposedViewSize(width: width.isFinite ? width : nil, height: nil))
+        }
 
         // The words beside the quote; or, too narrow for both, under it.
         var over: CGFloat = 0
         var room = width
         var quoteIsBeside = quote != nil
-        var laid = words.dimensions(in: ProposedViewSize(width: width.isFinite ? width : nil, height: nil))
+        var laid = laidOut(in: width)
         if quote != nil, width.isFinite, laid.width + Self.gap + quoteLeast > width {
             let beside = width - Self.gap - quoteLeast
-            let narrowed = beside >= Self.leastWords ? words.dimensions(in: ProposedViewSize(width: beside, height: nil)) : nil
+            let narrowed = beside >= Self.leastWords ? laidOut(in: beside) : nil
             if let narrowed, narrowed.width <= beside {
                 laid = narrowed
             } else {
@@ -152,16 +132,20 @@ struct BesideWordsLayout: Layout {
             }
         }
         if quote != nil, quoteIsBeside {
-            // At the right end, or, with no end known, right after the rest.
-            let least = taken + Self.gap
-            let quoteWidth = width.isFinite ? min(quoteIdeal, width - least) : quoteIdeal
-            let x = width.isFinite ? width - quoteWidth : least
+            let x = taken + Self.gap
             // Level with the first line of words, or, beside a picture, with its top.
             let line = chipsBeside ? result.baseline - Self.middle : quoteHeight / 2 + 3
-            result.quote = CGRect(x: x, y: line - quoteHeight / 2, width: quoteWidth, height: quoteHeight)
-            taken = x + quoteWidth
+            result.quote = CGRect(x: x, y: line - quoteHeight / 2, width: min(quoteIdeal, width - x), height: quoteHeight)
         }
-        result.size = CGSize(width: max(taken, laid.width, result.chips?.maxX ?? 0, result.quote?.maxX ?? 0), height: height)
+        result.size = CGSize(width: max(laid.width, result.chips?.maxX ?? 0, result.quote?.maxX ?? 0), height: height)
+        if endsAtRight {
+            func mirrored(_ frame: CGRect) -> CGRect {
+                CGRect(origin: CGPoint(x: result.size.width - frame.maxX, y: frame.minY), size: frame.size)
+            }
+            result.words = mirrored(result.words)
+            result.chips = result.chips.map(mirrored)
+            result.quote = result.quote.map(mirrored)
+        }
         return result
     }
 

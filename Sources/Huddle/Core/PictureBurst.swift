@@ -57,6 +57,14 @@ struct PictureBurst: Equatable, Identifiable {
     enum Item: Equatable {
         case row(TimelineRow)
         case burst(PictureBurst)
+
+        /// Never empty.
+        var rows: [TimelineRow] {
+            switch self {
+            case .row(let row): [row]
+            case .burst(let burst): burst.rows
+            }
+        }
     }
 
     /// The rows, each by itself but for pictures sent one after another.

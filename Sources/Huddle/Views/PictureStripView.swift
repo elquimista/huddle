@@ -2,8 +2,8 @@ import SwiftUI
 
 /// Which part of a picture's message a view of it draws, where it's in a burst (`PictureStripView`).
 enum StripPiece: Equatable {
-    /// What the first picture is a reply to, above the strip with the hover actions, or at the
-    /// right end of its line in the IRC layout, where there's room.
+    /// What the first picture is a reply to, above the strip with the hover actions, or beside it in
+    /// the IRC layout, where there's room.
     case quote(isBeside: Bool)
     /// What was said with the first picture, under the strip.
     case caption
@@ -32,8 +32,8 @@ struct PictureStripView: View {
     /// Counts the pictures found to be of another shape than their sender said.
     @State private var reshaped = 0
 
-    /// Yours, in bubbles, keep to the right.
-    private var endsAtRight: Bool { layout == .bubbles && burst.messages.first?.isOwn == true }
+    /// Yours, in bubbles and in the IRC layout, keep to the right.
+    private var endsAtRight: Bool { layout != .modern && burst.messages.first?.isOwn == true }
 
     var body: some View {
         let opened = openings.row(burst.id)
@@ -82,7 +82,7 @@ struct PictureStripView: View {
         }
         Group {
             if isBeside {
-                BesideWordsLayout(chipsBeside: false) {
+                BesideWordsLayout(chipsBeside: false, endsAtRight: endsAtRight) {
                     pictures
                     piece(burst.rows[0], .quote(isBeside: true), id: "above")
                         .layoutValue(key: BesideWordsLayout.PartKey.self, value: .quote)
@@ -98,7 +98,7 @@ struct PictureStripView: View {
         }
     }
 
-    /// The IRC layout: whether there's room at the end of the line for what the pictures answer.
+    /// The IRC layout: whether there's room beside the pictures for what they answer.
     static func quoteFits(beside strip: CGSize, in width: CGFloat, layout: MessageLayout, answering reply: ReplyPreview?,
                           in timeline: RoomTimeline) -> Bool {
         guard layout == .irc, let reply else { return false }
@@ -170,7 +170,7 @@ struct PicturesRow: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.burst == rhs.burst && lhs.highlightedRow == rhs.highlightedRow && lhs.editingRow == rhs.editingRow
             && lhs.searchingFor == rhs.searchingFor && lhs.receipts == rhs.receipts
-            && lhs.timeline === rhs.timeline && lhs.media === rhs.media
+            && lhs.timeline === rhs.timeline && lhs.media === rhs.media && lhs.endsRow == rhs.endsRow
             && (lhs.actions.openThread == nil) == (rhs.actions.openThread == nil)
     }
 
@@ -184,10 +184,13 @@ struct PicturesRow: View, Equatable {
     let editingRow: String?
     let searchingFor: String?
     let receipts: Namespace.ID
+    /// Whether the row ends with them: not with yours beside them, in the IRC layout (`IRCLine`).
+    var endsRow = true
 
     @Environment(\.messageLayout) private var layout
     @Environment(\.messageHover) private var hover
     @Environment(\.ircNameWidth) private var nameWidth
+    @Environment(\.ircOwnNameWidth) private var ownNameWidth
     @Environment(\.timelineWidth) private var timelineWidth
     @Environment(\.receiptPlacement) private var receiptPlacement
 
@@ -195,13 +198,14 @@ struct PicturesRow: View, Equatable {
         // Always there: a burst is never empty.
         if let first = burst.messages.first, let last = burst.messages.last {
             let _ = receiptPlacement?.layout = layout
+            let _ = endsRow ? receiptPlacement?.message = burst.id : nil
             Group {
                 switch layout {
                 case .modern:
                     ModernRow(message: first, timeline: timeline, media: media) { strip(first) }
                 case .irc:
                     let pointedAt = burst.rows.first { hover.row($0.id).isActive }
-                    IRCRow(message: first, date: (pointedAt ?? burst.rows[0]).messageDate ?? first.date, endsRun: last.endsRun,
+                    IRCRow(message: first, date: (pointedAt ?? burst.rows[0]).messageDate ?? first.date,
                            timeline: timeline, media: media) { strip(first) }
                 case .bubbles:
                     let showsSender = MessageView.bubbleShowsSender(first, in: timeline)
@@ -215,9 +219,10 @@ struct PicturesRow: View, Equatable {
                     }
                 }
             }
-            .modifier(MessageRowSpace(layout: layout, startsRun: first.showsHeader))
+            .modifier(MessageRowSpace(layout: layout, startsRun: first.showsHeader,
+                                      gutter: endsRow ? MessageLayoutWidths.gutter(layout, isOneToOne: timeline.isOneToOne) : 0))
             .overlay(alignment: .bottomTrailing) {
-                if layout != .bubbles { receiptMarks.padding(.bottom, 3) }
+                if layout != .bubbles, endsRow { receiptMarks.modifier(ReceiptsFoot(layout: layout)) }
             }
         }
     }
@@ -225,12 +230,13 @@ struct PicturesRow: View, Equatable {
     private func strip(_ first: MessageRow) -> some View {
         PictureStripView(burst: burst, timeline: timeline, media: media, actions: actions, highlightedRow: highlightedRow,
                          editingRow: editingRow, searchingFor: searchingFor, receipts: receipts,
-                         width: MessageLayoutWidths.strip(in: timelineWidth, layout: layout, names: nameWidth,
-                                                          showsSender: MessageView.bubbleShowsSender(first, in: timeline)))
+                         width: MessageLayoutWidths.strip(in: timelineWidth, layout: layout, names: first.isOwn ? ownNameWidth : nameWidth,
+                                                          showsSender: MessageView.bubbleShowsSender(first, in: timeline),
+                                                          isOneToOne: timeline.isOneToOne))
     }
 
     private var receiptMarks: some View {
-        BurstReceipts(burst: burst, layout: layout, media: media, space: receipts)
+        RowReceipts(id: burst.id, rowID: burst.id, message: burst.receiptMessage, layout: layout, media: media, space: receipts)
     }
 
     /// A guess at its height, for the table (`TimelineView.estimatedHeight`).
@@ -238,11 +244,13 @@ struct PicturesRow: View, Equatable {
                                 in timeline: RoomTimeline) -> CGFloat {
         guard let first = burst.messages.first else { return 0 }
         let showsSender = MessageView.bubbleShowsSender(first, in: timeline)
-        let stripWidth = MessageLayoutWidths.strip(in: width, layout: layout, names: nameWidth, showsSender: showsSender)
+        let stripWidth = MessageLayoutWidths.strip(in: width, layout: layout, names: nameWidth, showsSender: showsSender,
+                                                   isOneToOne: timeline.isOneToOne)
         let strip = PictureStrip(burst.messages.map(PictureStripView.size), width: stripWidth)
         var height = strip.size.height + MessageRowSpace.top(layout, startsRun: first.showsHeader) + MessageRowSpace.bottom(layout)
         if case .image(let image) = first.body, let caption = image.caption {
-            let words = MessageLayoutWidths.content(in: width, layout: layout, names: nameWidth, showsSender: showsSender)
+            let words = MessageLayoutWidths.content(in: width, layout: layout, names: nameWidth, showsSender: showsSender,
+                                                    isOneToOne: timeline.isOneToOne)
             height += max(1, ceil(CGFloat(caption.count) * 6.8 / words)) * 16 + (layout == .bubbles ? 16 : 3)
         }
         if let reply = first.replyTo,
@@ -258,10 +266,13 @@ struct PicturesRow: View, Equatable {
     }
 }
 
-/// The read receipts of a burst, or its last picture's ticks, as `MessageView.receiptMarks` has a
-/// message's: laid out here, drawn by the table.
-private struct BurstReceipts: View {
-    let burst: PictureBurst
+/// The read receipts of messages on one row, or the last one's ticks, as `MessageView.receiptMarks`
+/// has a message's: laid out here, drawn by the table.
+struct RowReceipts: View {
+    /// The row's, in the table, and the message they're at the end of.
+    let id: String
+    let rowID: String
+    let message: MessageRow?
     /// The layout this is of: what's laid out in another isn't noted.
     let layout: MessageLayout
     let media: MediaLoader
@@ -269,14 +280,14 @@ private struct BurstReceipts: View {
     @Environment(\.receiptPlacement) private var receiptPlacement
 
     var body: some View {
-        if let message = burst.receiptMessage {
+        if let message {
             if let receiptPlacement {
                 ReceiptView(message: message, media: media, space: space)
                     .mask { Color.clear }
                     .allowsHitTesting(false)
-                    .onGeometryChange(for: CGRect.self, of: { [id = burst.id, layout] proxy in
+                    .onGeometryChange(for: CGRect.self, of: { [id, rowID, layout] proxy in
                         let frame = proxy.frame(in: .named(ConversationCell.space))
-                        if receiptPlacement.layout == layout { receiptPlacement.note(id, frame) }
+                        receiptPlacement.note(id, frame, of: rowID, in: layout)
                         return frame
                     }) { _ in }
             } else {
@@ -338,10 +349,13 @@ private struct FramesLayout: Layout {
     }
 }
 
-/// The reactions on a picture, in as many rows as they need in the width given.
+/// A message's reactions, in as many rows as they need in the width given.
 struct ChipRows: Layout {
     static let rowHeight: CGFloat = 20
     static let spacing: CGFloat = 3
+
+    /// Yours, in the IRC layout: each row ends where the words start, an extra before the rest.
+    var endsAtRight = false
 
     /// Whether a view is there only while the picture is pointed at: it's shown where there's room
     /// for it after the others, so that they stay put.
@@ -365,8 +379,23 @@ struct ChipRows: Layout {
         return (places, CGSize(width: widest, height: y + rowHeight))
     }
 
+    /// The same places from the other end, in each row the same order, but for an extra, which
+    /// comes first.
+    static func fromRight(_ places: [CGPoint?], _ views: [(width: CGFloat, isExtra: Bool)], width: CGFloat) -> [CGPoint?] {
+        places.map { place in
+            guard let place else { return nil }
+            let row = zip(places, views).filter { $0.0?.y == place.y }
+            // How far the row's own chips reach, from its start.
+            let end = row.filter { !$0.1.isExtra }.compactMap { chip in chip.0.map { $0.x + chip.1.width } }.max() ?? 0
+            // An extra comes after them all, a gap between: as far before them as it was after.
+            return CGPoint(x: place.x < end ? width - end + place.x : width - place.x - (row.last?.1.width ?? 0), y: place.y)
+        }
+    }
+
     private func places(_ subviews: Subviews, _ proposal: ProposedViewSize) -> (places: [CGPoint?], size: CGSize) {
-        Self.places(subviews.map { ($0.sizeThatFits(.unspecified).width, $0[IsExtra.self]) }, width: proposal.width ?? .infinity)
+        let views = subviews.map { (width: $0.sizeThatFits(.unspecified).width, isExtra: $0[IsExtra.self]) }
+        let laid = Self.places(views, width: proposal.width ?? .infinity)
+        return endsAtRight ? (Self.fromRight(laid.places, views, width: laid.size.width), laid.size) : laid
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -388,6 +417,9 @@ struct ChipRows: Layout {
 /// end (`room`, from the picture's start).
 struct ActionsAboveLayout: Layout {
     let room: CGFloat
+    /// How far below the message's top their foot is: just inside it, so the pointer goes from one
+    /// to the other.
+    var foot: CGFloat = 2
 
     static func x(message: CGFloat, actions: CGFloat, room: CGFloat) -> CGFloat {
         min(max(0, message - actions), room - actions)
@@ -400,17 +432,16 @@ struct ActionsAboveLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         for subview in subviews {
             let size = subview.sizeThatFits(.unspecified)
-            // Their foot just inside the message's top, so the pointer goes from one to the other.
             subview.place(at: CGPoint(x: bounds.minX + Self.x(message: bounds.width, actions: size.width, room: room),
-                                      y: bounds.minY + 2 - size.height), proposal: ProposedViewSize(size))
+                                      y: bounds.minY + foot - size.height), proposal: ProposedViewSize(size))
         }
     }
 }
 
 // MARK: - Where each picture is
 
-/// Where the pictures of a burst are in its row, for telling which one the pointer is on: one for
-/// each row view of the conversation's table, as `ReceiptPlacement` is, and noted as that is, in layout.
+/// Where the pictures of a burst are in its row, or yours beside another's message, for telling
+/// which one the pointer is on: one for each row view of the conversation's table, as `ReceiptPlacement` is, and noted as that is, in layout.
 final class PicturePlaces: @unchecked Sendable {
     /// A part of the burst, and the message it's of; nil for one that's none's (the "+5" tile).
     struct Piece: Equatable {
@@ -423,6 +454,8 @@ final class PicturePlaces: @unchecked Sendable {
     var item: String?
     private var burstID: String?
     private var pieces: [Piece] = []
+    /// Yours beside what the row shows first, in the IRC layout (`IRCLine`), and the row's own ID.
+    private var answers: (of: String, ids: [String]) = ("", [])
     private var frames: [String: CGRect] = [:]
     /// Told soon after they move, once the layout is done.
     var changed: @MainActor () -> Void = {}
@@ -436,6 +469,12 @@ final class PicturePlaces: @unchecked Sendable {
         self.pieces = pieces
     }
 
+    /// What there is of yours beside what the row shows first.
+    func expect(answers: [String], of rowID: String) {
+        guard rowID == item else { return }
+        self.answers = (rowID, answers)
+    }
+
     func note(_ id: String, _ frame: CGRect) {
         guard frames[id] != frame else { return }
         frames[id] = frame
@@ -447,6 +486,12 @@ final class PicturePlaces: @unchecked Sendable {
                 self.changed()
             }
         }
+    }
+
+    /// Which of yours a point of the row's is on, if any: the rest of the row is what it shows first's.
+    func answer(at point: CGPoint, of rowID: String) -> String? {
+        guard answers.of == rowID else { return nil }
+        return answers.ids.first { frames[$0]?.insetBy(dx: -8, dy: 0).contains(point) == true }
     }
 
     /// The message at a point of the row's, once the burst has been laid out: nil on the "+5" tile,
@@ -469,14 +514,15 @@ final class PicturePlaces: @unchecked Sendable {
     }
 
     /// Where a message is in the row: all of it, a picture and its caption.
-    func frame(of member: String, in burst: PictureBurst) -> CGRect? {
-        guard burstID == burst.id else { return nil }
+    func frame(of member: String, in rowID: String) -> CGRect? {
+        if answers.of == rowID, answers.ids.contains(member) { return frames[member] }
+        guard burstID == rowID else { return nil }
         return pieces.filter { $0.member == member }.compactMap { frames[$0.id] }.reduce(nil) { $0?.union($1) ?? $1 }
     }
 }
 
-/// Notes where a piece of a burst is (`PicturePlaces`), as each layout works it out.
-private struct PiecePlace: ViewModifier {
+/// Notes where a piece of a row is (`PicturePlaces`), as each layout works it out.
+struct PiecePlace: ViewModifier {
     let places: PicturePlaces?
     let id: String
 

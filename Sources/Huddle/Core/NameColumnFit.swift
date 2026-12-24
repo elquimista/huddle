@@ -6,7 +6,7 @@ import AppKit
 /// It starts as wide as the room's longest name needed when it was last open, and gets wider as
 /// longer names turn up in what loads, but no narrower while it's open: the messages would move
 /// sideways. Someone's new name counts instead of their old one, though, last time's too: at first
-/// a person can be known by their ID alone.
+/// a person can be known by their ID alone. Yours is at the row's other end, in a column of its own.
 struct NameColumnFit: Equatable {
     /// The widest the column gets by itself. A longer name is cut off, so that one person's long
     /// name doesn't take the room from everyone's messages.
@@ -20,12 +20,18 @@ struct NameColumnFit: Equatable {
 
     /// The longest when the room was last open, if that's known.
     let start: Longest?
+    /// You, by user ID.
+    let own: String?
     /// The people whose messages have loaded, by user ID, as their messages name them.
     private var names: [String: String] = [:]
-    /// The longest of those names.
+    /// The longest of those names but yours, and yours.
     private var loaded: Longest?
+    private var ownName: CGFloat?
 
-    init(start: Longest? = nil) { self.start = start }
+    init(start: Longest? = nil, own: String? = nil) {
+        self.start = start?.person == own ? nil : start
+        self.own = own
+    }
 
     /// The one the column is as wide as: last time's until that person's messages load, which say
     /// what they're called now.
@@ -45,7 +51,9 @@ struct NameColumnFit: Equatable {
             changed = true
         }
         if changed {
-            loaded = names.map { Longest(person: $0, width: Self.width(of: $1, userID: $0)) }.max { $0.width < $1.width }
+            loaded = names.filter { $0.key != own }.map { Longest(person: $0, width: Self.width(of: $1, userID: $0)) }
+                .max { $0.width < $1.width }
+            ownName = own.flatMap { id in names[id].map { Self.width(of: $0, userID: id) } }
         }
         return changed
     }
@@ -64,6 +72,9 @@ struct NameColumnFit: Equatable {
         guard let longest else { return IRCNameColumn.defaultWidth }
         return min(IRCNameColumn.clamped(ceil(longest.width) + 1), limit)
     }
+
+    /// Your own name's column: just as wide as it is.
+    var ownWidth: CGFloat { min(ceil(ownName ?? 0) + 1, Self.widest) }
 
     private static let font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
 

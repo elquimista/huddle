@@ -14,6 +14,8 @@ struct RenderedMessage {
     let links: [MessageLinks.Link]
     let previewableLink: URL?
     let isOnlyEmoji: Bool
+    /// How wide it is in one line (`LineWidth`), once that's been asked.
+    let widths = LineWidth.Known()
 
     init(_ attributed: AttributedString) {
         self.attributed = attributed
