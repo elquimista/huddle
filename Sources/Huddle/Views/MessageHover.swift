@@ -51,6 +51,18 @@ final class MessageHoverState {
         didSet { if isWindowActive != oldValue { resolveSoon() } }
     }
 
+    /// What the words under a strip of pictures go by: they're its first picture's message, but
+    /// show their own actions, over them, not over a picture the pointer may have to cross others to.
+    static func wordsID(of rowID: String) -> String { rowID + wordsSuffix }
+    private static let wordsSuffix = "#words"
+    /// The timeline row of what has this ID: a message, or the words of one.
+    static func rowID(of id: String) -> String {
+        id.hasSuffix(wordsSuffix) ? String(id.dropLast(wordsSuffix.count)) : id
+    }
+
+    /// Whether a message shows its actions, over any part of it.
+    func showsActions(_ rowID: String) -> Bool { active.map { Self.rowID(of: $0) == rowID } ?? false }
+
     func row(_ id: String) -> Row {
         if let row = rows[id] { return row }
         let row = Row()

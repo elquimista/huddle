@@ -953,14 +953,13 @@ struct TimelineView: View {
                 historyEdgeInView = inView
             }
             controller.showsHoverBar = { [hoverState, timeline] id in
-                hoverState.row(id).isActive
+                hoverState.showsActions(id)
                     || (DevHooks.hoverText != nil && Self.isDevHovered(timeline.rows.first { $0.id == id }))
             }
             controller.onPointerOrRowsMoved = { [hoverState] in hoverState.resolveSoon() }
             hoverState.locate = { [weak controller] in controller?.messagePointedAt(active: $0, bars: $1) }
             controller.estimate = { [timeline] item, width in
-                // (Only Flow's lines are estimated by it.)
-                Self.estimatedHeight(of: item, width: width, names: Self.nameWidth(in: timeline, hasColon: true))
+                Self.estimatedHeight(of: item, width: width, in: timeline)
             }
             controller.receiptsContent = { [media] layout in AnyView(ReceiptsLayer(layout: layout, media: media)) }
             place.scrollView = controller.scrollView
@@ -993,8 +992,8 @@ struct TimelineView: View {
             AnyHashable(account != nil && room?.live === timeline),
             AnyHashable(account?.sharesTyping ?? true),
             AnyHashable(timeline.typistsRevision),
-            // Whether messages share lines, and which don't for their links' previews.
-            AnyHashable(layout == .flow),
+            // Which messages are together, and which aren't for their links' previews.
+            AnyHashable(layout),
             AnyHashable(layout == .flow && showsLinkPreviews),
         ]
     }
@@ -1015,9 +1014,12 @@ struct TimelineView: View {
                 if let rootID, items.last?.rowIDs.contains(rootID) == true { items.append(.repliesDivider(count: replyCount)) }
             }
         } else {
-            for row in shownRows {
-                items.append(.row(row))
-                if row.id == rootID { items.append(.repliesDivider(count: replyCount)) }
+            for item in FlowLine.itemsWithPicturesTogether(timeline.rows, from: shownRows.startIndex, lastOfLine: rootID) {
+                switch item {
+                case .line(let line): items.append(.pictures(line, in: layout))
+                case .row(let row): items.append(.row(row))
+                }
+                if let rootID, items.last?.rowIDs.contains(rootID) == true { items.append(.repliesDivider(count: replyCount)) }
             }
         }
         if account != nil, room?.live === timeline { items.append(.reminders) }
@@ -1085,6 +1087,15 @@ struct TimelineView: View {
                        remindAtTime: { askReminderTime(for: $0) })
     }
 
+    /// The message lit up, if it's one of these; and the one being edited.
+    private func highlighted(on line: FlowLine) -> String? {
+        highlightedRow.flatMap { id in line.rows.contains { $0.id == id } ? id : nil }
+    }
+
+    private func edited(on line: FlowLine) -> String? {
+        editTarget.flatMap { target in line.rows.first { $0.message?.itemID == target.itemID }?.id }
+    }
+
     /// One item's view, in its cell of the table.
     private func conversationItemView(_ item: ConversationItem, _ proxy: ScrollViewProxy) -> AnyView {
         let view: AnyView
@@ -1099,14 +1110,16 @@ struct TimelineView: View {
                                            receipts: receipts)
                 .equatable())
         case .line(let line):
-            let rowIDs = item.rowIDs
             view = AnyView(FlowLineView(line: line, timeline: timeline, media: media, actions: messageActions(proxy),
-                                        highlightedRow: highlightedRow.flatMap { rowIDs.contains($0) ? $0 : nil },
-                                        editingRow: editTarget.flatMap { target in
-                                            line.rows.first { $0.message?.itemID == target.itemID }?.id
-                                        },
+                                        highlightedRow: highlighted(on: line), editingRow: edited(on: line),
                                         searchingFor: searchingFor,
                                         receipts: receipts)
+                .equatable())
+        case .pictures(let line, _):
+            view = AnyView(PicturesRow(line: line, timeline: timeline, media: media, actions: messageActions(proxy),
+                                       highlightedRow: highlighted(on: line), editingRow: edited(on: line),
+                                       searchingFor: searchingFor,
+                                       receipts: receipts)
                 .equatable())
         case .repliesDivider(let count):
             view = AnyView(RepliesDivider(count: count))
@@ -1131,13 +1144,17 @@ struct TimelineView: View {
     /// A guess at an item's height before it has been drawn, close enough that the scroll bar
     /// and a jump far back are about right; the row being read is put back in place as each
     /// row tells its own.
-    private static func estimatedHeight(of item: ConversationItem, width: CGFloat, names nameWidth: CGFloat) -> CGFloat {
+    private static func estimatedHeight(of item: ConversationItem, width: CGFloat, in timeline: RoomTimeline) -> CGFloat {
         switch item {
         case .historyEdge: return 40
         case .repliesDivider: return 32
         case .reminders: return 1
         case .typing: return 30
-        case .line(let line): return FlowLineView.estimatedHeight(of: line, width: width, names: nameWidth)
+        case .line(let line):
+            return FlowLineView.estimatedHeight(of: line, width: width, names: nameWidth(in: timeline, hasColon: true))
+        case .pictures(let line, let layout):
+            return PicturesRow.estimatedHeight(of: line, layout: layout, width: width,
+                                               names: nameWidth(in: timeline, hasColon: false), isOneToOne: timeline.isOneToOne)
         case .row(let row):
             switch row.kind {
             case .dateDivider: return 36
@@ -3434,7 +3451,8 @@ struct MessageView: View {
     let isBeingEdited: Bool
     let searchingFor: String?
     let receipts: Namespace.ID
-    /// In the Flow layout, the part of the message this draws in its line (`FlowLineView`).
+    /// The part of the message this draws: in the Flow layout, of its line (`FlowLineView`); in
+    /// any, of a strip of pictures (`PictureStripView`).
     var piece = FlowPiece.whole(isShared: false)
     /// Told when its picture turns out to be of another shape than its sender said.
     var pictureReshaped: () -> Void = {}
@@ -3493,36 +3511,29 @@ struct MessageView: View {
     @Environment(\.timelineWidth) private var timelineWidth
     @Environment(\.bubblesOnContentBackground) private var onContentBackground
 
-    /// What is left for the message itself once the margins, the read-receipt gutter and the
-    /// avatar (or, in the IRC layout, the time and name columns) have taken theirs.
+    /// What is left for the message itself.
     private var contentWidth: CGFloat {
-        guard timelineWidth > 0 else { return .infinity }
-        // Bubbles keep their read receipts beside them, not in a gutter.
-        let available = timelineWidth - 32 - (layout == .bubbles ? 0 : ReceiptView.gutter)
-        switch layout {
-        case .modern:
-            return max(120, available - 32 - 10)
-        case .irc:
-            return max(120, available - IRCNameColumn.leading - nameWidth - 8)
-        case .flow:
-            return FlowColumns.words(in: timelineWidth, names: nameWidth)
-        case .bubbles:
-            // A bubble takes at most four fifths of the width, and no more than reads well.
-            let avatar = bubbleShowsSender ? Bubble.avatarSize + Bubble.avatarGap : 0
-            let bubble = min((available - avatar) * 0.8, 620)
-            return max(120, bubble - Bubble.tailWidth - Bubble.textInset.leading - Bubble.textInset.trailing)
-        }
+        MessageLayoutWidths.content(in: timelineWidth, layout: layout, names: nameWidth, showsSender: bubbleShowsSender)
     }
 
     /// The bubble layout: others' messages carry their avatar and name, in rooms of more than two.
-    private var bubbleShowsSender: Bool { !message.isOwn && !timeline.isOneToOne }
+    static func bubbleShowsSender(_ message: MessageRow, in timeline: RoomTimeline) -> Bool {
+        !message.isOwn && !timeline.isOneToOne
+    }
+
+    private var bubbleShowsSender: Bool { Self.bubbleShowsSender(message, in: timeline) }
+
+    /// What it goes by to the conversation's hover state: its row, or the words of one.
+    private var hoverID: String {
+        piece == .said(quote: false, caption: true) ? MessageHoverState.wordsID(of: rowID) : rowID
+    }
 
     /// The action bar stays up while an emoji picker of this message's is open, even with the
     /// pointer elsewhere.
     private var showsActions: Bool {
         // Not under the image viewer: the pointer that opened it is still over this message,
         // and no "left" arrives once the viewer is in the way.
-        (hover.row(rowID).isActive || showsPicker || showsReactionPicker || isMenuOpen || isDevHovered)
+        (hover.row(hoverID).isActive || showsPicker || showsReactionPicker || isMenuOpen || isDevHovered)
             && message.sendState == nil
             && ImageViewerState.shared.item == nil
     }
@@ -3561,13 +3572,13 @@ struct MessageView: View {
         // Not asked for while it's hidden.
         let link = shownPreviewLink
         Group {
-            if layout == .flow { flowPiece } else { row }
+            if layout == .flow || piece.isOfStrip { flowPiece } else { row }
         }
         .onAppear {
             if isDevHovered, DevHooks.hoverText?.hasSuffix("!") == true { showsPicker = true }
         }
-        .onDisappear { hover.forget(rowID) }
-        .onHover { hover.pointer(isOver: $0, message: rowID) }
+        .onDisappear { hover.forget(hoverID) }
+        .onHover { hover.pointer(isOver: $0, message: hoverID) }
         .modifier(MessageActionsMenus(sections: { menuSections(includingReplies: true) }))
         .animation(.easeOut(duration: 0.15), value: isBeingEdited)
         // Asks the server what its link leads to, once for each link while Huddle runs.
@@ -3587,13 +3598,9 @@ struct MessageView: View {
             }
         }
         .environment(\.messageContentWidth, contentWidth)
-        .environment(\.messageIsHovered, hover.row(rowID).isActive || isDevHovered)
+        .environment(\.messageIsHovered, hover.row(hoverID).isActive || isDevHovered)
         .environment(\.messageOpenRow, opened)
-        // A gutter on the right for read receipts, so they never sit on top of the text. Bubbles
-        // keep theirs beside each bubble instead, so yours reach the margin as others' do.
-        .padding(.trailing, layout == .bubbles ? 0 : ReceiptView.gutter)
-        .padding(.top, topPadding)
-        .padding(.bottom, layout == .bubbles ? 1 : 3)
+        .modifier(MessageRowSpace(layout: layout, startsRun: message.showsHeader))
         .opacity(message.sendState != nil && message.sendState != .failed && !isImage ? 0.55 : 1)
         // The whole row is the message, gaps and all. Set here, before the action bar goes on,
         // so the half of the bar that sits over the message above is this message's too: there
@@ -3651,14 +3658,8 @@ struct MessageView: View {
     /// one to the other.
     private var actionBarOffset: CGFloat { topPadding + 1 - Self.actionBarHeight }
 
-    /// Space above the message: more where a run of one person's messages starts.
-    private var topPadding: CGFloat {
-        switch layout {
-        case .modern: message.showsHeader ? 9 : 3
-        case .bubbles: message.showsHeader ? 8 : 1
-        case .irc, .flow: 3
-        }
-    }
+    /// Space above the message.
+    private var topPadding: CGFloat { MessageRowSpace.top(layout, startsRun: message.showsHeader) }
 
     // MARK: Menus
 
@@ -3769,59 +3770,17 @@ struct MessageView: View {
     }
 
     private var modernRow: some View {
-        HStack(alignment: .top, spacing: 10) {
-            if message.showsHeader {
-                senderButton {
-                    AvatarView(media: media,
-                               url: message.senderAvatarURL,
-                               name: message.senderName,
-                               seed: message.sender,
-                               size: 32)
-                }
-            } else {
-                Color.clear.frame(width: 32, height: 1)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                if message.showsHeader {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        senderButton {
-                            Text(message.senderName)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(NameColors.shared.color(for: message.sender, inRoom: timeline.roomID))
-                        }
-                        Text(message.date.formatted(date: .omitted, time: .shortened))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        if hasMarks { MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue) }
-                    }
-                }
-                content
-            }
-            Spacer(minLength: 0)
+        ModernRow(message: message, timeline: timeline, media: media,
+                  marks: hasMarks ? MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue) : nil) {
+            content
         }
     }
 
-    /// Time, sender, text on one line, with the names in a column so the text lines up.
     private var ircRow: some View {
-        // Time and name share a baseline with each other, and sit at the top of the message. The
-        // name is set in the body's own size, so against text its baseline matches the first
-        // line; against a picture or an audio player, which have no baseline, it marks the top.
         // A message of large emoji is one line of text all the same: time and name sit on its
         // baseline, as they would beside ordinary text, rather than up at the top of the tall line.
-        HStack(alignment: isLargeEmoji && message.replyTo == nil ? .firstTextBaseline : .top, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(message.date.formatted(date: .omitted, time: .shortened))
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 54, alignment: .trailing)
-                senderButton { SenderColumnName(message: message, roomID: timeline.roomID, alignment: .trailing) }
-                    .frame(width: nameWidth, alignment: .trailing)
-                    .help(message.sender)
-            }
-            VStack(alignment: .leading, spacing: 3) { content }
-            Spacer(minLength: 0)
-        }
+        IRCRow(message: message, date: message.date, timeline: timeline, media: media,
+               alignment: isLargeEmoji && message.replyTo == nil ? .firstTextBaseline : .top) { content }
     }
 
     /// The message itself with what hangs under it; for the modern and IRC layouts.
@@ -3945,12 +3904,13 @@ struct MessageView: View {
 
     // MARK: Flow
 
-    /// The message, or a part of it, in a line of the Flow layout (`FlowLineView`): lit up, and
-    /// with its hover actions, on its own, others being on the line with it.
+    /// The message, or a part of it, in a line of the Flow layout (`FlowLineView`) or a strip of
+    /// pictures (`PictureStripView`): lit up, and with its hover actions, on its own, others being
+    /// on the line with it.
     private var flowPiece: some View {
         flowContent
             .environment(\.messageContentWidth, contentWidth)
-            .environment(\.messageIsHovered, hover.row(rowID).isActive || isDevHovered)
+            .environment(\.messageIsHovered, hover.row(hoverID).isActive || isDevHovered)
             .environment(\.messageOpenRow, opened)
             .opacity(message.sendState != nil && message.sendState != .failed && !isImage ? 0.55 : 1)
     }
@@ -3994,13 +3954,26 @@ struct MessageView: View {
                     }
                 }
             }
-        case .caption:
-            flowBox {
-                VStack(alignment: .leading, spacing: 3) {
-                    replyQuote
-                    if case .image(let image) = message.body, let caption = image.caption { captionText(caption) }
+        case .said(let hasQuote, let hasCaption):
+            let caption: String? = if hasCaption, case .image(let image) = message.body { image.caption } else { nil }
+            if layout == .bubbles {
+                VStack(alignment: message.isOwn ? .trailing : .leading, spacing: 3) {
+                    if hasQuote { replyQuote.padding(bubbleSide, Bubble.tailWidth) }
+                    if let caption { opensLinks(bubbled { captionText(caption) }) }
                 }
-                .mentionCards(timeline: timeline, media: media)
+                .contentShape(Rectangle())
+                // Over the bubble, not its tail.
+                .overlay { flowActions.padding(bubbleSide, Bubble.tailWidth) }
+                .modifier(RoomFromHere(room: $flowRoom, end: lineEnd))
+            } else {
+                flowBox {
+                    opensLinks(VStack(alignment: .leading, spacing: 3) {
+                        if hasQuote { replyQuote }
+                        if let caption { captionText(caption) }
+                    })
+                }
+                // Its highlight reaches past the words, which are in line with the pictures.
+                .padding(.leading, layout == .flow ? 0 : -FlowColumns.inset)
             }
         case .picture(let size, let hasActions):
             if case .image(let image) = message.body {
@@ -4024,9 +3997,18 @@ struct MessageView: View {
                     .contentShape(Rectangle())
                     // After the picture's shape for clicks, which would leave them out, above it.
                     .overlay { if hasActions { flowActions } }
-                    .modifier(RoomFromHere(room: $flowRoom, width: contentWidth))
+                    .modifier(RoomFromHere(room: $flowRoom, end: lineEnd))
             }
         }
+    }
+
+    /// Where the line ends that this is a part of, in its row: its hover actions stay within it.
+    private var lineEnd: CGFloat {
+        let margin = ConversationTableController.margin
+        if layout == .flow {
+            return margin + FlowColumns.leading + nameWidth + FlowColumns.gap + (contentWidth.isFinite ? contentWidth : 600)
+        }
+        return (timelineWidth > 0 ? timelineWidth : 700) - margin - (layout == .bubbles ? 0 : ReceiptView.gutter)
     }
 
     /// A message's words on a line, lit up behind them alone, the actions over them.
@@ -4041,7 +4023,7 @@ struct MessageView: View {
                 if showsActions { shape.fill(Color.primary.opacity(0.06)) }
             }
             .overlay { flowActions }
-            .modifier(RoomFromHere(room: $flowRoom, width: contentWidth))
+            .modifier(RoomFromHere(room: $flowRoom, end: lineEnd))
             .frame(maxWidth: .infinity, alignment: .leading)
             // The rest of the line is the last message's on it, to click as to point at. Behind
             // the message, as a shape for clicks of its own would leave out the actions above it.
@@ -4050,7 +4032,13 @@ struct MessageView: View {
 
     @ViewBuilder private var flowActions: some View {
         if showsActions, flowRoom > 0 {
-            FlowActionsLayout(room: flowRoom) { actionBar.fixedSize() }
+            FlowActionsLayout(room: flowRoom) {
+                if layout == .bubbles {
+                    roundActions.modifier(HoverBarPlace(hover: hover, rowID: hoverID)).fixedSize()
+                } else {
+                    actionBar.fixedSize()
+                }
+            }
         }
     }
 
@@ -4122,77 +4110,37 @@ struct MessageView: View {
 
     // MARK: Bubbles
 
-    /// Yours on the right, others' on the left, each person's run of messages hugging together,
-    /// the time said over the first after a pause.
     private var bubbleRow: some View {
-        let side: HorizontalAlignment = message.isOwn ? .trailing : .leading
-        return VStack(alignment: side, spacing: 3) {
-            if message.startsAfterPause {
-                Text(message.date.formatted(date: .omitted, time: .shortened))
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 8)
-                    .padding(.bottom, 5)
-            }
-            if message.showsHeader, bubbleShowsSender {
-                senderButton {
-                    Text(message.senderName)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(NameColors.shared.color(for: message.sender, inRoom: timeline.roomID))
-                }
-                    .padding(.leading, Bubble.avatarSize + Bubble.avatarGap + Bubble.tailWidth + Bubble.textInset.leading)
-            }
-            HStack(alignment: .bubbleFoot, spacing: Bubble.avatarGap) {
-                if message.isOwn { Spacer(minLength: 56) }
-                if bubbleShowsSender {
-                    if message.endsRun {
-                        senderButton {
-                            AvatarView(media: media, url: message.senderAvatarURL, name: message.senderName,
-                                       seed: message.sender, size: Bubble.avatarSize)
-                        }
-                    } else {
-                        Color.clear.frame(width: Bubble.avatarSize, height: 1)
+        BubbleRow(first: message, last: message, showsSender: bubbleShowsSender, timeline: timeline, media: media) {
+            WidthCap(maxWidth: MessageLayoutWidths.bubble(in: timelineWidth, showsSender: bubbleShowsSender)) {
+                VStack(alignment: message.isOwn ? .trailing : .leading, spacing: 3) {
+                    if hasMarks {
+                        MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue)
+                            .padding(bubbleSide, Bubble.tailWidth + Bubble.textInset.leading)
                     }
-                }
-                WidthCap(maxWidth: contentWidth + Bubble.tailWidth + Bubble.textInset.leading + Bubble.textInset.trailing) {
-                    VStack(alignment: side, spacing: 3) {
-                        if hasMarks {
-                            MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue)
-                                .padding(bubbleSide, Bubble.tailWidth + Bubble.textInset.leading)
+                    bubbleBody
+                        .alignmentGuide(.bubbleFoot) { $0[.bottom] }
+                        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(Self.bubbleRowSpace)) }) { bubbleFrame = $0 }
+                        // Read receipts and ticks beside the last bubble, on its open side, level
+                        // with its last line (a picture's caption's, not the picture's edge):
+                        // taking no room, they move from message to message without
+                        // shifting anything.
+                        .overlay(alignment: Alignment(horizontal: message.isOwn ? .lastBubbleLeading : .lastBubbleTrailing,
+                                                      vertical: .receiptLine)) {
+                            receiptMarks().modifier(BesideBubble { receiptsWidth = $0 })
                         }
-                        bubbleBody
-                            .alignmentGuide(.bubbleFoot) { $0[.bottom] }
-                            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(Self.bubbleRowSpace)) }) { bubbleFrame = $0 }
-                            // Read receipts and ticks beside the last bubble, on its open side, level
-                            // with its last line (a picture's caption's, not the picture's edge):
-                            // taking no room, they move from message to message without
-                            // shifting anything.
-                            .overlay(alignment: Alignment(horizontal: message.isOwn ? .lastBubbleLeading : .lastBubbleTrailing,
-                                                          vertical: .receiptLine)) {
-                                receiptMarks()
-                                    .fixedSize()
-                                    .onGeometryChange(for: CGFloat.self, of: \.size.width) { receiptsWidth = $0 }
-                                    // Just outside the bubble's edge, either side. (From the
-                                    // width: a guide set first would move the other.)
-                                    .alignmentGuide(.lastBubbleLeading) { $0.width + 6 }
-                                    .alignmentGuide(.lastBubbleTrailing) { _ in -6 }
-                                    .alignmentGuide(.receiptLine) { $0[VerticalAlignment.center] }
-                            }
-                            .overlay(alignment: message.isOwn ? .leading : .trailing) {
-                                if showsActions { bubbleActions }
-                            }
-                        linkPreview(maxWidth: contentWidth + Bubble.textInset.leading + Bubble.textInset.trailing)
-                            .padding(bubbleSide, Bubble.tailWidth)
-                        underneath
-                            .padding(bubbleSide, Bubble.tailWidth)
-                    }
+                        .overlay(alignment: message.isOwn ? .leading : .trailing) {
+                            if showsActions { bubbleActions }
+                        }
+                    linkPreview(maxWidth: contentWidth + Bubble.textInset.leading + Bubble.textInset.trailing)
+                        .padding(bubbleSide, Bubble.tailWidth)
+                    underneath
+                        .padding(bubbleSide, Bubble.tailWidth)
                 }
-                if !message.isOwn { Spacer(minLength: 56) }
             }
-            .coordinateSpace(.named(Self.bubbleRowSpace))
-            .onGeometryChange(for: CGFloat.self, of: \.size.width) { bubbleRowWidth = $0 }
         }
+        .coordinateSpace(.named(Self.bubbleRowSpace))
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { bubbleRowWidth = $0 }
     }
 
     /// The hover actions of the bubble layout: react, reply and more, small and round, beside
@@ -4206,7 +4154,18 @@ struct MessageView: View {
         let room = message.isOwn ? bubbleFrame.minX : bubbleRowWidth - bubbleFrame.maxX
         let fits = room >= beyondReceipts + gap + bubbleActionsWidth
         let outwards = fits ? beyondReceipts + gap + bubbleActionsWidth : room
-        return HStack(spacing: 4) {
+        return roundActions
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { bubbleActionsWidth = $0 }
+            .offset(x: message.isOwn ? -outwards : outwards,
+                    y: fits ? 0 : -(bubbleFrame.height / 2 + 13 - Bubble.textInset.top + 1))
+            // Nothing until the row has been measured, rather than a moment on top of the bubble.
+            .opacity(bubbleRowWidth > 0 ? 1 : 0)
+            .modifier(HoverBarPlace(hover: hover, rowID: hoverID))
+    }
+
+    /// React, reply and more: the first nearest the bubble.
+    private var roundActions: some View {
+        HStack(spacing: 4) {
             if message.isOwn {
                 moreButton
                 replyButton
@@ -4217,12 +4176,6 @@ struct MessageView: View {
                 moreButton
             }
         }
-        .onGeometryChange(for: CGFloat.self, of: \.size.width) { bubbleActionsWidth = $0 }
-        .offset(x: message.isOwn ? -outwards : outwards,
-                y: fits ? 0 : -(bubbleFrame.height / 2 + 13 - Bubble.textInset.top + 1))
-        // Nothing until the row has been measured, rather than a moment on top of the bubble.
-        .opacity(bubbleRowWidth > 0 ? 1 : 0)
-        .modifier(HoverBarPlace(hover: hover, rowID: rowID))
     }
 
     private var reactButton: some View {
@@ -4382,7 +4335,7 @@ struct MessageView: View {
         .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
         // On the bar, the pointer stays with this message, even over the message above.
         .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .modifier(HoverBarPlace(hover: hover, rowID: rowID))
+        .modifier(HoverBarPlace(hover: hover, rowID: hoverID))
     }
 
     /// The people behind a reaction, by name, with "You" for this account and first.
@@ -4423,8 +4376,10 @@ struct MessageView: View {
     /// The message's content. A click on a spoiler shows it; on a room's link, opens the room
     /// (or asks to join it); other links open as LinkPolicy says. For VoiceOver, whose press on
     /// a link doesn't come as a click, Show Spoilers shows them all.
-    private var bodyView: some View {
-        bodyContent
+    private var bodyView: some View { opensLinks(bodyContent) }
+
+    private func opensLinks(_ content: some View) -> some View {
+        content
             // A mention shows the person's card (PersonCard).
             .mentionCards(timeline: timeline, media: media)
             .environment(\.openURL, OpenURLAction { url in
@@ -4608,18 +4563,16 @@ private struct OnPicture: ViewModifier {
     }
 }
 
-/// How far a line of the Flow layout goes on from where a message on it starts, for the message's
+/// How far a line of messages or pictures goes on from where one on it starts, for the message's
 /// hover actions to stay within it (`FlowActionsLayout`).
 private struct RoomFromHere: ViewModifier {
     @Binding var room: CGFloat
-    /// The words' column, which the line's end is that of.
-    let width: CGFloat
-    @Environment(\.ircNameWidth) private var nameWidth
+    /// Where the line ends, in its row.
+    let end: CGFloat
 
     func body(content: Content) -> some View {
-        let start = ConversationTableController.margin + FlowColumns.leading + nameWidth + FlowColumns.gap
         content.onGeometryChange(for: CGFloat.self, of: { proxy in
-            max(1, start + (width.isFinite ? width : 600) - proxy.frame(in: .named(ConversationCell.space)).minX)
+            max(1, end - proxy.frame(in: .named(ConversationCell.space)).minX)
         }) { room = $0 }
     }
 }

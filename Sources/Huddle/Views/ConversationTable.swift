@@ -9,6 +9,8 @@ enum ConversationItem: Equatable, Identifiable {
     case row(TimelineRow)
     /// In the Flow layout, a line of one or more messages, or of what happened in the room.
     case line(FlowLine)
+    /// In the other layouts, pictures sent one after another, side by side.
+    case pictures(FlowLine, in: MessageLayout)
     /// In a thread, between the root message and its replies.
     case repliesDivider(count: Int)
     /// Reminders come due in the room.
@@ -19,18 +21,19 @@ enum ConversationItem: Equatable, Identifiable {
         switch self {
         case .historyEdge: "conversation-history-edge"
         case .row(let row): row.id
-        case .line(let line): line.id
+        case .line(let line), .pictures(let line, _): line.id
         case .repliesDivider: "conversation-replies-divider"
         case .reminders: "conversation-due-reminders"
         case .typing: "conversation-typing"
         }
     }
 
-    /// The timeline's rows it shows, its own ID first: several on a line of the Flow layout.
+    /// The timeline's rows it shows, its own ID first: several on a line of the Flow layout, or
+    /// where pictures are side by side.
     var rowIDs: [String] {
         switch self {
         case .row(let row): [row.id]
-        case .line(let line): line.rows.map(\.id)
+        case .line(let line), .pictures(let line, _): line.rows.map(\.id)
         default: [id]
         }
     }
@@ -39,7 +42,15 @@ enum ConversationItem: Equatable, Identifiable {
     var receiptMessage: MessageRow? {
         switch self {
         case .row(let row): row.message
-        case .line(let line): line.receiptMessage
+        case .line(let line), .pictures(let line, _): line.receiptMessage
+        default: nil
+        }
+    }
+
+    /// The messages it shows several of, each in a place of its own (`FlowPlaces`).
+    var line: FlowLine? {
+        switch self {
+        case .line(let line), .pictures(let line, _): line
         default: nil
         }
     }
@@ -636,7 +647,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     private func rect(of id: String) -> NSRect? {
         guard let index = indexes[id] else { return nil }
         let row = table.rect(ofRow: index)
-        guard case .line(let line) = items[index], line.rows.count > 1,
+        guard let line = items[index].line, line.rows.count > 1,
               let view = table.rowView(atRow: index, makeIfNecessary: false) as? ConversationRowView,
               let frame = view.flowPlaces.frame(of: id, in: line) else { return row }
         return NSRect(x: row.minX, y: row.minY + frame.minY, width: row.width, height: frame.height)
@@ -780,7 +791,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     /// The message at a point of the table's (`messagePointedAt`).
     func message(at point: NSPoint, active: String?, bars: [String: CGRect]) -> String? {
         func isOnBar(_ id: String) -> Bool {
-            guard let bar = bars[id], let index = indexes[id] else { return false }
+            guard let bar = bars[id], let index = indexes[MessageHoverState.rowID(of: id)] else { return false }
             return bar.offsetBy(dx: 0, dy: table.rect(ofRow: index).minY).contains(point)
         }
         if let active, isOnBar(active) { return active }
@@ -792,7 +803,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         switch items[index] {
         case .row(let row):
             return row.isMessage ? row.id : nil
-        case .line(let line):
+        case .line(let line), .pictures(let line, _):
             guard line.kind != .notices else { return nil }
             // The one of the line's that the point is on, or nearest.
             guard let view = table.rowView(atRow: index, makeIfNecessary: false) as? ConversationRowView else { return line.id }

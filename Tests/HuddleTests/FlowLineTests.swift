@@ -260,6 +260,72 @@ final class FlowLineTests: XCTestCase {
         XCTAssertEqual(burst("gone"), "")
     }
 
+    /// The other layouts have the same strips, and every other row by itself.
+    func testOtherLayoutsHaveTheStripsToo() throws {
+        let rows = [
+            row("a", starts: true), row("b"),
+            try picture("c"), try picture("d"), try picture("e"),
+            try picture("f", caption: "look"), try picture("g"),
+            try picture("h", starts: true), row("i"), try picture("j"),
+            TimelineRow(id: "date", kind: .dateDivider(Date(timeIntervalSince1970: 0))),
+            try picture("k", starts: true), try picture("l"),
+        ]
+        func shape(from first: Int = 0, lastOfLine: String? = nil) -> [String] {
+            FlowLine.itemsWithPicturesTogether(rows, from: first, lastOfLine: lastOfLine).map { item in
+                switch item {
+                case .line(let line): "\(line.kind) " + line.rows.map(\.id).joined(separator: " ")
+                case .row(let row): row.id
+                }
+            }
+        }
+        XCTAssertEqual(shape(), ["a", "b", "pictures c d e", "pictures f g", "h", "i", "j", "date", "pictures k l"])
+        XCTAssertEqual(shape(from: 4), ["pictures c d e", "pictures f g", "h", "i", "j", "date", "pictures k l"],
+                       "a strip the first one drawn is in is whole")
+        XCTAssertEqual(shape(from: 11), ["pictures k l"])
+        XCTAssertEqual(shape(from: 11, lastOfLine: "k"), ["k", "l"], "a thread's first message is by itself")
+        XCTAssertEqual(shape(from: rows.count), [])
+        let strips = FlowLine.items(for: rows).filter { if case .line(let line) = $0 { line.kind == .pictures } else { false } }
+        let same = FlowLine.itemsWithPicturesTogether(rows).filter { if case .line = $0 { true } else { false } }
+        XCTAssertEqual(strips.map(Self.ids), same.map(Self.ids), "as Flow has them")
+    }
+
+    private static func ids(_ item: FlowLine.Item) -> [String] {
+        switch item {
+        case .line(let line): line.rows.map(\.id)
+        case .row(let row): [row.id]
+        }
+    }
+
+    /// Yours, in bubbles: a row that isn't full ends where the full ones do.
+    func testAStripEndingAtTheRight() {
+        let pictures = Array(repeating: CGSize(width: 360, height: 270), count: 5)
+        let left = PictureStrip(pictures, width: 500), right = PictureStrip(pictures, width: 500, endsAtRight: true)
+        XCTAssertEqual(left.lastRow.minX, 0)
+        XCTAssertLessThan(left.lastRow.maxX, 500)
+        XCTAssertEqual(right.lastRow.maxX, 500)
+        XCTAssertEqual(right.lastRow.width, left.lastRow.width)
+        XCTAssertEqual(right.frames.prefix(4), left.frames.prefix(4))
+        let one = PictureStrip(Array(pictures.prefix(2)), width: 500, endsAtRight: true)
+        XCTAssertEqual(one.frames, PictureStrip(Array(pictures.prefix(2)), width: 500).frames, "no wider than its pictures")
+        XCTAssertEqual(one.lastRow.size, one.size)
+    }
+
+    /// The words under a strip show actions of their own, for its first picture's message.
+    func testTheWordsUnderAStripAreTheFirstPictures() {
+        let words = MessageHoverState.wordsID(of: "a")
+        XCTAssertNotEqual(words, "a")
+        XCTAssertEqual(MessageHoverState.rowID(of: words), "a")
+        XCTAssertEqual(MessageHoverState.rowID(of: "a"), "a")
+        let hover = MessageHoverState()
+        hover.locate = { _, _ in words }
+        hover.resolveSoon()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(hover.row(words).isActive)
+        XCTAssertFalse(hover.row("a").isActive, "not over the picture")
+        XCTAssertTrue(hover.showsActions("a"), "its row's bar is up")
+        XCTAssertFalse(hover.showsActions("b"))
+    }
+
     func testAStripsRowsFillItsWidth() {
         let landscape = CGSize(width: 360, height: 270), portrait = CGSize(width: 225, height: 300)
         let strip = PictureStrip([landscape, portrait, landscape, landscape, portrait], width: 500)

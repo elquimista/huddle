@@ -3,7 +3,8 @@ import Foundation
 /// A line of the Flow layout, one row of the conversation's table: a message with it to itself,
 /// a few short ones side by side, one person's and the quick answers to them, the pictures
 /// someone sent one after another, or what happened in the room. It goes by its first row's ID,
-/// so it's the same line as more joins it.
+/// so it's the same line as more joins it. The other layouts have one for pictures only
+/// (`itemsWithPicturesTogether`).
 struct FlowLine: Equatable, Identifiable {
     enum Kind: Equatable {
         /// A message by itself: a long one, a reply, one with a link or a thread, a picture, a file.
@@ -151,19 +152,42 @@ struct FlowLine: Equatable, Identifiable {
         return image.caption == nil && image.isSticker == previous.isSticker
     }
 
+    /// Whether the row there is a picture that goes in a strip with the one before it.
+    private static func isPictureJoiningLast(_ index: Int, in rows: [TimelineRow]) -> Bool {
+        guard rows.indices.contains(index - 1), rows.indices.contains(index),
+              let message = rows[index].message, !message.showsHeader, let last = rows[index - 1].message else { return false }
+        return picture(message, joins: last)
+    }
+
     /// The pictures a message's was sent with, one after another, itself among them: those of its
-    /// strip, which are together in any layout. Only itself if none go with it.
+    /// strip. Only itself if none go with it.
     static func burst(around eventID: String, in rows: [TimelineRow]) -> [MessageRow] {
         guard let index = rows.lastIndex(where: { $0.eventID == eventID }) else { return [] }
-        func joins(_ index: Int) -> Bool {
-            guard rows.indices.contains(index - 1), rows.indices.contains(index),
-                  let message = rows[index].message, !message.showsHeader, let last = rows[index - 1].message else { return false }
-            return picture(message, joins: last)
-        }
         var first = index, last = index
-        while joins(first) { first -= 1 }
-        while joins(last + 1) { last += 1 }
+        while isPictureJoiningLast(first, in: rows) { first -= 1 }
+        while isPictureJoiningLast(last + 1, in: rows) { last += 1 }
         return rows[first...last].compactMap(\.message)
+    }
+
+    /// The rows as the other layouts have them, each by itself but for pictures sent one after
+    /// another, which are a line, as in Flow.
+    /// - Parameters:
+    ///   - first: the first row wanted; in the middle of a strip, all of the strip is there.
+    ///   - lastOfLine: as `items` has it.
+    static func itemsWithPicturesTogether(_ rows: [TimelineRow], from first: Int = 0, lastOfLine: String? = nil) -> [Item] {
+        func joins(_ index: Int) -> Bool {
+            isPictureJoiningLast(index, in: rows) && rows[index - 1].id != lastOfLine
+        }
+        var start = first
+        while joins(start) { start -= 1 }
+        var items: [Item] = []
+        while start < rows.count {
+            var end = start + 1
+            while joins(end) { end += 1 }
+            items.append(end - start > 1 ? .line(FlowLine(kind: .pictures, rows: Array(rows[start..<end]))) : .row(rows[start]))
+            start = end
+        }
+        return items
     }
 
     /// These rows in lines, each a line or, for a date and the "New" line, a row as ever.
@@ -241,8 +265,8 @@ struct FlowLine: Equatable, Identifiable {
     }
 }
 
-/// Where the pictures of a strip go: rows of one shared height, each picture in its own shape,
-/// full rows as wide as the strip. The last row isn't stretched, and a long burst stops at two
+/// Where the pictures of a strip go, in any layout: rows of one shared height, each picture in its
+/// own shape, full rows as wide as the strip. The last row isn't stretched, and a long burst stops at two
 /// rows, until it's asked for whole.
 struct PictureStrip: Equatable {
     /// The tallest a row is.
@@ -254,11 +278,15 @@ struct PictureStrip: Equatable {
     /// The pictures that show, in order: one frame each.
     var frames: [CGRect] = []
     var size = CGSize.zero
+    /// Around the pictures of the last row, which may end short of the strip.
+    var lastRow = CGRect.zero
     /// How many pictures the last frame stands for, itself among them, when not all show: "+5".
     var more = 0
 
-    /// - Parameter pictures: each picture's size as it would be drawn by itself (never enlarged).
-    init(_ pictures: [CGSize], width: CGFloat, showsAll: Bool = false) {
+    /// - Parameters:
+    ///   - pictures: each picture's size as it would be drawn by itself (never enlarged).
+    ///   - endsAtRight: whether a row that isn't full keeps to the right (your own, in bubbles).
+    init(_ pictures: [CGSize], width: CGFloat, showsAll: Bool = false, endsAtRight: Bool = false) {
         guard !pictures.isEmpty, width > 0 else { return }
         let shapes = pictures.map { $0.width > 0 && $0.height > 0 ? $0.width / $0.height : 4 / 3 }
         // Small pictures aren't enlarged to fill the row.
@@ -297,5 +325,10 @@ struct PictureStrip: Equatable {
             y += height + Self.spacing
         }
         size = CGSize(width: frames.map(\.maxX).max() ?? 0, height: y - Self.spacing)
+        let last = frames.indices.suffix(rows.last?.pictures.count ?? 0)
+        if endsAtRight, let end = frames.last?.maxX {
+            for index in last { frames[index].origin.x += size.width - end }
+        }
+        lastRow = frames[last].reduce(.null) { $0.union($1) }
     }
 }

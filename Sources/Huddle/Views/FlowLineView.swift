@@ -47,15 +47,20 @@ enum FlowColumns {
     }
 }
 
-/// Which part of a message a view of it in the Flow layout draws.
+/// Which part of a message a view of it draws in the Flow layout, or, of a strip of pictures, in any.
 enum FlowPiece: Equatable {
     /// All of it: on a line with others, or by itself; with who it's from before it, for an answer
     /// on someone else's line.
     case whole(isShared: Bool, isAnswer: Bool = false)
-    /// What was said with the first picture of a strip, above the strip.
-    case caption
-    /// A picture in a strip, this large; with the hover actions, unless its caption has them.
+    /// What was said with the first picture of a strip: what it's a reply to, its caption, or both.
+    case said(quote: Bool, caption: Bool)
+    /// A picture in a strip, this large; with the hover actions, unless what's said above has them.
     case picture(CGSize, hasActions: Bool)
+
+    /// Whether it's of a strip of pictures.
+    var isOfStrip: Bool {
+        if case .whole = self { false } else { true }
+    }
 }
 
 /// A line of the Flow layout: the time, and who it's from, where they start to talk; one message,
@@ -87,8 +92,6 @@ struct FlowLineView: View, Equatable {
     @Environment(\.timelineWidth) private var timelineWidth
     @Environment(\.flowPlaces) private var places
     @Environment(\.receiptPlacement) private var receiptPlacement
-    /// Counts the pictures found to be of another shape than their sender said.
-    @State private var reshaped = 0
 
     var body: some View {
         if line.kind == .notices {
@@ -125,7 +128,10 @@ struct FlowLineView: View, Equatable {
             // Level with the time, by their middles, however tall the line; and without a say in
             // how tall it is.
             Color.clear.frame(width: FlowColumns.gap + FlowColumns.receipts, height: 0)
-                .overlay(alignment: .trailing) { receiptMarks.fixedSize() }
+                .overlay(alignment: .trailing) {
+                    LineReceipts(line: line, layout: .flow, media: media, space: receipts, mostAvatars: FlowColumns.mostAvatars)
+                        .fixedSize()
+                }
                 .alignmentGuide(.firstTextBaseline) { _ in FlowColumns.middleOfTime }
         }
         .padding(.top, FlowColumns.spacing(above: line))
@@ -144,7 +150,10 @@ struct FlowLineView: View, Equatable {
 
     @ViewBuilder private func words(pointedAt: String?) -> some View {
         if line.kind == .pictures {
-            strip(pointedAt: pointedAt)
+            PictureStripView(line: line, timeline: timeline, media: media, actions: actions, highlightedRow: highlightedRow,
+                             editingRow: editingRow, searchingFor: searchingFor, receipts: receipts,
+                             width: FlowColumns.words(in: timelineWidth > 0 ? timelineWidth : 700, names: nameWidth))
+                .modifier(TopBaseline(isOn: !(line.messages.first.map(PictureStripView.saysSomething) ?? false)))
         } else {
             let _ = places?.expect(line.rows.map { .init(id: $0.id, member: $0.id) }, of: line.id)
             let answers = line.answers
@@ -167,14 +176,13 @@ struct FlowLineView: View, Equatable {
         }
     }
 
-    @ViewBuilder private func piece(_ row: TimelineRow, _ piece: FlowPiece, id: String? = nil) -> some View {
+    @ViewBuilder private func piece(_ row: TimelineRow, _ piece: FlowPiece) -> some View {
         // Always a message: a line of notices has no pieces.
         if let message = row.message {
             MessageView(rowID: row.id, message: message, timeline: timeline, media: media, actions: actions,
                         isHighlighted: row.id == highlightedRow, isBeingEdited: row.id == editingRow,
-                        searchingFor: searchingFor, receipts: receipts, piece: piece,
-                        pictureReshaped: { reshaped += 1 })
-                .modifier(FlowPieceFrame(places: places, id: id ?? row.id))
+                        searchingFor: searchingFor, receipts: receipts, piece: piece)
+                .modifier(FlowPieceFrame(places: places, id: row.id))
         }
     }
 
@@ -188,86 +196,6 @@ struct FlowLineView: View, Equatable {
         case .emote, .redacted, .undecryptable, .unsupported: true
         case .image(let image): image.caption != nil
         case .audio, .file, .attachment: false
-        }
-    }
-
-    // MARK: Pictures
-
-    private func strip(pointedAt: String?) -> some View {
-        let opened = openings.row(line.id)
-        let width = FlowColumns.words(in: timelineWidth > 0 ? timelineWidth : 700, names: nameWidth)
-        // Read here, so that a picture found to be of another shape has the strip laid out again.
-        let _ = reshaped
-        let strip = PictureStrip(line.messages.map(Self.pictureSize), width: width, showsAll: opened.showsAllPictures)
-        let shown = Array(zip(line.rows, strip.frames).enumerated())
-        let hasCaption = line.messages.first.map(Self.hasCaption) ?? false
-        let _ = places?.expect((hasCaption ? [.init(id: Self.captionID, member: line.id)] : [])
-            + shown.map { index, item in
-                .init(id: item.0.id, member: strip.more > 0 && index == shown.count - 1 ? nil : item.0.id)
-            }, of: line.id)
-        return VStack(alignment: .leading, spacing: 2) {
-            if hasCaption {
-                piece(line.rows[0], .caption, id: Self.captionID)
-                    .zIndex(1)
-            }
-            FramesLayout(frames: strip.frames, size: strip.size) {
-                ForEach(shown, id: \.element.0.id) { index, item in
-                    let (row, frame) = item
-                    if strip.more > 0, index == shown.count - 1 {
-                        MorePicturesTile(message: row.message, count: strip.more, size: frame.size, media: media,
-                                         isHidden: row.eventID.map(timeline.hiddenMedia.contains) ?? false) {
-                            opened.showsAllPictures = true
-                        }
-                        .modifier(FlowPieceFrame(places: places, id: row.id))
-                    } else {
-                        piece(row, .picture(frame.size, hasActions: !(hasCaption && index == 0)))
-                            .zIndex(row.id == pointedAt ? 1 : 0)
-                    }
-                }
-            }
-            .padding(.leading, FlowColumns.inset)
-            .padding(.vertical, 2)
-        }
-        .modifier(TopBaseline(isOn: !hasCaption))
-        // Gone to, a picture past those showing is shown, with the rest.
-        .onChange(of: highlightedRow, initial: true) { _, wanted in
-            guard let wanted, strip.more > 0, !shown.dropLast().contains(where: { $0.element.0.id == wanted }) else { return }
-            opened.showsAllPictures = true
-        }
-    }
-
-    private static let captionID = "caption"
-
-    /// Whether something was said with a picture: a caption, or that it's a reply.
-    private static func hasCaption(_ message: MessageRow) -> Bool {
-        guard case .image(let image) = message.body else { return false }
-        return image.caption != nil || message.replyTo != nil
-    }
-
-    /// A picture's size as it would be by itself, in the shape it's known to have.
-    private static func pictureSize(_ message: MessageRow) -> CGSize {
-        guard case .image(let image) = message.body else { return .zero }
-        return image.displaySize(for: ImageShapes.corrected(for: image) ?? image.pixelSize)
-    }
-
-    // MARK: Receipts
-
-    /// The line's read receipts, or its last message's ticks, as `MessageView.receiptMarks` has a
-    /// message's: laid out here, drawn by the table.
-    @ViewBuilder private var receiptMarks: some View {
-        if let message = line.receiptMessage {
-            if let receiptPlacement {
-                ReceiptView(message: message, media: media, space: receipts, mostAvatars: FlowColumns.mostAvatars)
-                    .mask { Color.clear }
-                    .allowsHitTesting(false)
-                    .onGeometryChange(for: CGRect.self, of: { [id = line.id] proxy in
-                        let frame = proxy.frame(in: .named(ConversationCell.space))
-                        if receiptPlacement.layout == .flow { receiptPlacement.note(id, frame) }
-                        return frame
-                    }) { _ in }
-            } else {
-                ReceiptView(message: message, media: media, space: receipts, mostAvatars: FlowColumns.mostAvatars)
-            }
         }
     }
 
@@ -296,15 +224,15 @@ struct FlowLineView: View, Equatable {
             }
             return above + lines * (16 + 2 * FlowColumns.wordsPadding)
         case .pictures:
-            let caption = line.messages.first.map(hasCaption) ?? false
-            return above + 4 + PictureStrip(line.messages.map(pictureSize), width: words).size.height + (caption ? 20 : 0)
+            let caption = line.messages.first.map(PictureStripView.saysSomething) ?? false
+            return above + 4 + PictureStrip(line.messages.map(PictureStripView.size), width: words).size.height + (caption ? 20 : 0)
         case .single:
             guard let message = line.messages.first else { return above + 18 }
             var height = above
             switch message.body {
             case .text(let text), .emote(let text): height += textHeight(text)
             case .image(let image):
-                height += pictureSize(message).height + 8 + (image.caption.map { textHeight($0) + 3 } ?? 0)
+                height += PictureStripView.size(message).height + 8 + (image.caption.map { textHeight($0) + 3 } ?? 0)
             case .audio: height += 52
             case .file: height += 58
             default: height += 24
@@ -313,43 +241,6 @@ struct FlowLineView: View, Equatable {
             if message.thread != nil { height += 30 }
             return height
         }
-    }
-}
-
-/// The last picture showing of a long burst, dimmed, and how many are behind it, itself among
-/// them; clicked, they all show.
-private struct MorePicturesTile: View {
-    let message: MessageRow?
-    let count: Int
-    let size: CGSize
-    let media: MediaLoader
-    let isHidden: Bool
-    let showAll: () -> Void
-    @State private var isHovering = false
-
-    var body: some View {
-        Button(action: showAll) {
-            ZStack {
-                if case .image(let image)? = message?.body {
-                    ImageMessageView(image: image, media: media, sendState: nil, localPreview: message?.localPreview,
-                                     open: { _ in }, isHidden: isHidden, frame: size)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-                Color.black.opacity(isHovering ? 0.4 : 0.52)
-                Text("+\(count)")
-                    .font(.system(size: size.width < 60 ? 15 : 20, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
-            }
-            .frame(width: size.width, height: size.height)
-            .clipShape(RoundedRectangle(cornerRadius: min(10, min(size.width, size.height) * 0.18), style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHoverInFrontWindow { isHovering = $0 }
-        .help("Show \(count) more pictures")
-        .accessibilityLabel("Show \(count) more pictures")
     }
 }
 
@@ -603,21 +494,6 @@ struct SharedLineLayout: Layout {
     }
 }
 
-/// Views each at a frame of its own.
-private struct FramesLayout: Layout {
-    let frames: [CGRect]
-    let size: CGSize
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { size }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (subview, frame) in zip(subviews, frames) {
-            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
-                          proposal: ProposedViewSize(frame.size))
-        }
-    }
-}
-
 /// Words, and their reactions right after them, on the last line; or under them, where there's no
 /// room beside. Those beside the words don't make the line taller: they reach a little into the
 /// space above and below it (`FlowColumns.wordsPadding`), so that nothing moves as someone reacts.
@@ -782,7 +658,7 @@ final class FlowPlaces: @unchecked Sendable {
 }
 
 /// Notes where a piece of a line is (`FlowPlaces`), as each layout works it out.
-private struct FlowPieceFrame: ViewModifier {
+struct FlowPieceFrame: ViewModifier {
     let places: FlowPlaces?
     let id: String
 
