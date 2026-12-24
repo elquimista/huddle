@@ -257,18 +257,23 @@ struct TimelineView: View {
     @State private var firstShownID: String?
     private static let rowsAtFirst = 30
 
-    /// The names column (IRC's and Flow's): as dragged just now, or as saved for the room.
+    /// The names column (IRC's and Flow's): as dragged just now, or as the room has it.
     private var nameWidth: CGFloat {
-        draggedNameWidth ?? IRCNameWidths.shared.width(for: timeline.roomID)
+        draggedNameWidth ?? Self.nameWidth(in: timeline, hasColon: layout == .flow)
     }
 
-    /// Wide enough for the longest name in the conversation, for a double-click on the edge.
-    private func fittedNameWidth() -> CGFloat {
-        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-        let widest = timeline.rows.compactMap(\.message).map(\.senderName).reduce(CGFloat(0)) { widest, name in
-            max(widest, (name as NSString).size(withAttributes: [.font: font]).width)
-        }
-        return IRCNameColumn.clamped(widest > 0 ? ceil(widest) + 2 : IRCNameColumn.defaultWidth)
+    /// As it was dragged to in the room, or as wide as the names in the conversation need.
+    private static func nameWidth(in timeline: RoomTimeline, hasColon: Bool) -> CGFloat {
+        IRCNameWidths.shared.width(for: timeline.roomID) ?? timeline.nameColumn.width(hasColon: hasColon)
+    }
+
+    /// A double-click on the edge: back to as wide as the names need, after a drag. The longest
+    /// name may need more than the column takes by itself: then as wide as that, and back again.
+    private func fitNames() {
+        let all = timeline.nameColumn.width(hasColon: layout == .flow, atMost: IRCNameColumn.widths.upperBound)
+        let isCutOff = all > timeline.nameColumn.width(hasColon: layout == .flow)
+        let widths = IRCNameWidths.shared
+        widths.setWidth(isCutOff && widths.width(for: timeline.roomID) != all ? all : nil, for: timeline.roomID)
     }
 
     /// The rows drawn: from `firstShownID` on, or all of them.
@@ -857,10 +862,12 @@ struct TimelineView: View {
             .padding(.top, 8)
             .overlay(alignment: .topLeading) {
                 if layout == .irc {
-                    NameColumnHandle(width: nameWidth, dragged: $draggedNameWidth,
-                                     fitted: fittedNameWidth) { width in
+                    // The messages re-wrap for the new width: keep the one being read in place.
+                    NameColumnHandle(width: nameWidth, dragged: $draggedNameWidth, fit: {
+                        fitNames()
+                        messagesWillRewrap(proxy)
+                    }) { width in
                         IRCNameWidths.shared.setWidth(width, for: timeline.roomID)
-                        // The messages re-wrap for the new width: keep the one being read in place.
                         messagesWillRewrap(proxy)
                     }
                     .offset(x: 16 + IRCNameColumn.leading + nameWidth + 4 - NameColumnHandle.width / 2)
@@ -928,7 +935,7 @@ struct TimelineView: View {
         .onGeometryChange(for: EdgeInsets.self, of: { $0.safeAreaInsets }) { tableInsets = $0 }
         .overlay(alignment: .topLeading) {
             if layout.hasNameColumn {
-                NameColumnHandle(width: nameWidth, dragged: $draggedNameWidth, fitted: fittedNameWidth) { width in
+                NameColumnHandle(width: nameWidth, dragged: $draggedNameWidth, fit: fitNames) { width in
                     IRCNameWidths.shared.setWidth(width, for: timeline.roomID)
                 }
                 .offset(x: nameColumnEdge)
@@ -951,7 +958,10 @@ struct TimelineView: View {
             }
             controller.onPointerOrRowsMoved = { [hoverState] in hoverState.resolveSoon() }
             hoverState.locate = { [weak controller] in controller?.messagePointedAt(active: $0, bars: $1) }
-            controller.estimate = Self.estimatedHeight
+            controller.estimate = { [timeline] item, width in
+                // (Only Flow's lines are estimated by it.)
+                Self.estimatedHeight(of: item, width: width, names: Self.nameWidth(in: timeline, hasColon: true))
+            }
             controller.receiptsContent = { [media] layout in AnyView(ReceiptsLayer(layout: layout, media: media)) }
             place.scrollView = controller.scrollView
             if AppEnvironment.isDev { DevHooks.conversationScrollView = controller.scrollView }
@@ -1121,13 +1131,13 @@ struct TimelineView: View {
     /// A guess at an item's height before it has been drawn, close enough that the scroll bar
     /// and a jump far back are about right; the row being read is put back in place as each
     /// row tells its own.
-    private static func estimatedHeight(of item: ConversationItem, width: CGFloat) -> CGFloat {
+    private static func estimatedHeight(of item: ConversationItem, width: CGFloat, names nameWidth: CGFloat) -> CGFloat {
         switch item {
         case .historyEdge: return 40
         case .repliesDivider: return 32
         case .reminders: return 1
         case .typing: return 30
-        case .line(let line): return FlowLineView.estimatedHeight(of: line, width: width)
+        case .line(let line): return FlowLineView.estimatedHeight(of: line, width: width, names: nameWidth)
         case .row(let row):
             switch row.kind {
             case .dateDivider: return 36
@@ -5231,7 +5241,7 @@ private struct NameColumnHandle: View {
 
     let width: CGFloat
     @Binding var dragged: CGFloat?
-    let fitted: () -> CGFloat
+    let fit: () -> Void
     let commit: (CGFloat) -> Void
     @State private var isHovering = false
     @State private var dragStart: CGFloat?
@@ -5270,7 +5280,7 @@ private struct NameColumnHandle: View {
                         updateCursor()
                     }
             )
-            .onTapGesture(count: 2) { commit(fitted()) }
+            .onTapGesture(count: 2, perform: fit)
             .onDisappear {
                 if cursorShown { NSCursor.pop() }
                 cursorShown = false
@@ -5284,7 +5294,7 @@ private struct NameColumnHandle: View {
                     Text("Names column width")
                 }
                 .accessibilityValue("\(Int(width)) points")
-                .accessibilityAction(named: "Fit to Longest Name") { commit(fitted()) }
+                .accessibilityAction(named: "Fit to Longest Name", fit)
             }
     }
 

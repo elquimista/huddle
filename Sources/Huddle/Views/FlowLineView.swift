@@ -14,6 +14,12 @@ enum FlowColumns {
     /// layout's rows there, and a little closer where the same person goes on.
     static let lineSpacing: CGFloat = 1
     static let turnSpacing: CGFloat = 2
+    /// More, above what comes after a while of silence.
+    static let pauseSpacing: CGFloat = 12
+
+    static func spacing(above line: FlowLine) -> CGFloat {
+        lineSpacing + (line.standsApart ? turnSpacing : 0) + (line.isAfterPause ? pauseSpacing : 0)
+    }
 
     private static let timeFont = NSFont.monospacedDigitSystemFont(
         ofSize: NSFont.preferredFont(forTextStyle: .caption1).pointSize, weight: .regular)
@@ -120,7 +126,7 @@ struct FlowLineView: View, Equatable {
                 .overlay(alignment: .trailing) { receiptMarks.fixedSize() }
                 .alignmentGuide(.firstTextBaseline) { _ in FlowColumns.middleOfTime }
         }
-        .padding(.top, FlowColumns.lineSpacing + (line.standsApart ? FlowColumns.turnSpacing : 0))
+        .padding(.top, FlowColumns.spacing(above: line))
         .padding(.bottom, FlowColumns.lineSpacing)
     }
 
@@ -266,9 +272,9 @@ struct FlowLineView: View, Equatable {
     // MARK: Before it's drawn
 
     /// A guess at a line's height, for the table (`TimelineView.estimatedHeight`).
-    static func estimatedHeight(of line: FlowLine, width: CGFloat) -> CGFloat {
-        let words = FlowColumns.words(in: width, names: IRCNameColumn.defaultWidth)
-        let above = 2 * FlowColumns.lineSpacing + (line.standsApart ? FlowColumns.turnSpacing : 0)
+    static func estimatedHeight(of line: FlowLine, width: CGFloat, names nameWidth: CGFloat) -> CGFloat {
+        let words = FlowColumns.words(in: width, names: nameWidth)
+        let above = FlowColumns.spacing(above: line) + FlowColumns.lineSpacing
         func textHeight(_ text: String) -> CGFloat { 2 + max(1, ceil(CGFloat(text.count) * 6.8 / words)) * 16 }
         switch line.kind {
         case .notices:
@@ -382,7 +388,7 @@ private struct FlowNotices: View {
             }
         }
         .padding(.leading, leading - FlowColumns.inset)
-        .padding(.top, FlowColumns.lineSpacing + (line.standsApart ? FlowColumns.turnSpacing : 0))
+        .padding(.top, FlowColumns.spacing(above: line))
         .padding(.bottom, FlowColumns.lineSpacing)
         .frame(maxWidth: .infinity, alignment: .leading)
     }

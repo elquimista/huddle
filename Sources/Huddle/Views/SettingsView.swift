@@ -161,9 +161,10 @@ extension EnvironmentValues {
     @Entry var accountSession: AccountSession? = nil
 }
 
-/// The IRC layout's column of names: each room's as wide as it was last dragged to there, and
-/// the standard width in a room where it never was.
+/// The IRC layout's column of names, and Flow's: each room's as wide as it was last dragged to
+/// there, and as its names need in a room where it never was (`NameColumnFit`).
 enum IRCNameColumn {
+    /// Before any name is known.
     static let defaultWidth: CGFloat = 88
     static let widths: ClosedRange<CGFloat> = 40...260
     /// Where the column starts: after the time.
@@ -174,32 +175,46 @@ enum IRCNameColumn {
     }
 }
 
-/// The rooms' names column widths, by room ID, read from the defaults once and kept in memory:
+/// The rooms' names column widths as dragged, by room ID, read from the defaults once and kept in memory:
 /// looking one up as a conversation draws costs nothing, and a room open in two places (the
 /// conversation and a thread beside it) follows a change made in either.
 @MainActor @Observable
 final class IRCNameWidths {
     static let shared = IRCNameWidths()
     private static let key = "ircNameColumnWidths"
+    private static let neededKey = "nameColumnNeeds"
 
     private var widths: [String: Double]
+    /// What each room's names needed when it was last open, for its column to start at.
+    @ObservationIgnored private var needed: [String: Double]
 
     private init() {
-        widths = (UserDefaults.standard.dictionary(forKey: Self.key) ?? [:]).compactMapValues { ($0 as? NSNumber)?.doubleValue }
+        func saved(_ key: String) -> [String: Double] {
+            (UserDefaults.standard.dictionary(forKey: key) ?? [:]).compactMapValues { ($0 as? NSNumber)?.doubleValue }
+        }
+        widths = saved(Self.key)
+        needed = saved(Self.neededKey)
     }
 
-    func width(for roomID: String) -> CGFloat {
-        IRCNameColumn.clamped(widths[roomID].map { CGFloat($0) } ?? IRCNameColumn.defaultWidth)
+    /// The width a room's was dragged to; nil where it goes by the names.
+    func width(for roomID: String) -> CGFloat? {
+        widths[roomID].map { IRCNameColumn.clamped(CGFloat($0)) }
     }
 
-    /// Saved only when it changes, and the standard width not at all: a room set back to it is
-    /// one fewer to remember.
-    func setWidth(_ width: CGFloat, for roomID: String) {
-        let width = IRCNameColumn.clamped(width)
-        let saved: Double? = width == IRCNameColumn.defaultWidth ? nil : Double(width)
+    /// Saved only when it changes; nil has it go by the names again.
+    func setWidth(_ width: CGFloat?, for roomID: String) {
+        let saved = width.map { Double(IRCNameColumn.clamped($0)) }
         guard widths[roomID] != saved else { return }
         widths[roomID] = saved
         UserDefaults.standard.set(widths, forKey: Self.key)
+    }
+
+    func needed(in roomID: String) -> CGFloat { CGFloat(needed[roomID] ?? 0) }
+
+    func setNeeded(_ width: CGFloat, in roomID: String) {
+        guard needed[roomID] != Double(width) else { return }
+        needed[roomID] = Double(width)
+        UserDefaults.standard.set(needed, forKey: Self.neededKey)
     }
 }
 

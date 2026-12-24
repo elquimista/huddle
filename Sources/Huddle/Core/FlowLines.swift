@@ -22,6 +22,8 @@ struct FlowLine: Equatable, Identifiable {
     let rows: [TimelineRow]
     /// Whether a date or the "New" line is right above it.
     var isUnderDivider = false
+    /// Whether nothing was said, and nothing happened, for a while before it (`pause`).
+    var isAfterPause = false
     /// Whether the messages before it ended with an answer: whoever goes on from theirs is named
     /// here too, or it would read as from the person named beside the line above.
     var followsAnswer = false
@@ -70,6 +72,10 @@ struct FlowLine: Equatable, Identifiable {
         default: "an earlier message"
         }
     }
+
+    /// How long a silence has to be to show as space, in seconds: as in the bubble layout, which
+    /// says the time after one (`MessageRow.startsAfterPause`).
+    static let pause: TimeInterval = 900
 
     // MARK: Which messages share a line
 
@@ -182,11 +188,16 @@ struct FlowLine: Equatable, Identifiable {
         var hasAnswers = false
         var followsAnswer = false
         var isUnderDivider = false
+        // When the last message was sent, or the last thing happened; and whether the open line
+        // came a while after what was before it.
+        var last: Date?
+        var isAfterPause = false
 
         func close(before index: Int) {
             if let open {
                 if index > first {
                     items.append(.line(FlowLine(kind: open.kind, rows: open.rows, isUnderDivider: isUnderDivider,
+                                                isAfterPause: isAfterPause && !isUnderDivider,
                                                 followsAnswer: followsAnswer && open.kind != .notices)))
                 }
                 isUnderDivider = false
@@ -195,9 +206,13 @@ struct FlowLine: Equatable, Identifiable {
             open = nil
             isOpenToWords = false
             hasAnswers = false
+            isAfterPause = false
         }
 
         for (index, row) in rows.enumerated() {
+            let date = row.messageDate ?? row.noticeDate
+            let comesAfterPause = if let date, let last { date.timeIntervalSince(last) >= pause } else { false }
+            if let date { last = date }
             switch row.kind {
             case .message(let message):
                 let isWords = canShare(message) && !standsAlone(message)
@@ -217,6 +232,7 @@ struct FlowLine: Equatable, Identifiable {
                 }
                 close(before: index)
                 open = (isWords ? .shared : .single, [row])
+                isAfterPause = comesAfterPause
                 isOpenToWords = isWords
             case .notice:
                 if open?.kind == .notices {
@@ -224,6 +240,7 @@ struct FlowLine: Equatable, Identifiable {
                 } else {
                     close(before: index)
                     open = (.notices, [row])
+                    isAfterPause = comesAfterPause
                 }
             case .dateDivider, .readMarker:
                 close(before: index)

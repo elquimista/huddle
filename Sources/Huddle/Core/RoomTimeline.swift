@@ -528,6 +528,7 @@ final class RoomTimeline {
          focusedOn focusedEvent: String? = nil) {
         self.room = room
         roomID = room.id()
+        nameColumn = NameColumnFit(start: IRCNameWidths.shared.needed(in: room.id()))
         self.threadRoot = threadRoot
         self.isPinnedList = isPinnedList
         self.isMediaList = isMediaList
@@ -851,6 +852,7 @@ final class RoomTimeline {
         let oldFirst = self.rows.first(where: \.isMessage)?.id
         let newFirst = rows.first(where: \.isMessage)?.id
         self.rows = rows
+        updateNameColumn()
         updateNewMessages()
         forgetDeletedHiddenMedia()
         if isLive { updateLatestReaction() }
@@ -860,6 +862,15 @@ final class RoomTimeline {
         }
         fetchMissingReplyDetails()
         if PerfLog.isOn, isLive { PerfLog.rebuilt(items: items.count, rows: rows.count, converted: converted, started: started) }
+    }
+
+    /// How wide the names in it need their column to be, in the layouts that have one.
+    private(set) var nameColumn: NameColumnFit
+
+    private func updateNameColumn() {
+        var fit = nameColumn
+        if fit.note(rows) { nameColumn = fit }
+        if isLive, let needed = fit.toRemember(rowsLoaded: rows.count) { IRCNameWidths.shared.setNeeded(needed, in: roomID) }
     }
 
     /// The rows for the items, from what's kept of them where they haven't changed, and how
