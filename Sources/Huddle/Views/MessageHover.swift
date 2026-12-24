@@ -8,7 +8,8 @@ import SwiftUI
 /// half the pointer is over the message above as well, and on its own each message would take
 /// it as being hovered: the bar would jump to the message above just as the pointer reached for
 /// one of its buttons. Here the bar's own message wins, and the message above only gets its
-/// actions once the pointer leaves the bar.
+/// actions once the pointer leaves the bar. On its way to the bar from beside it, the pointer
+/// crosses the message above too: the bar waits for it, while it's heading there (`HoverAim`).
 ///
 /// Worked out from where the pointer is (`locate`) each time it moves over the conversation or
 /// leaves it, the conversation scrolls or its rows change, or something over it goes away. Each
@@ -35,7 +36,7 @@ final class MessageHoverState {
     var locate: (@MainActor (_ active: String?, _ bars: [String: CGRect]) -> String?)?
     /// Where each action bar showing is, in its message's row (`ConversationCell.space`): the
     /// active message's, and that of one with its menu or emoji picker open.
-    private var bars: [String: CGRect] = [:]
+    private(set) var bars: [String: CGRect] = [:]
     /// Without `locate`: the messages under the pointer, the one it came to last at the end.
     private var hovered: [String] = []
     /// Without `locate`: the message whose action bar is under the pointer.
@@ -123,6 +124,45 @@ final class MessageHoverState {
             if let next { row(next).isActive = true }
             active = next
         }
+    }
+}
+
+/// Whether the pointer, off a message now, is on its way to that message's action bar, which is over
+/// the message above, or beside the pointer: the bar stays for it then, whatever it crosses.
+///
+/// It's on its way while it goes more towards the bar than past it, no higher than the bar, and
+/// doesn't stop short of it.
+struct HoverAim {
+    /// How long the pointer may stop on its way.
+    static let patience: TimeInterval = 0.3
+    /// How far over the bar, or under where it left the message, it may stray.
+    private static let margin: CGFloat = 8
+
+    /// Where it was last on the message.
+    private var start: CGPoint?
+    /// The closest it has come to the bar since, and when.
+    private var closest = CGFloat.infinity
+    private var closestSince: TimeInterval = 0
+
+    mutating func isOnMessage(at point: CGPoint) {
+        start = point
+        closest = .infinity
+    }
+
+    mutating func isHeading(for bar: CGRect, at point: CGPoint, now: TimeInterval) -> Bool {
+        guard let start, point.y > bar.minY - Self.margin, point.y < max(start.y, bar.maxY) + Self.margin else { return false }
+        let left = Self.distance(from: point, to: bar)
+        let covered = Self.distance(from: start, to: bar) - left
+        guard covered >= 0.6 * hypot(point.x - start.x, point.y - start.y) - 2 else { return false }
+        if left < closest - 0.5 {
+            closest = left
+            closestSince = now
+        }
+        return now - closestSince < Self.patience
+    }
+
+    private static func distance(from point: CGPoint, to bar: CGRect) -> CGFloat {
+        hypot(max(bar.minX - point.x, 0, point.x - bar.maxX), max(bar.minY - point.y, 0, point.y - bar.maxY))
     }
 }
 

@@ -179,8 +179,9 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     /// How far each cell's view reaches up over the row above: the hover bar rides the top edge
     /// of its message, its upper half over the one above, and it must be both drawn and clickable there.
     static let overhang: CGFloat = 40
-    /// Whether a row is showing its hover bar, which then takes clicks over the row above.
-    var showsHoverBar: (String) -> Bool = { _ in false }
+    /// The hover bars showing, by message, each where it is in its row (`MessageHoverState.bars`):
+    /// they take the clicks over the rows above.
+    var hoverBars: () -> [String: CGRect] = { [:] }
 
     /// Told when which message the pointer is on (`messagePointedAt`) may have changed: it moved
     /// over the conversation or left it, the rows moved under it, or something over them has gone.
@@ -592,19 +593,25 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         table.enumerateAvailableRowViews { view, row in (view as? ConversationRowView)?.order(CGFloat(row)) }
     }
 
-    /// Whether a click at this point in a row (its own coordinates) is for the row below's hover
-    /// bar, which reaches up over it.
-    fileprivate func pointBelongsBelow(_ view: ConversationRowView, atRowY y: CGFloat) -> Bool {
-        guard y > view.bounds.height - Self.overhang else { return false }
-        let row = table.row(for: view)
-        guard row >= 0, row + 1 < items.count else { return false }
-        return items[row + 1].rowIDs.contains(where: showsHoverBar)
+    /// The row whose hover bar is at a point of the table's, to take a click there: one can reach
+    /// over two rows above it, where they're a line of text each.
+    func rowOfHoverBar(at point: NSPoint) -> Int? {
+        let bars = hoverBars()
+        return bars.keys.compactMap { id in place(of: id, in: bars).flatMap { $0.frame.contains(point) ? $0.row : nil } }.max()
     }
 
-    /// Whether a message of the row view's is showing its hover bar.
-    fileprivate func showsHoverBar(in view: ConversationRowView) -> Bool {
-        guard let id = view.itemID, let index = indexes[id] else { return false }
-        return items[index].rowIDs.contains(where: showsHoverBar)
+    /// Where a message's hover bar is on the table, and the message's row.
+    private func place(of id: String, in bars: [String: CGRect]) -> (row: Int, frame: CGRect)? {
+        guard let bar = bars[id], let row = indexes[MessageHoverState.rowID(of: id)] else { return nil }
+        return (row, bar.offsetBy(dx: 0, dy: table.rect(ofRow: row).minY))
+    }
+
+    /// Whether a click at a point of a row's view (its overhang included) is the row's to take.
+    fileprivate func takesClick(_ view: ConversationRowView, at point: NSPoint) -> Bool {
+        let row = table.row(for: view)
+        guard row >= 0 else { return point.y >= Self.overhang }
+        let place = NSPoint(x: point.x, y: table.rect(ofRow: row).minY + point.y - Self.overhang)
+        return rowOfHoverBar(at: place).map { $0 == row } ?? (point.y >= Self.overhang)
     }
 
     // MARK: The place
@@ -783,16 +790,31 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     @objc private func uncovered() { lookAgain() }
 
     /// The message the pointer is on, if it's on one: the message whose hover bar it's on, `active`'s
-    /// before another's, even over the row above; else the one whose row it's on.
+    /// before another's, even over the row above, or on its way to `active`'s; else the one whose
+    /// row it's on.
     func messagePointedAt(active: String?, bars: [String: CGRect]) -> String? {
-        pointer.flatMap { message(at: $0, active: active, bars: bars) }
+        aimCheck?.cancel()
+        guard let pointer else { return nil }
+        let found = message(at: pointer, active: active, bars: bars)
+        guard let active, found != active, let bar = place(of: active, in: bars)?.frame,
+              aim.isHeading(for: bar, at: pointer, now: ProcessInfo.processInfo.systemUptime) else {
+            aim.isOnMessage(at: pointer)
+            return found
+        }
+        // If it stops there, nothing else says so.
+        let check = DispatchWorkItem { [weak self] in self?.onPointerOrRowsMoved?() }
+        aimCheck = check
+        DispatchQueue.main.asyncAfter(deadline: .now() + HoverAim.patience + 0.02, execute: check)
+        return active
     }
+
+    private var aim = HoverAim()
+    private var aimCheck: DispatchWorkItem?
 
     /// The message at a point of the table's (`messagePointedAt`).
     func message(at point: NSPoint, active: String?, bars: [String: CGRect]) -> String? {
         func isOnBar(_ id: String) -> Bool {
-            guard let bar = bars[id], let index = indexes[MessageHoverState.rowID(of: id)] else { return false }
-            return bar.offsetBy(dx: 0, dy: table.rect(ofRow: index).minY).contains(point)
+            place(of: id, in: bars)?.frame.contains(point) == true
         }
         if let active, isOnBar(active) { return active }
         if let other = bars.keys.first(where: isOnBar) { return other }
@@ -1191,21 +1213,15 @@ final class ConversationRowView: NSTableRowView {
 }
 
 /// A row's SwiftUI view, on the overlay over its row and the strip above it (`ConversationRowView`).
-/// It takes clicks on its own row, but for where the row below's hover bar reaches up over it;
-/// and over the row above, only where its own hover bar shows.
+/// It takes clicks on its own row, but for where the hover bar of a row below reaches up over it;
+/// and over the rows above, only on its own hover bar.
 final class ConversationHostView: NSHostingView<AnyView> {
     weak var row: ConversationRowView?
     weak var controller: ConversationTableController?
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        guard bounds.contains(local), let row, let controller else { return nil }
-        let overhang = ConversationTableController.overhang
-        if local.y >= overhang {
-            if controller.pointBelongsBelow(row, atRowY: local.y - overhang) { return nil }
-            return super.hitTest(point)
-        }
-        guard controller.showsHoverBar(in: row) else { return nil }
+        guard bounds.contains(local), let row, let controller, controller.takesClick(row, at: local) else { return nil }
         return super.hitTest(point)
     }
 

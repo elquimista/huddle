@@ -952,10 +952,7 @@ struct TimelineView: View {
                 historyEdgeChanged(onScreen: onScreen)
                 historyEdgeInView = inView
             }
-            controller.showsHoverBar = { [hoverState, timeline] id in
-                hoverState.showsActions(id)
-                    || (DevHooks.hoverText != nil && Self.isDevHovered(timeline.rows.first { $0.id == id }))
-            }
+            controller.hoverBars = { [hoverState] in hoverState.bars }
             controller.onPointerOrRowsMoved = { [hoverState] in hoverState.resolveSoon() }
             hoverState.locate = { [weak controller] in controller?.messagePointedAt(active: $0, bars: $1) }
             controller.estimate = { [timeline] item, width in
@@ -970,12 +967,6 @@ struct TimelineView: View {
     /// Where the handle for the names' width starts, across the rows, in the IRC layout and Flow.
     private var nameColumnEdge: CGFloat {
         ConversationTableController.margin + (layout == .flow ? FlowColumns.leading : IRCNameColumn.leading) + nameWidth + 4 - NameColumnHandle.width / 2
-    }
-
-    /// The message HUDDLE_DEV_HOVER shows the hover actions on, as `MessageView` finds it.
-    private static func isDevHovered(_ row: TimelineRow?) -> Bool {
-        guard let wanted = DevHooks.hoverText, case .text(let text)? = row?.message?.body else { return false }
-        return text == wanted.trimmingCharacters(in: ["!"])
     }
 
     /// Cheap token summarizing every input to `conversationItems`, while touching `timeline.rows`
