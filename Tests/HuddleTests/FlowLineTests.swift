@@ -198,6 +198,25 @@ final class FlowLineTests: XCTestCase {
         XCTAssertEqual(apart(6), [])
     }
 
+    /// A reaction beside a message's words doesn't make its line taller, so nothing moves as
+    /// someone reacts; one with no room beside goes under them.
+    func testReactionsBesideWordsTakeNoHeight() {
+        func height(_ text: String, reacted: Bool, width: CGFloat) -> CGFloat {
+            NSHostingView(rootView: WordsAndReactionsLayout {
+                Text(text)
+                if reacted {
+                    Color.clear.frame(width: 40, height: 20)
+                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4.5 }
+                }
+            }.frame(width: width, alignment: .leading)).fittingSize.height
+        }
+        let long = String(repeating: "word ", count: 24)
+        XCTAssertGreaterThan(height("ok", reacted: false, width: 300), 0)
+        XCTAssertEqual(height("ok", reacted: true, width: 300), height("ok", reacted: false, width: 300))
+        XCTAssertGreaterThan(height("ok", reacted: true, width: 50), height("ok", reacted: false, width: 50))
+        XCTAssertGreaterThan(height(long, reacted: true, width: 300), height("ok", reacted: false, width: 300))
+    }
+
     /// What comes after a quarter of an hour of silence stands further apart, but not from a date
     /// or the "New" line; and what happened in the room breaks a silence as a message does.
     func testSpaceAfterAPause() {

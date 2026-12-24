@@ -4033,7 +4033,7 @@ struct MessageView: View {
     private func flowBox(@ViewBuilder content: () -> some View) -> some View {
         content()
             .padding(.horizontal, FlowColumns.inset)
-            .padding(.vertical, 1)
+            .padding(.vertical, FlowColumns.wordsPadding)
             .background {
                 let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
                 if isBeingEdited { shape.fill(Color.accentColor.opacity(0.1)).transition(.fade) }

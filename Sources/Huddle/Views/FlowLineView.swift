@@ -13,6 +13,10 @@ enum FlowColumns {
     /// Above and below a line, and above one where someone starts to talk: as close as the IRC
     /// layout's rows there, and a little closer where the same person goes on.
     static let lineSpacing: CGFloat = 1
+    /// Around a message's words, above and below, inside its highlight. With `lineSpacing`, room
+    /// for the reactions beside them, which are taller than a line of words is: the line is as
+    /// tall without any, and those of two lines right under each other don't touch.
+    static let wordsPadding: CGFloat = 1.5
     static let turnSpacing: CGFloat = 2
     /// More, above what comes after a while of silence.
     static let pauseSpacing: CGFloat = 12
@@ -275,7 +279,9 @@ struct FlowLineView: View, Equatable {
     static func estimatedHeight(of line: FlowLine, width: CGFloat, names nameWidth: CGFloat) -> CGFloat {
         let words = FlowColumns.words(in: width, names: nameWidth)
         let above = FlowColumns.spacing(above: line) + FlowColumns.lineSpacing
-        func textHeight(_ text: String) -> CGFloat { 2 + max(1, ceil(CGFloat(text.count) * 6.8 / words)) * 16 }
+        func textHeight(_ text: String) -> CGFloat {
+            2 * FlowColumns.wordsPadding + max(1, ceil(CGFloat(text.count) * 6.8 / words)) * 16
+        }
         switch line.kind {
         case .notices:
             return above + 14
@@ -290,7 +296,7 @@ struct FlowLineView: View, Equatable {
                 if x > 0, x + width > words { lines += 1; x = 0 }
                 x += width
             }
-            return above + lines * 18
+            return above + lines * (16 + 2 * FlowColumns.wordsPadding)
         case .pictures:
             let caption = line.messages.first.map(hasCaption) ?? false
             return above + 4 + PictureStrip(line.messages.map(pictureSize), width: words).size.height + (caption ? 20 : 0)
@@ -615,19 +621,16 @@ private struct FramesLayout: Layout {
 }
 
 /// Words, and their reactions right after them, on the last line; or under them, where there's no
-/// room beside.
+/// room beside. Those beside the words don't make the line taller: they reach a little into the
+/// space above and below it (`FlowColumns.wordsPadding`), so that nothing moves as someone reacts.
 struct WordsAndReactionsLayout: Layout {
     private static let gap: CGFloat = 7
     private static let spacing: CGFloat = 3
-    /// How far the reactions, taller than a line of words, reach into the space above and below
-    /// it (`flowBox`'s, `FlowColumns.lineSpacing`), for the line to be only a little taller.
-    private static let overhang: CGFloat = 1
 
     private struct Placing {
         var words: ViewDimensions
         var chips: ViewDimensions?
         var isBeside = false
-        var wordsY: CGFloat = 0
         var chipsY: CGFloat = 0
         var size: CGSize
     }
@@ -640,13 +643,10 @@ struct WordsAndReactionsLayout: Layout {
         }
         let chips = subviews[1].dimensions(in: ProposedViewSize(width: width, height: nil))
         if words.width + Self.gap + chips.width <= width ?? .infinity {
-            // Level with the last line's letters, which make room above where they must.
+            // Level with the last line's letters.
             let above = words[VerticalAlignment.lastTextBaseline] - chips[VerticalAlignment.firstTextBaseline]
-            let wordsY = max(0, -above - Self.overhang)
-            let chipsY = above + wordsY
-            return Placing(words: words, chips: chips, isBeside: true, wordsY: wordsY, chipsY: chipsY,
-                           size: CGSize(width: words.width + Self.gap + chips.width,
-                                        height: max(wordsY + words.height, chipsY + chips.height - Self.overhang)))
+            return Placing(words: words, chips: chips, isBeside: true, chipsY: above,
+                           size: CGSize(width: words.width + Self.gap + chips.width, height: words.height))
         }
         return Placing(words: words, chips: chips, chipsY: words.height + Self.spacing,
                        size: CGSize(width: max(words.width, chips.width),
@@ -659,7 +659,7 @@ struct WordsAndReactionsLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard let placing = placing(proposal.width, subviews) else { return }
-        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY + placing.wordsY),
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY),
                           proposal: ProposedViewSize(width: placing.words.width, height: placing.words.height))
         guard let chips = placing.chips else { return }
         subviews[1].place(at: CGPoint(x: bounds.minX + (placing.isBeside ? placing.words.width + Self.gap : 0),
@@ -670,7 +670,7 @@ struct WordsAndReactionsLayout: Layout {
     func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
                            subviews: Subviews, cache: inout ()) -> CGFloat? {
         guard guide == .firstTextBaseline, let placing = placing(proposal.width, subviews) else { return nil }
-        return bounds.minY + placing.wordsY + placing.words[.firstTextBaseline]
+        return bounds.minY + placing.words[.firstTextBaseline]
     }
 }
 
