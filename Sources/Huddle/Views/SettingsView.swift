@@ -181,18 +181,17 @@ enum IRCNameColumn {
 final class IRCNameWidths {
     static let shared = IRCNameWidths()
     private static let key = "ircNameColumnWidths"
-    private static let neededKey = "nameColumnNeeds"
+    private static let longestNamesKey = "nameColumnNeeds"
 
     private var widths: [String: Double]
-    /// What each room's names needed when it was last open, for its column to start at.
-    @ObservationIgnored private var needed: [String: Double]
+    /// The longest name in each room when it was last open, for its column to start at: what it
+    /// needs, under whose it is.
+    @ObservationIgnored private var longestNames: [String: [String: Double]]
 
     private init() {
-        func saved(_ key: String) -> [String: Double] {
-            (UserDefaults.standard.dictionary(forKey: key) ?? [:]).compactMapValues { ($0 as? NSNumber)?.doubleValue }
-        }
-        widths = saved(Self.key)
-        needed = saved(Self.neededKey)
+        let defaults = UserDefaults.standard
+        widths = (defaults.dictionary(forKey: Self.key) ?? [:]).compactMapValues { ($0 as? NSNumber)?.doubleValue }
+        longestNames = (defaults.dictionary(forKey: Self.longestNamesKey) ?? [:]).compactMapValues { $0 as? [String: Double] }
     }
 
     /// The width a room's was dragged to; nil where it goes by the names.
@@ -208,12 +207,14 @@ final class IRCNameWidths {
         UserDefaults.standard.set(widths, forKey: Self.key)
     }
 
-    func needed(in roomID: String) -> CGFloat { CGFloat(needed[roomID] ?? 0) }
+    func longestName(in roomID: String) -> NameColumnFit.Longest? {
+        longestNames[roomID]?.first.map { NameColumnFit.Longest(person: $0.key, width: CGFloat($0.value)) }
+    }
 
-    func setNeeded(_ width: CGFloat, in roomID: String) {
-        guard needed[roomID] != Double(width) else { return }
-        needed[roomID] = Double(width)
-        UserDefaults.standard.set(needed, forKey: Self.neededKey)
+    func setLongestName(_ name: NameColumnFit.Longest, in roomID: String) {
+        guard longestName(in: roomID) != name else { return }
+        longestNames[roomID] = [name.person: Double(name.width)]
+        UserDefaults.standard.set(longestNames, forKey: Self.longestNamesKey)
     }
 }
 

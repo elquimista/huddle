@@ -28,7 +28,7 @@ final class NameColumnFitTests: XCTestCase {
     }
 
     /// It starts where it was, and gets no narrower while the conversation is open.
-    func testDoesNotShrinkButForANewName() {
+    func testDoesNotShrink() {
         var fit = NameColumnFit()
         _ = fit.note([row("Bob", from: "bob"), row("Carolina", from: "carol")])
         let wide = fit.width(hasColon: true)
@@ -36,27 +36,48 @@ final class NameColumnFitTests: XCTestCase {
         XCTAssertEqual(fit.width(hasColon: true), wide)
 
         // Next time, before anything has loaded, and with only his messages loaded.
-        var next = NameColumnFit(start: fit.needed)
+        var next = NameColumnFit(start: fit.longest)
         XCTAssertEqual(next.width(hasColon: true), wide)
         _ = next.note([row("Bob", from: "bob")])
         XCTAssertEqual(next.width(hasColon: true), wide)
-        XCTAssertNil(next.toRemember(rowsLoaded: 20), "she may be further back")
-        XCTAssertEqual(next.toRemember(rowsLoaded: 200), next.needed, "no wider than he needs, the time after that")
+        XCTAssertEqual(next.toRemember(rowsLoaded: 20, isAll: false), fit.longest, "she may be further back")
+        XCTAssertEqual(next.toRemember(rowsLoaded: 200, isAll: false)?.person, "@bob:example.org",
+                       "no wider than he needs, the time after that")
+        XCTAssertEqual(next.toRemember(rowsLoaded: 20, isAll: true)?.person, "@bob:example.org", "she isn't")
         _ = next.note([row("Carolina the Second", from: "carol")])
-        XCTAssertEqual(next.toRemember(rowsLoaded: 20), next.needed)
+        XCTAssertEqual(next.toRemember(rowsLoaded: 20, isAll: false), next.longest)
+        XCTAssertGreaterThan(next.width(hasColon: true, atMost: 260), wide)
+    }
 
-        // Known by an ID at first.
-        var named = NameColumnFit()
-        _ = named.note([row("telegram_123456789", from: "eve")])
-        XCTAssertTrue(named.note([row("Eve", from: "eve")]))
-        XCTAssertEqual(named.width(hasColon: true), IRCNameColumn.widths.lowerBound)
+    /// Someone known by an ID at first, or by a longer name than now, leaves no wide column behind.
+    func testANewNameCountsInsteadOfTheOldOne() {
+        var fit = NameColumnFit()
+        _ = fit.note([row("telegram_123456789", from: "eve"), row("Bob", from: "bob")])
+        let known = fit.longest
+        XCTAssertTrue(fit.note([row("Eve", from: "eve")]))
+        XCTAssertEqual(fit.width(hasColon: true), IRCNameColumn.widths.lowerBound)
+
+        // Named since the room was last open: as soon as a message of hers loads, however few do.
+        var next = NameColumnFit(start: known)
+        _ = next.note([row("Bob", from: "bob")])
+        XCTAssertGreaterThan(next.width(hasColon: true), IRCNameColumn.widths.lowerBound)
+        _ = next.note([row("Bob", from: "bob"), row("Eve", from: "eve")])
+        XCTAssertEqual(next.width(hasColon: true), IRCNameColumn.widths.lowerBound)
+        XCTAssertEqual(next.toRemember(rowsLoaded: 2, isAll: false), next.longest)
+        XCTAssertNotEqual(next.longest, known)
+    }
+
+    func testNothingToRememberWithNobodyNamed() {
+        XCTAssertNil(NameColumnFit().toRemember(rowsLoaded: 0, isAll: true))
+        let start = NameColumnFit.Longest(person: "@bob:example.org", width: 80)
+        XCTAssertEqual(NameColumnFit(start: start).toRemember(rowsLoaded: 0, isAll: true), start)
     }
 
     func testAnIDUnderTheNameIsNotTakenForPartOfIt() {
         var fit = NameColumnFit(), whole = NameColumnFit()
         _ = fit.note([row("Bob (@bob:example.org)", from: "bob")])
         _ = whole.note([row("Bob (@bob:example.net)", from: "bob")])
-        XCTAssertLessThan(fit.needed, whole.needed)
+        XCTAssertLessThan(fit.longest?.width ?? 0, whole.longest?.width ?? 0)
     }
 
     /// Whoever goes on isn't named again.
