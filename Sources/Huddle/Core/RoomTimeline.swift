@@ -285,7 +285,118 @@ final class RoomTimeline {
     @ObservationIgnored private var watchedSince: Date?
     @ObservationIgnored private var newLine = NewLine()
     /// The event the account has read the room up to (`m.fully_read`).
-    @ObservationIgnored private var fullyReadEventID: String?
+    @ObservationIgnored private(set) var fullyReadEventID: String?
+
+    /// What's new to the user in the room, under its "New" line.
+    private(set) var newMessages: NewLine.Messages?
+    /// The first message of those the user has been to the start of, or doesn't care to be taken to.
+    private(set) var newMessagesSeen: NewLine.Messages?
+    /// Whether the room had unread messages as it was opened; until the message it was read up to
+    /// turns out to be loaded, which says where they start.
+    @ObservationIgnored private var hasUnreadBeforeLoaded = false
+    /// Where the event read up to is, when the SDK's marker is here without it. The SDK holds more
+    /// messages than it has told of, and its marker can be among those told of, too low, before the
+    /// event it belongs under is: then it's no use. It is where the event isn't one that shows (a
+    /// reaction, say).
+    private enum ReadEvent: Equatable { case above(String?), notShown(String?) }
+    @ObservationIgnored private var readEvent: ReadEvent?
+    @ObservationIgnored private var isLookingForReadEvent = false
+    @ObservationIgnored private var hasLookedForNew = false
+    /// Where the unread messages start is being looked for, up the history, as the room opens.
+    private(set) var isLookingForNew = false
+    /// Whether it's known where in the loaded messages the room has been read up to.
+    @ObservationIgnored private var hasReadEvent = false
+
+    /// What's new that the user hasn't been to the start of.
+    var unseenNew: NewLine.Messages? {
+        if let newMessagesSeen, newMessagesSeen.first == newMessages?.first { return nil }
+        return newMessages
+    }
+
+    func markNewSeen() { newMessagesSeen = newMessages }
+
+    /// The room has come up on screen, with unread messages.
+    func openedUnread() {
+        guard isLive, !hasReadEvent else { return }
+        hasUnreadBeforeLoaded = true
+        hasLookedForNew = false
+        // Not the ones dismissed on an earlier visit, whose start wasn't loaded either.
+        if newMessagesSeen?.first == nil { newMessagesSeen = nil }
+        updateNewMessages()
+        Task { await askForReadEvent() }
+    }
+
+    /// Asks which event the room has been read up to: the room's news doesn't always say when it
+    /// changes, or as it first comes, for a room just joined.
+    private func askForReadEvent() async {
+        guard let info = try? await room.roomInfo() else { return }
+        apply(info)
+    }
+
+    private func lookForReadEvent() {
+        guard !isLookingForReadEvent else { return }
+        isLookingForReadEvent = true
+        Task {
+            await askForReadEvent()
+            let id = fullyReadEventID
+            var isAbove = false
+            if let id, let timeline { isAbove = (try? await timeline.getEventTimelineItemByEventId(eventId: id)) != nil }
+            isLookingForReadEvent = false
+            readEvent = isAbove ? .above(id) : .notShown(id)
+            rebuildRows()
+        }
+    }
+
+    private func updateNewMessages() {
+        guard isLive else { return }
+        var new = NewLine.messages(in: rows)
+        if hasReadEvent {
+            hasUnreadBeforeLoaded = false
+        } else if new == nil, hasUnreadBeforeLoaded, fullyReadEventID != nil, hasMoreHistory, timeline != nil,
+                  rows.contains(where: \.isMessage) {
+            new = .init(first: nil, count: rows.count { $0.message?.isOwn == false })
+        }
+        // Dismissed before where they start was known: it's the same ones.
+        if let seen = newMessagesSeen, seen.first == nil, new?.first != nil { newMessagesSeen = new }
+        if new != newMessages { newMessages = new }
+        // Looked for as the room opens, so it can be said how many there are, and going there
+        // takes no wait; as far as it takes no time to speak of.
+        if let unseenNew, unseenNew.first == nil, !hasLookedForNew {
+            hasLookedForNew = true
+            isLookingForNew = true
+            Task {
+                _ = await loadToNew(within: 150, quietly: true)
+                isLookingForNew = false
+            }
+        }
+    }
+
+    /// Loads older messages until those new to the user start, if that's within so many.
+    func loadToNew(within limit: Int = 500, quietly: Bool = false) async -> Bool {
+        let before = rows.count
+        // A page can bring only a few: the SDK's own store gives them as it has them.
+        var requests = limit / 10
+        while newMessages != nil, newMessages?.first == nil, hasMoreHistory, rows.count - before < limit, requests > 0 {
+            guard !isPaginating else {
+                // Something else is loading a page: not another as well.
+                try? await Task.sleep(for: .milliseconds(50))
+                continue
+            }
+            requests -= 1
+            let count = rows.count
+            guard await loadOlder(quietly: quietly) else { break }
+            // What was loaded reaches `rows` through the update stream, a moment later and a few
+            // dozen at a time (if there's anything in it that shows): all of it, before asking for
+            // more.
+            var last = count
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(50))
+                if newMessages?.first != nil || rows.count == last && last != count { break }
+                last = rows.count
+            }
+        }
+        return newMessages?.first != nil
+    }
 
     /// Whether the user is watching the end of the conversation, so what arrives isn't "New".
     func setWatched(_ isWatched: Bool) {
@@ -315,6 +426,8 @@ final class RoomTimeline {
     /// A message another view wants this one to go to and light up, such as one picked from
     /// the pinned messages in the side panel. Cleared once it has been dealt with.
     var requestedJump: String?
+    /// The way to what's new, asked for from the menu. Cleared once it has been dealt with.
+    var isAskedForNew = false
     /// Where a view of this timeline opens instead of at the newest message: where the room
     /// was left, up its history. The view takes it as it opens.
     @ObservationIgnored var returnSpot: ReadingSpot?
@@ -738,6 +851,7 @@ final class RoomTimeline {
         let oldFirst = self.rows.first(where: \.isMessage)?.id
         let newFirst = rows.first(where: \.isMessage)?.id
         self.rows = rows
+        updateNewMessages()
         forgetDeletedHiddenMedia()
         if isLive { updateLatestReaction() }
         if let oldFirst, oldFirst != newFirst, rows.contains(where: { $0.id == oldFirst }) {
@@ -783,7 +897,7 @@ final class RoomTimeline {
         // loaded. The SDK's own marker is off by some messages when the last ones load first and
         // the rest above them, a few at a time: it's put above the ones there then, for good.
         var marker: Int?
-        var foundReadEvent = false
+        var sdkMarker: Int?
         let callOutcomes = CallHistory.outcomes(of: readings.compactMap { reading in
             guard let event = reading.event, let kind = reading.callKind, kind != .invite else { return nil }
             return callEvent(kind, event)
@@ -794,7 +908,6 @@ final class RoomTimeline {
                 defer {
                     if let fullyReadEventID, case .eventId(fullyReadEventID) = event.eventOrTransactionId {
                         marker = rows.count
-                        foundReadEvent = true
                     }
                 }
                 if event.isOwn { ownRows.insert(id) }
@@ -853,13 +966,21 @@ final class RoomTimeline {
                     previous = nil
                     rows.append(TimelineRow(id: id, kind: .dateDivider(Date(matrixTimestamp: ts))))
                 case .readMarker:
-                    if !foundReadEvent { marker = rows.count }
+                    sdkMarker = rows.count
                 case .timelineStart:
                     previous = nil
                     hasMoreHistory = false
                 }
             }
         }
+        if marker == nil, let sdkMarker {
+            if !isLive || readEvent == .notShown(fullyReadEventID) {
+                marker = sdkMarker
+            } else if readEvent != .above(fullyReadEventID) {
+                lookForReadEvent()
+            }
+        }
+        hasReadEvent = marker != nil
         appendQueuedImages(to: &rows, after: previous)
         // What's kept is what's in the timeline now: items gone from it go.
         self.readings = Dictionary(readings.map { (ObjectIdentifier($0.item), $0) }, uniquingKeysWith: { _, last in last })
@@ -885,7 +1006,7 @@ final class RoomTimeline {
                     rows[place - 1].kind = .message(last)
                 }
             }
-            rows.insert(TimelineRow(id: "huddle-new", kind: .readMarker), at: place)
+            rows.insert(TimelineRow(id: NewLine.id, kind: .readMarker), at: place)
         }
         // A date with nothing under it, every event of that day being one not shown (a call's
         // end just after midnight, say).
@@ -1121,8 +1242,10 @@ final class RoomTimeline {
 
     // MARK: Actions
 
-    func loadOlder() async {
-        guard let timeline, hasMoreHistory, !isPaginating else { return }
+    /// `quietly`, for what the user didn't ask for, says nothing if it can't. Returns whether it could.
+    @discardableResult
+    func loadOlder(quietly: Bool = false) async -> Bool {
+        guard let timeline, hasMoreHistory, !isPaginating else { return false }
         isPaginating = true
         defer {
             isPaginating = false
@@ -1132,8 +1255,10 @@ final class RoomTimeline {
             if try await timeline.paginateBackwards(numEvents: 40) {
                 hasMoreHistory = false
             }
+            return true
         } catch {
-            self.error = error.actionMessage
+            if !quietly { self.error = error.actionMessage }
+            return false
         }
     }
 

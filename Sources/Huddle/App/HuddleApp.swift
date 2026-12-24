@@ -470,6 +470,10 @@ private struct GoCommands: View {
         // Not for an invitation: its history is the room's, once joined.
         .disabled(account?.selectedRoomID == nil || account?.sheet != nil || paused
                   || account?.allRooms.first { $0.id == account?.selectedRoomID }?.isInvite == true)
+        // Up to the "New" line, as its pill over the conversation does.
+        Button("Jump to New Messages") { NewLine.OpenRoom.shared.goToNew() }
+            .keyboardShortcut("j", modifiers: .command)
+            .disabled(!NewLine.OpenRoom.shared.hasNew || paused)
         Divider()
         Button("Back") { history.go(-1) }
             .keyboardShortcut("[", modifiers: .command)

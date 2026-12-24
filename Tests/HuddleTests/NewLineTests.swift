@@ -72,4 +72,20 @@ final class NewLineTests: XCTestCase {
         XCTAssertEqual(place(&line, [row("a", -500), today, row("b", -300)], marker: 1), 1)
         XCTAssertNil(place(&line, [row("a", -500), today], marker: 1))
     }
+
+    // MARK: What's under it
+
+    private let line = TimelineRow(id: NewLine.id, kind: .readMarker)
+
+    func testCountsWhatOthersSentUnderTheLine() {
+        let rows = [row("old", 1), line, row("mine", 2, isOwn: true), row("a", 3),
+                    TimelineRow(id: "joined", kind: .notice("Dan joined")), row("b", 4)]
+        XCTAssertEqual(NewLine.messages(in: rows), .init(first: "a", count: 2))
+    }
+
+    func testNothingIsNewWithoutTheLineOrAMessageUnderIt() {
+        XCTAssertNil(NewLine.messages(in: [row("old", 1), row("a", 2)]))
+        XCTAssertNil(NewLine.messages(in: [row("old", 1), line, row("mine", 2, isOwn: true)]))
+        XCTAssertNil(NewLine.messages(in: []))
+    }
 }

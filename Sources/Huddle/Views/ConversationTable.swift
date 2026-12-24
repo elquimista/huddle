@@ -57,6 +57,9 @@ enum ConversationTableSwitch {
 /// or a jump that landed short), or out of sight.
 enum ConversationEnd: Equatable { case atEnd, nearEnd, away }
 
+/// Where the "New" line is, from the part of the conversation in view; or that it isn't drawn.
+enum NewLinePlace: Equatable { case above, inView, below, notDrawn }
+
 /// The conversation in an AppKit table: each row's SwiftUI view in a cell of its own, only those
 /// near the view made, and the table told every row's height. Whatever changes (rows arriving
 /// above or below, a picture or a reaction changing a row's height, the window narrowing), the
@@ -123,6 +126,15 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         /// At the foot of the view, above the composer.
         case bottom
     }
+    /// A row to go to that isn't here yet: only just loaded or drawn, it comes with the next change.
+    private var awaited: Awaited?
+    private struct Awaited {
+        let id: String
+        let place: Place
+        let seconds: TimeInterval
+        let animated: Bool
+        let until: Date
+    }
     private var lastReaderInput = Date.distantPast
     private var isLiveScrolling = false
 
@@ -167,6 +179,9 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     /// points' slack) or into view, or leaves.
     var onEndChange: ((ConversationEnd) -> Void)?
     var onHistoryEdgeChange: ((_ onScreen: Bool, _ inView: Bool) -> Void)?
+    /// Told when the "New" line goes out of view, comes into it, or is there no more.
+    var onNewLineChange: ((NewLinePlace) -> Void)?
+    private var reportedNewLine = NewLinePlace.notDrawn
     private var reportedEnd: ConversationEnd?
     private var reportedEdge: (Bool, Bool)?
     private var reportPending = false
@@ -343,6 +358,12 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         if reconfigures, !didReconfigureForWidth { reconfigureAll() }
         orderRowViews()
         restore(place)
+        if let awaited, indexes[awaited.id] != nil || Date() > awaited.until {
+            self.awaited = nil
+            if Date() < awaited.until {
+                show(awaited.id, at: awaited.place, holdFor: awaited.seconds, animated: awaited.animated)
+            }
+        }
         refreshReceipts(force: true)
         looked = nil
         reportSoon()
@@ -697,14 +718,19 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     func scrollToEnd() {
         if Self.traces { trace("scrollToEnd from y=\(Int(clip.bounds.origin.y))") }
         held = nil
+        awaited = nil
         scroll(toY: contentHeight + insets.bottom - clip.bounds.height)
         reportSoon()
     }
 
     /// A row to a place in the view, held there for a while as the rows around it settle
-    /// (until the reader scrolls).
+    /// (until the reader scrolls). One that isn't here yet, as soon as it is.
     func show(_ id: String, at place: Place, holdFor seconds: TimeInterval = 0, animated: Bool = false) {
-        guard indexes[id] != nil else { return }
+        guard indexes[id] != nil else {
+            awaited = Awaited(id: id, place: place, seconds: seconds, animated: animated, until: Date().addingTimeInterval(2))
+            return
+        }
+        awaited = nil
         held = seconds > 0 ? Held(id: id, place: place, since: Date(), until: Date().addingTimeInterval(seconds)) : nil
         if animated {
             guard let rect = rect(of: id, at: place) else { return }
@@ -719,9 +745,10 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     func readerMoved() {
         lastReaderInput = Date()
         held = nil
+        awaited = nil
     }
 
-    @objc private func liveScrollStarted() { isLiveScrolling = true; held = nil }
+    @objc private func liveScrollStarted() { isLiveScrolling = true; held = nil; awaited = nil }
     @objc private func liveScrollEnded() { isLiveScrolling = false }
 
     // MARK: The pointer
@@ -860,6 +887,15 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         return visible.maxY + 24 >= height ? .nearEnd : .away
     }
 
+    private var newLine: NewLinePlace {
+        let visible = visibleRect
+        // Not laid out yet, nothing is anywhere.
+        guard let index = indexes[NewLine.id], visible.height > 0 else { return .notDrawn }
+        let rect = table.rect(ofRow: index)
+        if rect.midY < visible.minY { return .above }
+        return rect.midY > visible.maxY ? .below : .inView
+    }
+
     @objc private func scrolled() {
         refreshReceipts(force: false)
         reportSoon()
@@ -877,6 +913,11 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
             if current != reportedEnd {
                 reportedEnd = current
                 onEndChange?(current)
+            }
+            let newLine = self.newLine
+            if newLine != reportedNewLine {
+                reportedNewLine = newLine
+                onNewLineChange?(newLine)
             }
             var edge = (false, false)
             if let index = indexes[ConversationItem.historyEdge.id] {

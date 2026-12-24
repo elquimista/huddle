@@ -63,6 +63,7 @@ struct RoomView: View {
                                                            focus: { focus(on: $0) },
                                                            returnToLive: returnToLive,
                                                            isMarkedUnread: summary?.isMarkedUnread == true,
+                                                           hasUnread: summary?.hasNewMessages == true,
                                                            markRead: { account.setRoom(roomID, unread: false) },
                                                            showInfo: { panel = .info },
                                                            showThreads: { panel = .threadList }))

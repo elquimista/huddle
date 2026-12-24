@@ -178,6 +178,10 @@ struct TimelineView: View {
 
     /// Whether the newest message is on screen.
     @State private var isAtBottom = true
+    /// Where the "New" line is, from what's in view.
+    @State private var newLinePlace = NewLinePlace.notDrawn
+    /// Older messages are loading, to go to where the new ones start.
+    @State private var isLoadingToNew = false
     /// Whether any of the window shows: not behind other windows, on another Space, on a
     /// display that's asleep or a Mac that's locked.
     @State private var isWindowVisible = true
@@ -306,8 +310,20 @@ struct TimelineView: View {
             // Under the banners, over the part of the conversation in view: with a panel beside
             // it, the conversation runs on under the panel.
             .overlay(alignment: .topLeading) {
-                newThreadReplies.frame(width: messagesWidth)
+                VStack(spacing: 0) {
+                    newMessagesAbove(proxy)
+                    newThreadReplies
+                }
+                .frame(width: messagesWidth)
             }
+            .modifier(NewMessagesWatch(live: room?.live, isLive: timeline.isLive, isShown: isShown, place: newLinePlace,
+                                       isInFront: isInFrontOfUser) {
+                // Around an older message: back to the room as it is now, whose view goes there.
+                guard timeline.isLive else { return room?.returnToLive() ?? () }
+                room?.live.isAskedForNew = false
+                // After the view has settled on its newest message.
+                DispatchQueue.main.async { goToNew(proxy) }
+            })
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
                     if let room, room.isMarkedUnread {
@@ -423,6 +439,7 @@ struct TimelineView: View {
             .onAppear {
                 // Opened again after being marked unread: read as usual from here.
                 if timeline.isLive { timeline.holdsUnread = false }
+                if room?.hasUnread == true { timeline.openedUnread() }
                 if timeline.threadRoot == nil { PerfLog.markDrawn("room on screen, \(shownRows.count) of \(timeline.rows.count) rows drawn") }
                 TimelineLog.log.notice("Opened a \(timeline.threadRoot == nil ? "room" : "thread", privacy: .public) with \(timeline.rows.count) rows loaded\(usesTable ? ", in the table" : "", privacy: .public)")
                 timeline.returnSpot = nil
@@ -762,6 +779,7 @@ struct TimelineView: View {
 
     /// Back in sight, as it was left.
     private func cameBackIntoSight() {
+        if room?.hasUnread == true { timeline.openedUnread() }
         restoreDraft()
         input.start()
         pasteInterceptor.start()
@@ -922,6 +940,7 @@ struct TimelineView: View {
         }
         .onAppear {
             controller.onEndChange = { end in endChanged(end.place, proxy) }
+            controller.onNewLineChange = { newLinePlace = $0 }
             controller.onHistoryEdgeChange = { onScreen, inView in
                 historyEdgeChanged(onScreen: onScreen)
                 historyEdgeInView = inView
@@ -1289,6 +1308,7 @@ struct TimelineView: View {
     /// come in one frame, as they can while the window comes forward and lays out what arrived;
     /// and the view can be short of the end for that moment, there in a frame or two.
     private func cameToFront(_ proxy: ScrollViewProxy) {
+        if room?.hasUnread == true { timeline.openedUnread() }
         guard timeline.focusedEvent == nil, followsNewest || isAtBottom else {
             if isInFrontNow { TimelineLog.log.notice("Came to the front away from the newest message: left unread") }
             return
@@ -2431,6 +2451,68 @@ struct TimelineView: View {
             .animation(.snappy(duration: 0.25), value: threads.isEmpty)
         }
     }
+
+    // MARK: What's new
+
+    /// What's new and starts above what's in view, if the user hasn't been there yet.
+    private var newAbove: NewLine.Messages? {
+        guard room != nil, timeline.isLive, let new = timeline.unseenNew else { return nil }
+        return switch newLinePlace {
+        case .inView, .below: nil
+        // Not drawn: not loaded yet, or further up than what's drawn; or about to be, when it's
+        // told to be in view before the pill is due.
+        case .above, .notDrawn: new
+        }
+    }
+
+    /// A room opens at its newest message, however much is new: this says how much, and goes to
+    /// where it starts.
+    @ViewBuilder private func newMessagesAbove(_ proxy: ScrollViewProxy) -> some View {
+        if room != nil, timeline.isLive {
+            NewMessagesPillPlace(new: newAbove, isLooking: timeline.isLookingForNew, isLoading: isLoadingToNew,
+                                 go: { goToNew(proxy) }, dismiss: timeline.markNewSeen)
+        }
+    }
+
+    /// To where what's new starts, its "New" line near the top of the view with the end of what
+    /// was read before it; loading up to there first if need be.
+    private func goToNew(_ proxy: ScrollViewProxy) {
+        guard timeline.isLive, let new = timeline.newMessages, !isLoadingToNew else { return }
+        guard new.first == nil else { return showNewLine(proxy) }
+        isLoadingToNew = true
+        Task {
+            let isLoaded = await timeline.loadToNew()
+            isLoadingToNew = false
+            guard isShown else { return }
+            if isLoaded {
+                showNewLine(proxy)
+            } else if let eventID = timeline.fullyReadEventID {
+                // Further back than is worth loading: around the last message read, on its own.
+                timeline.markNewSeen()
+                room?.focus(eventID)
+            }
+        }
+    }
+
+    private func showNewLine(_ proxy: ScrollViewProxy) {
+        timeline.markNewSeen()
+        // Leaving the newest message on purpose, as for any message gone to (`show`): from now, not
+        // to be taken back to it by what has only just loaded.
+        followsNewest = false
+        place.heldRow = nil
+        showingRowUntil = Date().addingTimeInterval(0.6)
+        viewWillMove(for: 0.7)
+        _ = drawRow(NewLine.id)
+        if usesTable {
+            // Now, or as soon as the table has it.
+            tableBox.controller.show(NewLine.id, at: .top(Self.readAboveNew), holdFor: 3, animated: !reduceMotion)
+        } else {
+            DispatchQueue.main.async { proxy.scrollTo(NewLine.id, anchor: .top) }
+        }
+    }
+
+    /// How much of what was read shows above the "New" line gone to, in points.
+    private static let readAboveNew: CGFloat = 64
 
     // MARK: Pinned messages
 
@@ -5806,11 +5888,136 @@ struct RoomContext {
     let returnToLive: () -> Void
     /// Whether the room has been marked unread while it is open.
     var isMarkedUnread = false
+    /// Whether it has messages the user hasn't read.
+    var hasUnread = false
     let markRead: () -> Void
     /// Opens the room's details beside it.
     var showInfo: (() -> Void)?
     /// Opens the list of the room's threads beside it.
     var showThreads: (() -> Void)?
+}
+
+/// Marks what's new as seen once its start has been in view for a moment, in front of the user;
+/// and goes there when asked from the menu.
+private struct NewMessagesWatch: ViewModifier {
+    /// The room as it is now, whichever part of it this view shows; nil in a thread.
+    let live: RoomTimeline?
+    let isLive: Bool
+    let isShown: Bool
+    let place: NewLinePlace
+    let isInFront: Bool
+    let goToNew: () -> Void
+    @State private var id = UUID()
+
+    private struct Sight: Equatable {
+        let first: String?
+        let isSeen: Bool
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: Sight(first: live?.newMessages?.first, isSeen: isLive && place == .inView && isInFront)) {
+                guard let live, isLive, place == .inView, isInFront, live.unseenNew?.first != nil else { return }
+                // Not one only passed on the way elsewhere, or before the room has settled as it opens.
+                try? await Task.sleep(for: .seconds(0.6))
+                guard !Task.isCancelled else { return }
+                live.markNewSeen()
+            }
+            .onChange(of: live?.isAskedForNew, initial: true) { _, isAsked in
+                if isAsked == true { goToNew() }
+            }
+            .onChange(of: isShown, initial: true) { _, isShown in
+                if let live { NewLine.OpenRoom.shared.shows(isShown ? live : nil, in: id) }
+            }
+            .onDisappear { NewLine.OpenRoom.shared.shows(nil, in: id) }
+    }
+}
+
+/// The pill, once what's new has stayed out of view for a moment: a room opening is still
+/// finding its place.
+private struct NewMessagesPillPlace: View {
+    let new: NewLine.Messages?
+    /// Where they start is being looked for, which will say how many there are.
+    let isLooking: Bool
+    let isLoading: Bool
+    let go: () -> Void
+    let dismiss: () -> Void
+    @State private var isDue = false
+
+    private struct Wait: Equatable {
+        let isNew: Bool
+        let isLooking: Bool
+    }
+
+    var body: some View {
+        ZStack {
+            if let new, isDue {
+                NewMessagesPill(new: new, isLoading: isLoading, go: go, dismiss: dismiss)
+                    .padding(.top, 10)
+                    .padding(.horizontal, 16)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.25), value: new != nil && isDue)
+        .task(id: Wait(isNew: new != nil, isLooking: isLooking && new?.first == nil)) {
+            guard let new else { return isDue = false }
+            guard !isDue else { return }
+            try? await Task.sleep(for: .seconds(isLooking && new.first == nil ? 1.5 : 0.4))
+            if !Task.isCancelled { isDue = true }
+        }
+    }
+}
+
+/// Over the top of the conversation while what's new in it starts further up: how much there is,
+/// and the way there. Styled as Jump to Latest is.
+private struct NewMessagesPill: View {
+    let new: NewLine.Messages
+    let isLoading: Bool
+    let go: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: go) {
+                HStack(spacing: 6) {
+                    ZStack {
+                        Image(systemName: "arrow.up")
+                            .foregroundStyle(Color.accentColor)
+                            .opacity(isLoading ? 0 : 1)
+                        if isLoading { ProgressView().controlSize(.mini) }
+                    }
+                    Text(title).monospacedDigit()
+                }
+                .padding(.leading, 12)
+                .padding(.trailing, 8)
+                .padding(.vertical, 7)
+                .contentShape(Rectangle())
+            }
+            .help("Go to the first one (⌘J)")
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+            }
+            .padding(.trailing, 4)
+            .help("Dismiss")
+            .accessibilityLabel("Dismiss")
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .font(.callout.weight(.medium))
+        .background(.regularMaterial, in: Capsule())
+        .overlay { Capsule().strokeBorder(.separator) }
+    }
+
+    private var title: String {
+        // Where they start isn't loaded, nor so how many there are.
+        guard new.first != nil else { return "New messages" }
+        return new.count == 1 ? "1 new message" : "\(new.count.formatted()) new messages"
+    }
 }
 
 /// Over the top of the conversation while threads have replies you haven't seen: who replied
