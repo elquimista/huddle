@@ -13,6 +13,8 @@ struct TimelineRow: Identifiable, Equatable {
 
     let id: String
     var kind: Kind
+    /// When what a notice says happened.
+    var noticeDate: Date?
 
     /// The server's ID for the message in this row, if it is one that has been sent.
     var eventID: String? {
@@ -275,6 +277,17 @@ final class RoomTimeline {
     /// Set when the user marks the room unread while it is open: it stays unread (nothing is
     /// marked read, here or on leaving) until it is opened again or they write in it.
     @ObservationIgnored var holdsUnread = false
+    /// Since when the user has been watching the end of the conversation: it's in front of them,
+    /// following its newest message. Nil while they aren't.
+    @ObservationIgnored private var watchedSince: Date?
+    @ObservationIgnored private var newLine = NewLine()
+    /// The event the account has read the room up to (`m.fully_read`).
+    @ObservationIgnored private var fullyReadEventID: String?
+
+    /// Whether the user is watching the end of the conversation, so what arrives isn't "New".
+    func setWatched(_ isWatched: Bool) {
+        watchedSince = isWatched ? watchedSince ?? .now : nil
+    }
     /// Changes whenever a name is learned, so text naming people by their ID is drawn again.
     @ObservationIgnored private(set) var nameVersion = 0
     /// Goes up whenever `rows` or `typists` are rebuilt, so the conversation table can skip `O(N)`
@@ -532,8 +545,10 @@ final class RoomTimeline {
         }
         if encryption != self.encryption { self.encryption = encryption }
         let permissions = info.powerLevels.map(TimelinePermissions.init) ?? self.permissions
-        guard info.pinnedEventIds != pinnedEventIDs || permissions != self.permissions else { return }
+        guard info.pinnedEventIds != pinnedEventIDs || permissions != self.permissions
+            || isLive && info.fullyReadEventId != fullyReadEventID else { return }
         pinnedEventIDs = info.pinnedEventIds
+        if isLive { fullyReadEventID = info.fullyReadEventId }
         self.permissions = permissions
         rebuildRows()
     }
@@ -761,6 +776,11 @@ final class RoomTimeline {
         // aren't shown themselves.
         // Rows of this account's own doing, which a read marker isn't about.
         var ownRows: Set<String> = []
+        // The row under what the account has read: after the event it's read up to, if that's
+        // loaded. The SDK's own marker is off by some messages when the last ones load first and
+        // the rest above them, a few at a time: it's put above the ones there then, for good.
+        var marker: Int?
+        var foundReadEvent = false
         let callOutcomes = CallHistory.outcomes(of: readings.compactMap { reading in
             guard let event = reading.event, let kind = reading.callKind, kind != .invite else { return nil }
             return callEvent(kind, event)
@@ -768,6 +788,12 @@ final class RoomTimeline {
         for index in readings.indices {
             let id = readings[index].id
             if let event = readings[index].event {
+                defer {
+                    if let fullyReadEventID, case .eventId(fullyReadEventID) = event.eventOrTransactionId {
+                        marker = rows.count
+                        foundReadEvent = true
+                    }
+                }
                 if event.isOwn { ownRows.insert(id) }
                 if let kind = readings[index].callKind {
                     guard kind == .invite else { continue }
@@ -776,7 +802,7 @@ final class RoomTimeline {
                     rows.append(TimelineRow(id: id, kind: .notice(CallHistory.line(
                         for: invite, outcome: invite.callID.flatMap { callOutcomes[$0] },
                         callerName: contactName(event.sender) ?? event.senderProfile.name(fallback: event.sender), isOwn: event.isOwn,
-                        ownUserID: ownUserID))))
+                        ownUserID: ownUserID)), noticeDate: Date(matrixTimestamp: event.timestamp)))
                     continue
                 }
                 if case .rtcNotification(_, let declinedBy, let activeMembers, _, _) = event.content {
@@ -784,7 +810,7 @@ final class RoomTimeline {
                     rows.append(TimelineRow(id: id, kind: .notice(CallHistory.line(
                         callerName: contactName(event.sender) ?? event.senderProfile.name(fallback: event.sender), isOwn: event.isOwn,
                         isOneToOne: hasTwoPeople, declinedBy: declinedBy, activeMembers: activeMembers,
-                        ownUserID: ownUserID))))
+                        ownUserID: ownUserID)), noticeDate: Date(matrixTimestamp: event.timestamp)))
                     continue
                 }
                 switch kind(at: index, event) {
@@ -805,12 +831,12 @@ final class RoomTimeline {
                 case .notice(let text)?:
                     previous = nil
                     // Pinning several messages in a row reads as one line: "pinned 3 messages".
-                    if let pin = PinNotice(text), let last = rows.last, case .notice(let lastText) = last.kind,
+                    if let pin = PinNotice(text), marker != rows.count, let last = rows.last, case .notice(let lastText) = last.kind,
                        let earlier = PinNotice(lastText), earlier.who == pin.who, earlier.verb == pin.verb {
                         rows[rows.count - 1].kind = .notice(PinNotice(who: pin.who, verb: pin.verb,
                                                                       count: earlier.count + pin.count).text)
                     } else {
-                        rows.append(TimelineRow(id: id, kind: .notice(text)))
+                        rows.append(TimelineRow(id: id, kind: .notice(text), noticeDate: Date(matrixTimestamp: event.timestamp)))
                     }
                 case let other?:
                     previous = nil
@@ -819,13 +845,14 @@ final class RoomTimeline {
                     break
                 }
             } else if let virtual = readings[index].virtual {
-                previous = nil
                 switch virtual {
                 case .dateDivider(let ts):
+                    previous = nil
                     rows.append(TimelineRow(id: id, kind: .dateDivider(Date(matrixTimestamp: ts))))
                 case .readMarker:
-                    rows.append(TimelineRow(id: id, kind: .readMarker))
+                    if !foundReadEvent { marker = rows.count }
                 case .timelineStart:
+                    previous = nil
                     hasMoreHistory = false
                 }
             }
@@ -839,15 +866,23 @@ final class RoomTimeline {
            case .message(let message) = first.kind, message.eventID == threadRoot {
             hasMoreHistory = false
         }
-        // A read marker with nothing new under it is noise. What followed it may be hidden here
-        // (thread replies, reactions, a call's end), leaving only date dividers, nothing at all,
-        // or only what this account did itself.
-        if let marker = rows.lastIndex(where: { if case .readMarker = $0.kind { true } else { false } }),
-           !rows[(marker + 1)...].contains(where: { row in
-               if case .dateDivider = row.kind { return false }
-               return !ownRows.contains(row.id)
-           }) {
-            rows.remove(at: marker)
+        // The "New" line, if there is anything new to the user: not what this account did itself,
+        // nor what they saw arrive. (What follows the marker may also be hidden here: thread
+        // replies, reactions, a call's end.)
+        if let marker, let place = newLine.place(
+            in: rows, marker: marker, own: ownRows,
+            isShown: self.rows.contains { if case .readMarker = $0.kind { true } else { false } },
+            watchedSince: isLive && !holdsUnread && NewLine.isSomeoneThere ? watchedSince : nil) {
+            // Whoever wrote on both sides of it is named again under it.
+            if case .message(var message) = rows[place].kind, !message.showsHeader {
+                message.showsHeader = true
+                rows[place].kind = .message(message)
+                if place > 0, case .message(var last) = rows[place - 1].kind {
+                    last.endsRun = true
+                    rows[place - 1].kind = .message(last)
+                }
+            }
+            rows.insert(TimelineRow(id: "huddle-new", kind: .readMarker), at: place)
         }
         // A date with nothing under it, every event of that day being one not shown (a call's
         // end just after midnight, say).

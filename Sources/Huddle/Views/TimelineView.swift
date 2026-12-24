@@ -594,6 +594,10 @@ struct TimelineView: View {
         .task(id: ReadTrigger(lastRow: timeline.rows.last?.id, isAtBottom: isAtBottom, isInFrontOfUser: isInFrontOfUser)) {
             readSoon()
         }
+        // What arrives while it's watched isn't "New".
+        .onChange(of: isInFrontOfUser && followsNewest, initial: true) { _, watched in
+            timeline.setWatched(watched)
+        }
         .onAppear {
             restoreDraft()
             // Ready to type in. Not when the room was reached with the arrow keys or a click in the
@@ -696,6 +700,7 @@ struct TimelineView: View {
                 account?.voiceRecordingChanged(forDraftKey: key)
             }
             timeline.setTyping(false)
+            timeline.setWatched(false)
             let timeline = timeline
             Task { await timeline.leave() }
         }
@@ -749,6 +754,7 @@ struct TimelineView: View {
             account?.voiceRecordingChanged(forDraftKey: key)
         }
         timeline.setTyping(false)
+        timeline.setWatched(false)
         // Read to the end, the "New" line moves to the end.
         let timeline = timeline
         Task { await timeline.leave() }
@@ -1224,6 +1230,8 @@ struct TimelineView: View {
         DispatchQueue.main.async {
             readCheck.isPending = false
             guard isAtBottom, isInFrontNow, !timeline.rows.isEmpty else { return }
+            // SwiftUI may have dropped this change too.
+            if followsNewest { timeline.setWatched(true) }
             Task { await timeline.markAsRead() }
         }
     }
