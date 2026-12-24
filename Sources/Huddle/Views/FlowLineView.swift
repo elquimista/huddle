@@ -63,9 +63,10 @@ enum FlowPiece: Equatable {
     }
 }
 
-/// A line of the Flow layout: the time, and who it's from, where they start to talk; one message,
-/// or a few short ones side by side, with others' quick answers, or a strip of pictures. The time
-/// is the first message's, or that of the one the pointer is on.
+/// A line of the Flow layout: the time, and who it's from; one message, or a few short ones side by
+/// side, with others' quick answers, or a strip of pictures. The time is the first message's, or
+/// that of the one the pointer is on. Short ones that go on to a next line have the time and the
+/// name there too.
 struct FlowLineView: View, Equatable {
     /// As `TimelineRowView` has it: the closures always do the same.
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -116,10 +117,11 @@ struct FlowLineView: View, Equatable {
                     .alignmentGuide(.firstTextBaseline) { _ in FlowTime.baseline }
                     .padding(.trailing, FlowColumns.gap)
             }
-            if line.startsTurn, let first = line.messages.first {
-                sender(first)
-            } else {
-                Color.clear.frame(width: nameWidth, height: 1)
+            if let first = line.messages.first {
+                // With their ID, where the name needs it, only as they start to talk.
+                sender(first, showsID: line.startsTurn)
+                    .help(first.sender)
+                    .frame(width: nameWidth, alignment: .trailing)
             }
             words(pointedAt: pointedAt?.id)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -138,12 +140,10 @@ struct FlowLineView: View, Equatable {
         .padding(.bottom, FlowColumns.lineSpacing)
     }
 
-    private func sender(_ message: MessageRow) -> some View {
-        PersonCardButton(userID: message.sender, timeline: timeline, media: media, avatarURL: message.senderAvatarURL) {
-            SenderColumnName(message: message, roomID: timeline.roomID, alignment: .trailing, hasColon: true)
+    private func sender(_ message: MessageRow, showsID: Bool) -> some View {
+        SenderButton(message: message, timeline: timeline, media: media) {
+            SenderColumnName(message: message, roomID: timeline.roomID, alignment: .trailing, hasColon: true, showsID: showsID)
         }
-        .help(message.sender)
-        .frame(width: nameWidth, alignment: .trailing)
     }
 
     // MARK: What they wrote
@@ -160,16 +160,26 @@ struct FlowLineView: View, Equatable {
             let hasTimes = line.kind == .shared
             SharedLineLayout(times: hasTimes ? .init(lead: FlowColumns.leading + nameWidth + FlowColumns.gap - FlowColumns.inset,
                                                      width: FlowColumns.time,
-                                                     pointedAt: line.rows.firstIndex { $0.id == pointedAt }) : nil) {
+                                                     pointedAt: line.rows.firstIndex { $0.id == pointedAt }) : nil,
+                             names: hasTimes ? nameWidth : nil) {
                 ForEach(line.rows) { row in
                     if row.id != line.id {
                         FlowDivider(isBeforeAnswer: answers.contains(row.id))
                     }
                     if hasTimes {
                         FlowTime(date: row.messageDate)
+                        // For the line it may start further down. The first one's is beside the
+                        // whole, and an answer has its own.
+                        if let message = row.message, row.id != line.id, !answers.contains(row.id) {
+                            FlowName { sender(message, showsID: false).help(message.sender) }
+                        } else {
+                            Color.clear
+                        }
                     }
                     piece(row, .whole(isShared: line.kind == .shared, isAnswer: answers.contains(row.id)))
                         .zIndex(row.id == pointedAt ? 1 : 0)
+                        .layoutValue(key: SharedLineLayout.Hang.self, value: answers.contains(row.id)
+                            ? NameColumnFit.answerWidth(of: row.message?.senderName ?? "") + FlowColumns.gap : 0)
                 }
             }
             .modifier(TopBaseline(isOn: !startsWithWords))
@@ -354,12 +364,30 @@ struct FlowTime: View {
     }
 }
 
+/// Who it's from again, in the column of names, where short messages go on to a next line. Given no
+/// room, it draws nothing and takes no clicks.
+private struct FlowName<Name: View>: View {
+    @ViewBuilder let name: Name
+
+    var body: some View {
+        Color.clear
+            .overlay(alignment: .bottomTrailing) {
+                name.alignmentGuide(.bottom) { $0[.firstTextBaseline] + SharedLineLayout.nameHeight - SharedLineLayout.nameBaseline }
+            }
+            .clipped()
+            .contentShape(Rectangle())
+            // Said once, before the first of the messages.
+            .accessibilityHidden(true)
+    }
+}
+
 // MARK: - Laying lines out
 
 /// Messages one after another, as words are, each whole: one that doesn't fit what's left of a
 /// line starts the next. Given for each: a divider from the one before it (not for the first),
-/// which only shows between two on one line; its time, where there are `times`; and the message.
-/// A line's last message is given what's left of it, so that all of the line is some message's.
+/// which only shows between two on one line; its time, where there are `times`; its sender's name,
+/// where there are `names`; and the message. A line's last message is given what's left of it, so
+/// that all of the line is some message's.
 struct SharedLineLayout: Layout {
     /// The column of times, before the messages: on each line its first message's, or that of the
     /// one pointed at.
@@ -372,6 +400,19 @@ struct SharedLineLayout: Layout {
     }
 
     var times: Times?
+    /// How wide the column of names is, which ends right before the messages: on each line but the
+    /// first, whose name is beside it, its first message's (an answer has its own: `Hang`).
+    var names: CGFloat?
+
+    /// A name's height in that column, and where its letters stand from the top.
+    static let nameHeight: CGFloat = 18
+    static let nameBaseline: CGFloat = 14
+
+    /// How far an answer's words are after its start, its sender's name before them: at the start
+    /// of a line, the name goes in the column of names, and the words where all lines' are.
+    struct Hang: LayoutValueKey {
+        static let defaultValue: CGFloat = 0
+    }
 
     struct Row: Equatable {
         var members: [Int] = []
@@ -386,6 +427,8 @@ struct SharedLineLayout: Layout {
         var baseline: CGFloat
         /// Before it, where it's not the first on its line.
         var space = FlowDivider.Space.defaultValue
+        /// How far before the words' column it starts, where it starts a line after the first.
+        var hang: CGFloat = 0
     }
 
     struct Cache {
@@ -395,7 +438,7 @@ struct SharedLineLayout: Layout {
     }
 
     /// How many views each message comes with, itself among them, and where the message is.
-    private var views: Int { times == nil ? 2 : 3 }
+    private var views: Int { 2 + (times == nil ? 0 : 1) + (names == nil ? 0 : 1) }
     private func message(_ index: Int) -> Int { views * index + views - 2 }
 
     func makeCache(subviews: Subviews) -> Cache { Cache() }
@@ -411,7 +454,7 @@ struct SharedLineLayout: Layout {
             if !row.members.isEmpty, x + gap + member.width > width {
                 rows.append(row)
                 row = Row()
-                x = 0
+                x = -member.hang
             } else {
                 x += gap
             }
@@ -438,9 +481,16 @@ struct SharedLineLayout: Layout {
             }
             return Member(width: min(width, ceil(dimensions.width)), height: dimensions.height,
                           baseline: dimensions[VerticalAlignment.firstTextBaseline],
-                          space: index == 0 ? 0 : subviews[views * index - 1][FlowDivider.Space.self])
+                          space: index == 0 ? 0 : subviews[views * index - 1][FlowDivider.Space.self],
+                          hang: hang(of: subview))
         }
         cache.rows = Self.rows(of: cache.members, width: width)
+    }
+
+    /// A name wider than its column (dragged narrower) stays before the words, in line with them.
+    private func hang(of subview: LayoutSubview) -> CGFloat {
+        let hang = subview[Hang.self]
+        return hang <= (names ?? 0) + FlowColumns.gap ? hang : 0
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
@@ -455,14 +505,22 @@ struct SharedLineLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         arrange(bounds.width, subviews, &cache)
         var y = bounds.minY
-        for row in cache.rows {
-            var x = bounds.minX
+        for (line, row) in cache.rows.enumerated() {
+            // An answer that starts a line has its name in the column of names.
+            let hang = line > 0 ? row.members.first.map { cache.members[$0].hang } ?? 0 : 0
+            var x = bounds.minX - hang
             let timed = times?.pointedAt.flatMap { row.members.contains($0) ? $0 : nil } ?? row.members.first
             for index in row.members {
                 let member = cache.members[index]
                 if let times {
                     subviews[views * index].place(at: CGPoint(x: bounds.minX - times.lead, y: y + row.ascent - FlowTime.baseline),
                                                   proposal: index == timed ? ProposedViewSize(width: times.width, height: FlowTime.height) : .zero)
+                }
+                if let names {
+                    let isShown = line > 0 && index == row.members.first && hang == 0
+                    subviews[message(index) - 1].place(at: CGPoint(x: bounds.minX + FlowColumns.inset - FlowColumns.gap - names,
+                                                                   y: y + row.ascent - Self.nameBaseline),
+                                                       proposal: isShown ? ProposedViewSize(width: names, height: Self.nameHeight) : .zero)
                 }
                 if index > 0 {
                     let divider = subviews[views * index - 1]

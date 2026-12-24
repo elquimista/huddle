@@ -442,6 +442,59 @@ final class FlowLineTests: XCTestCase {
         XCTAssertEqual(shown(pointedAt: 3).keys.sorted(), [0, 3])
     }
 
+    /// Each line after the first has its first message's name beside it: in the column of names,
+    /// or, an answer's own, hung out into it, so that its words start where all lines' do.
+    func testEachLineHasAName() {
+        var answer = SharedLineLayout.Member(width: 120, height: 18, baseline: 14)
+        answer.space = 16
+        answer.hang = 45
+        let words = SharedLineLayout.Member(width: 180, height: 18, baseline: 14)
+        XCTAssertEqual(SharedLineLayout.rows(of: [words, answer, words], width: 270).map(\.members), [[0], [1, 2]],
+                       "only the answer's words take room on a line it starts")
+        XCTAssertEqual(SharedLineLayout.rows(of: [words, answer, words], width: 260).map(\.members), [[0], [1], [2]])
+
+        final class Frames { var names: [Int: CGRect] = [:], messages: [Int: CGRect] = [:] }
+        /// Three messages, a line for each, the last an answer whose name takes this much.
+        func shown(hang: CGFloat) -> Frames {
+            let frames = Frames()
+            let layout = SharedLineLayout(times: .init(lead: 110, width: 50), names: 40) {
+                ForEach(0..<3, id: \.self) { index in
+                    if index > 0 { FlowDivider(isBeforeAnswer: index == 2) }
+                    FlowTime(written: "9:41")
+                    Color.clear.onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("row")) }) { frames.names[index] = $0 }
+                    Color.clear.frame(width: 150, height: 18)
+                        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("row")) }) { frames.messages[index] = $0 }
+                        .layoutValue(key: SharedLineLayout.Hang.self, value: index == 2 ? hang : 0)
+                }
+            }
+            let host = NSHostingView(rootView: layout.padding(.leading, 110).frame(width: 310).coordinateSpace(.named("row")))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 310, height: 60), styleMask: [.titled],
+                                  backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            frames.names = frames.names.filter { $0.value.width > 0 }
+            return frames
+        }
+        let fits = shown(hang: 45)
+        XCTAssertEqual(fits.names.keys.sorted(), [1], "the first line's is beside the whole, the answer's its own")
+        XCTAssertEqual(fits.names[1]?.width, 40)
+        XCTAssertEqual(fits.names[1]?.maxX, 110 - (FlowColumns.gap - FlowColumns.inset), "right before the words")
+        XCTAssertEqual(fits.messages[1]?.minX, 110)
+        XCTAssertEqual(fits.messages[2]?.minX, 65)
+        XCTAssertEqual(shown(hang: 60).messages[2]?.minX, 110, "wider than the column, it stays before the words")
+    }
+
+    /// The room an answer's name is given is what it takes, colon and all.
+    func testTheRoomForAnAnswersName() {
+        for name in ["Al", "Bob", "Carol", "Wilhelmina W."] {
+            let label = HStack(spacing: 0) { Text(name); Text(verbatim: ":") }.fontWeight(.semibold).fixedSize()
+            let width = NSHostingView(rootView: label).fittingSize.width
+            XCTAssertEqual(NameColumnFit.answerWidth(of: name), width, accuracy: 1.5, name)
+        }
+    }
+
     func testTheActionsStayByTheirMessage() {
         XCTAssertEqual(FlowActionsLayout.x(message: 40, actions: 200, room: 600), 0, "from a short message's start")
         XCTAssertEqual(FlowActionsLayout.x(message: 500, actions: 200, room: 600), 300, "at a long one's end")

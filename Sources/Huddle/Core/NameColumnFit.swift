@@ -53,6 +53,10 @@ struct NameColumnFit: Equatable {
     private static let font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
     private static let colon = width(of: ":", in: font)
 
+    /// The room for the name before an answer on another's line, in Flow, its colon included: whole
+    /// points, for the layout to go by (`SharedLineLayout.Hang`).
+    static func answerWidth(of name: String) -> CGFloat { ceil(width(of: name, in: font) + colon) }
+
     /// A name's width as `SenderColumnName` draws it: one that needs its user ID to tell it from
     /// another's has that under it, smaller.
     private static func width(of name: String, userID: String) -> CGFloat {

@@ -23,14 +23,14 @@ struct FlowLine: Equatable, Identifiable {
     let rows: [TimelineRow]
     /// Whether a date or the "New" line is right above it.
     var isUnderDivider = false
-    /// Whether the messages before it ended with an answer: whoever goes on from theirs is named
-    /// here too, or it would read as from the person named beside the line above.
+    /// Whether the messages before it ended with an answer: whoever goes on from theirs starts a
+    /// turn here, as the line above starts with someone else.
     var followsAnswer = false
 
     var id: String { rows[0].id }
     var messages: [MessageRow] { rows.compactMap(\.message) }
 
-    /// Whether it's where someone starts to talk: their name is on it.
+    /// Whether it's where someone starts to talk, or goes on from an answer on a line of another's.
     var startsTurn: Bool { rows[0].message.map { $0.showsHeader || followsAnswer } ?? false }
     /// Whether it stands a little apart from the line above: a turn and a notice do, but for under
     /// a date or the "New" line, which has space of its own around it.
@@ -227,8 +227,8 @@ struct FlowLine: Equatable, Identifiable {
                 let isWords = canShare(message) && !standsAlone(message)
                 if let line = open, let last = line.rows.last?.message, line.rows.last?.id != lastOfLine {
                     let goesOn = !message.showsHeader
-                    // Whoever answered and goes on starts a line, which names them: on this one,
-                    // under its first person's name once it wraps, it would read as theirs.
+                    // Whoever answered and goes on starts a line, with their name first: on this
+                    // one, it would be among another's.
                     if isWords, isOpenToWords, goesOn ? !hasAnswers : isAnswer(message, to: line.rows) {
                         open?.rows.append(row)
                         if !goesOn { hasAnswers = true }

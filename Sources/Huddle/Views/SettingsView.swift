@@ -49,8 +49,7 @@ enum MessageLayout: String, CaseIterable, Identifiable {
     case bubbles
     /// One line per message: time, sender, text. No avatars.
     case irc
-    /// Short messages side by side, pictures too; who it's from said once, where they start to
-    /// talk, in columns like IRC's (`FlowLineView`).
+    /// Short messages side by side, in columns like IRC's (`FlowLineView`).
     case flow
 
     static let key = "messageLayout"
@@ -733,31 +732,36 @@ private struct ConversationPreview: View {
 
     /// Bob's message with a second on its line, and Alice's answer: what Flow is for.
     private func flowRow(_ line: Line, emojiSize: EmojiSize) -> some View {
-        let names: CGFloat = 30
+        let names = lines.map { NameColumnFit.answerWidth(of: $0.sender) }.max() ?? 0
         return HStack(alignment: .firstTextBaseline, spacing: FlowColumns.gap) {
             Text(verbatim: line.sender + ":")
                 .fontWeight(.semibold)
                 .foregroundStyle(Decorative.text[line.color])
                 .frame(width: names, alignment: .trailing)
             SharedLineLayout(times: .init(lead: FlowColumns.leading + names + FlowColumns.gap - FlowColumns.inset,
-                                          width: FlowColumns.time)) {
+                                          width: FlowColumns.time), names: names) {
+                // Clear where a message has no name of its own to go in their column.
                 FlowTime(written: line.time)
+                Color.clear
                 text(line, emojiSize: emojiSize).padding(.horizontal, FlowColumns.inset)
                 if let more = line.more {
                     FlowDivider()
                     FlowTime(written: line.time)
+                    Color.clear
                     Text(more).padding(.horizontal, FlowColumns.inset)
                 }
                 ForEach(lines.dropFirst()) { answer in
                     FlowDivider(isBeforeAnswer: true)
                     FlowTime(written: answer.time)
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Color.clear
+                    HStack(alignment: .firstTextBaseline, spacing: FlowColumns.gap) {
                         Text(verbatim: answer.sender + ":")
                             .fontWeight(.semibold)
                             .foregroundStyle(Decorative.text[answer.color])
                         text(answer, emojiSize: emojiSize)
                     }
                     .padding(.horizontal, FlowColumns.inset)
+                    .layoutValue(key: SharedLineLayout.Hang.self, value: NameColumnFit.answerWidth(of: answer.sender) + FlowColumns.gap)
                 }
             }
             .padding(.leading, -FlowColumns.inset)

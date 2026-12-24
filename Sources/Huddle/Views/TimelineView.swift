@@ -3923,10 +3923,13 @@ struct MessageView: View {
                     WordsAndReactionsLayout {
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
                             if isAnswer {
+                                // As far before the words as the names' column is, which it's in
+                                // where the answer starts a line of its own (`SharedLineLayout.Hang`).
                                 senderButton { SenderColumnName(message: message, roomID: timeline.roomID, alignment: .leading, hasColon: true) }
                                     .fixedSize()
                                     .help(message.sender)
-                                    .padding(.trailing, 1)
+                                    .frame(width: NameColumnFit.answerWidth(of: message.senderName), alignment: .trailing)
+                                    .padding(.trailing, FlowColumns.gap - 4)
                             }
                             if hasMarks { flowMarks }
                             bodyView
@@ -4520,10 +4523,14 @@ struct SenderColumnName: View {
     let alignment: HorizontalAlignment
     /// A colon right after the name, as the Flow layout has it.
     var hasColon = false
+    /// The Matrix ID, for a name that needs it. Without, it's one line whoever it is.
+    var showsID = true
 
     var body: some View {
         let idSuffix = " (\(message.sender))"
-        if message.senderName.hasSuffix(idSuffix) {
+        if message.senderName.hasSuffix(idSuffix), !showsID {
+            name(message.senderName.dropLast(idSuffix.count))
+        } else if message.senderName.hasSuffix(idSuffix) {
             VStack(alignment: alignment, spacing: 0) {
                 name(message.senderName.dropLast(idSuffix.count))
                 Text(message.sender)
