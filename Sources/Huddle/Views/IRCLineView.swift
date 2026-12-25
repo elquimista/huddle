@@ -200,13 +200,14 @@ struct IRCLineView: View, Equatable {
             return max(answers, PicturesRow.estimatedHeight(of: burst, layout: .irc, width: width, names: isOwn ? ownName : names,
                                                                 theirNames: isOwn ? names : nil, in: timeline))
         }
-        let room = MessageLayoutWidths.content(in: width, layout: .irc, names: message.isOwn ? ownName : names,
-                                               showsSender: false, isOneToOne: timeline.isOneToOne)
+        let whole = MessageLayoutWidths.content(in: width, layout: .irc, names: message.isOwn ? ownName : names,
+                                                showsSender: false, isOneToOne: timeline.isOneToOne)
+        let room = message.isOwn ? IRCColumns.widest(in: whole, theirNames: names) : whole
         var height: CGFloat
         switch message.body {
         case .text(let text), .emote(let text):
-            let widest = message.isOwn ? IRCColumns.widestWords(in: room) : room
-            height = max(1, ceil(CGFloat(text.count) * 6.8 / widest)) * 16
+            let widest = message.isOwn ? IRCColumns.widestWords(in: whole, theirNames: names) : room
+            height = LongText.shown(of: max(1, ceil(CGFloat(text.count) * 6.8 / widest))) * 16
         case .image(let image):
             height = image.displaySize(for: ImageShapes.corrected(for: image) ?? image.pixelSize, maxWidth: room).height
                 + 6 + (image.caption == nil ? 0 : 20)

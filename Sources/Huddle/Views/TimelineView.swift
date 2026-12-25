@@ -953,6 +953,7 @@ struct TimelineView: View {
                 historyEdgeChanged(onScreen: onScreen)
                 historyEdgeInView = inView
             }
+            controller.rowOpening.willChange = { id, opens in rowWillOpen(id, opens) }
             controller.hoverBars = { [hoverState] in hoverState.bars }
             controller.onPointerOrRowsMoved = { [hoverState] in hoverState.resolveSoon() }
             hoverState.locate = { [weak controller] in controller?.messagePointedAt(active: $0, bars: $1) }
@@ -1131,6 +1132,7 @@ struct TimelineView: View {
             .environment(\.ircOwnNameWidth, ownNameWidth)
             .environment(\.messageHover, hoverState)
             .environment(\.messageOpenings, timeline.openings)
+            .environment(\.rowOpening, tableBox.controller.rowOpening)
             .environment(\.showsLinkPreviews, showsLinkPreviews)
             // The table keeps the place itself as pictures take their size.
             .environment(\.readingPlace, nil))
@@ -1161,7 +1163,7 @@ struct TimelineView: View {
                 switch message.body {
                 case .text(let text), .emote(let text):
                     let perLine = max(20, (max(width, 300) - 90) / 7.5)
-                    height += (ceil(CGFloat(text.count) / perLine) - 1) * 18
+                    height += (LongText.shown(of: ceil(CGFloat(text.count) / perLine)) - 1) * 18
                 case .image: height += 220
                 case .audio: height += 36
                 case .file: height += 40
@@ -1285,6 +1287,18 @@ struct TimelineView: View {
                 // The newest message in view after all (a taller window): follow it again.
                 if isAtBottom, timeline.focusedEvent == nil { followsNewest = true }
             }
+        }
+    }
+
+    /// A message is about to be shown in full, or cut short again: it stays where it is, even at
+    /// the newest message, whose end would go to the foot of the view otherwise, and its start out
+    /// of it. One cut short comes into view, if it was read further down.
+    private func rowWillOpen(_ rowID: String, _ opens: Bool) {
+        followsNewest = false
+        tableBox.controller.hold(rowID, inView: !opens, for: 0.6)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            // The newest message in view still: follow it again.
+            if isAtBottom, timeline.focusedEvent == nil { followsNewest = true }
         }
     }
 
@@ -3539,6 +3553,16 @@ struct MessageView: View {
 
     /// What is left for the message itself.
     private var contentWidth: CGFloat {
+        isAtRight ? IRCColumns.widest(in: room, theirNames: nameWidth) : room
+    }
+
+    /// The same for its words, which in the IRC layout stop shorter still if they're yours.
+    private var textWidth: CGFloat {
+        isAtRight ? IRCColumns.widestWords(in: room, theirNames: nameWidth) : room
+    }
+
+    /// From one side to the other, whoever's it is.
+    private var room: CGFloat {
         MessageLayoutWidths.content(in: timelineWidth, layout: layout, names: message.isOwn ? ownNameWidth : nameWidth,
                                     showsSender: bubbleShowsSender, isOneToOne: timeline.isOneToOne)
     }
@@ -3634,6 +3658,8 @@ struct MessageView: View {
         .environment(\.messageContentWidth, contentWidth)
         .environment(\.messageIsHovered, hover.row(hoverID).isActive || isDevHovered)
         .environment(\.messageOpenRow, opened)
+        // Gone to, a very long one is shown whole: what was looked for may be past its first lines.
+        .onChange(of: isHighlighted, initial: true) { if isHighlighted { opened.showsAllText = true } }
         .modifier(MessageRowSpace(layout: layout, startsRun: message.showsHeader, gutter: share == .first ? 0 : gutter))
         .opacity(message.sendState != nil && message.sendState != .failed && !isImage ? 0.55 : 1)
         // The whole row is the message, gaps and all. Set here, before the action bar goes on,
@@ -3848,13 +3874,17 @@ struct MessageView: View {
         }
     }
 
-    /// Yours keep to the right however long they are; but for tables and blocks of code.
+    /// Yours keep to the right however long they are, tables and blocks of code less so. Beside
+    /// someone else's, they fit on one line (`IRCLineFit`), and take it.
     private var widestWords: CGFloat {
-        guard isAtRight else { return .infinity }
+        guard isAtRight, share != .answer else { return .infinity }
         switch message.body {
-        case .text(let text) where rendered(text).segments.count == 1: return IRCColumns.widestWords(in: contentWidth)
-        case .emote: return IRCColumns.widestWords(in: contentWidth)
-        default: return .infinity
+        case .text(let text):
+            let segments = rendered(text).segments
+            if segments.count == 1, case .text = segments[0] { return textWidth }
+            return contentWidth
+        case .emote: return textWidth
+        default: return contentWidth
         }
     }
 
@@ -4306,9 +4336,7 @@ struct MessageView: View {
                 picture(image)
                     .padding(bubbleSide, Bubble.tailWidth)
                     .help(message.date.formatted(date: .abbreviated, time: .shortened))
-                if let caption = image.caption {
-                    bubbled { RichMessageText(rendered: rendered(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled) }
-                }
+                if let caption = image.caption { bubbled { captionText(caption) } }
             }
         case .file(let file):
             VStack(alignment: side, spacing: 3) {
@@ -4316,9 +4344,7 @@ struct MessageView: View {
                 attachedFile(file)
                     .padding(bubbleSide, Bubble.tailWidth)
                     .help(message.date.formatted(date: .abbreviated, time: .shortened))
-                if let caption = file.caption {
-                    bubbled { RichMessageText(rendered: rendered(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled) }
-                }
+                if let caption = file.caption { bubbled { captionText(caption) } }
             }
         case .audio(let audio):
             VStack(alignment: side, spacing: 3) {
@@ -4500,7 +4526,8 @@ struct MessageView: View {
     }
 
     private func captionText(_ caption: String) -> some View {
-        RichMessageText(rendered: rendered(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled)
+        LongMessageText(rendered: rendered(caption), trailing: message.isEdited ? editedLabel : nil, width: textWidth)
+            .widthCap(textWidth)
     }
 
     @ViewBuilder private var bodyContent: some View {
@@ -4519,9 +4546,7 @@ struct MessageView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 1)
         case .text(let text):
-            RichMessageText(rendered: rendered(text), trailing: message.isEdited ? editedLabel : nil)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            LongMessageText(rendered: rendered(text), trailing: message.isEdited ? editedLabel : nil, width: textWidth)
         case .emote(let text):
             let r = rendered(text)
             CustomEmojiText(sources: r.allEmojiSources) { drawnOver in
@@ -4540,9 +4565,7 @@ struct MessageView: View {
         case .file(let file):
             VStack(alignment: isAtRight ? .trailing : .leading, spacing: 4) {
                 attachedFile(file)
-                if let caption = file.caption {
-                    RichMessageText(rendered: rendered(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled)
-                }
+                if let caption = file.caption { captionText(caption) }
             }
             .padding(.vertical, 3)
         case .audio(let audio):

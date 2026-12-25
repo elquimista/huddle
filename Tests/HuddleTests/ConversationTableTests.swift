@@ -84,4 +84,45 @@ final class ConversationTableTests: XCTestCase {
         XCTAssertFalse(controller.isFullyVisible("row 20"))
         controller.scrollView.removeFromSuperview()
     }
+
+    /// A message opened at the newest one stays where it is, though the conversation follows its end;
+    /// cut short again from further down, it comes into view.
+    func testAMessageOpenedStaysWhereItIs() {
+        let rows = (0..<20).map { ConversationItem.row(TimelineRow(id: "row \($0)", kind: .notice("\($0)"))) }
+        let controller = ConversationTableController()
+        controller.estimate = { _, _ in 40 }
+        let row = MessageOpenings().row("row 19")
+        struct Opened: View {
+            let row: MessageOpenings.Row
+            var body: some View { Text(row.id).frame(height: row.showsAllText ? 900 : 100) }
+        }
+        controller.update(items: rows, width: 400, insets: NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0),
+                          configuration: "", environment: EnvironmentValues()) { item in
+            item.id == row.id ? AnyView(Opened(row: row)) : AnyView(Text(item.id).frame(height: 40))
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        controller.scrollView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        window.contentView?.addSubview(controller.scrollView)
+        window.layoutIfNeeded()
+        turn(0.1)
+        controller.scrollToEnd()
+        turn(0.1)
+        XCTAssertEqual(controller.frame(of: row.id)?.minY ?? -1, 200, accuracy: 1)
+
+        controller.hold(row.id, inView: false, for: 1)
+        row.showsAllText = true
+        turn(0.2)
+        XCTAssertEqual(controller.frame(of: row.id)?.height ?? 0, 900, accuracy: 1)
+        XCTAssertEqual(controller.frame(of: row.id)?.minY ?? -1, 200, accuracy: 1)
+
+        // Read to its end, and cut short there. (Nothing after it: at the foot of the view, then.)
+        controller.scrollToEnd()
+        controller.hold(row.id, inView: true, for: 1)
+        row.showsAllText = false
+        turn(0.2)
+        XCTAssertTrue(controller.isFullyVisible(row.id))
+        controller.scrollView.removeFromSuperview()
+    }
 }

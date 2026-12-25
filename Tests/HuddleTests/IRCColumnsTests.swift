@@ -85,9 +85,22 @@ final class IRCColumnsTests: XCTestCase {
         XCTAssertEqual(long.words.maxX, 600, accuracy: 0.5)
         XCTAssertGreaterThan(long.words.minX, 239)
         XCTAssertEqual(long.chips.maxX, long.words.minX - Beside.gap, accuracy: 1)
-        XCTAssertEqual(IRCColumns.widestWords(in: 800), 480)
-        XCTAssertEqual(IRCColumns.widestWords(in: 400), 330)
-        XCTAssertEqual(IRCColumns.widestWords(in: 200), 200)
+    }
+
+    /// Yours don't reach under others' times and names, nor, but for blocks of code, across a wide window.
+    func testYoursStopShortOfTheOtherSide() {
+        let names: CGFloat = 40, theirs = IRCColumns.words(names: names)
+        func widths(in room: CGFloat) -> [CGFloat] {
+            [IRCColumns.widestWords(in: room, theirNames: names), IRCColumns.widestPictures(in: room, theirNames: names),
+             IRCColumns.widest(in: room, theirNames: names)]
+        }
+        XCTAssertEqual(widths(in: 1500), [900, 900, 1500 - theirs])
+        XCTAssertEqual(widths(in: 730), [438, 560, 730 - theirs])
+        XCTAssertEqual(widths(in: 500), [330, 500 - theirs, 500 - theirs])
+        XCTAssertEqual(widths(in: 400), Array(repeating: 400 - theirs, count: 3), "in a narrow one")
+        XCTAssertEqual(widths(in: 260), [200, 200, 200], "but not tiny")
+        XCTAssertEqual(widths(in: 185), [145, 145, 145], "still short of the row's start")
+        XCTAssertEqual(widths(in: 120), [100, 100, 100])
     }
 
     /// The chips of yours: each row up to the words, the one that adds a reaction before the rest.

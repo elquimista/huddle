@@ -109,6 +109,8 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     private var transaction = Transaction()
     /// The conversation's environment, which views hosted in the table's cells don't inherit.
     private var environment = EnvironmentValues()
+    /// Told by a row's view as what it shows is opened, or cut short.
+    let rowOpening = RowOpening()
     /// A guess at an item's height, for rows not drawn yet.
     var estimate: (ConversationItem, CGFloat) -> CGFloat = { _, _ in 44 }
 
@@ -759,6 +761,16 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
             restore(.row(id, place))
         }
         reportSoon()
+    }
+
+    /// Keeps a row's top where it is for a while, as the row is about to change height.
+    /// - Parameter inView: at the top of the view, if it's above that.
+    func hold(_ id: String, inView: Bool, for seconds: TimeInterval) {
+        guard let index = indexes[id] else { return }
+        let top = table.rect(ofRow: index).minY - visibleRect.minY
+        awaited = nil
+        // Whether or not the reader has just scrolled.
+        held = Held(id: id, place: .top(inView ? max(8, top) : top), since: Date(), until: Date().addingTimeInterval(seconds))
     }
 
     /// The reader scrolled, dragged or paged: nothing held is held any longer.

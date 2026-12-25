@@ -134,6 +134,8 @@ enum LineWidth {
     /// What's been worked out of a rendered message, which is kept with it.
     final class Known: @unchecked Sendable {
         fileprivate var known: [String: CGFloat?] = [:]
+        /// Itself cut short, for each width it has been drawn at (`LongText`).
+        var short: [CGFloat: RenderedMessage?] = [:]
     }
 
     /// Whether some plain text is so long that it can't go in one line this wide, without measuring
@@ -159,6 +161,15 @@ enum LineWidth {
         }
         if isEdited { width += Self.width(" (edited)", .preferredFont(forTextStyle: .caption1)) }
         return ceil(width) + 1
+    }
+
+    /// About the font a run of a message's text is drawn in; larger for a heading.
+    static func font(of run: AttributedString.Runs.Run) -> NSFont {
+        let intent = run.inlinePresentationIntent ?? []
+        let isCode = run.swiftUI.font == CodeStyle.font
+        let isHeading = run.swiftUI.font != nil && !isCode
+        return font(size: NSFont.systemFontSize * (isHeading ? 1.3 : 1), isBold: isHeading || intent.contains(.stronglyEmphasized),
+                    isItalic: intent.contains(.emphasized), isCode: isCode || intent.contains(.code))
     }
 
     static func width(_ text: String, _ font: NSFont) -> CGFloat {

@@ -8,11 +8,15 @@ struct RichMessageText: View {
     let rendered: RenderedMessage
     let trailing: Text?
     var emojiHeight: CGFloat = MessageText.emojiHeight
+    /// How wide its text gets between tables and blocks of code, which get as wide as there's room for.
+    var widestText = CGFloat.infinity
 
-    init(rendered: RenderedMessage, trailing: Text?, emojiHeight: CGFloat = MessageText.emojiHeight) {
+    init(rendered: RenderedMessage, trailing: Text?, emojiHeight: CGFloat = MessageText.emojiHeight,
+         widestText: CGFloat = .infinity) {
         self.rendered = rendered
         self.trailing = trailing
         self.emojiHeight = emojiHeight
+        self.widestText = widestText
     }
 
     init(text: AttributedString, trailing: Text?, emojiHeight: CGFloat = MessageText.emojiHeight) {
@@ -45,6 +49,7 @@ struct RichMessageText: View {
                             return isLast ? trailing.map { shown + $0 } ?? shown : shown
                         }
                         .fixedSize(horizontal: false, vertical: true)
+                        .widthCap(widestText)
                     case .table(let table):
                         MessageTableView(table: table)
                         if isLast, let trailing { trailing }
@@ -55,6 +60,57 @@ struct RichMessageText: View {
                 }
             }
         }
+    }
+}
+
+/// A message's text in a conversation; one that's very long, its first lines, with a button under
+/// them for the rest (and, open, one to cut it short again).
+struct LongMessageText: View {
+    let rendered: RenderedMessage
+    /// " (edited)", if it has been: after the text, or beside the button of one cut short.
+    let trailing: Text?
+    /// How wide its text gets.
+    let width: CGFloat
+    @Environment(\.messageOpenRow) private var openRow
+    @Environment(\.rowOpening) private var rowOpening
+    @State private var isOverButton = false
+
+    var body: some View {
+        // Not without a message to keep whether it was opened.
+        let short = openRow == nil ? nil : LongText.short(rendered, width: width)
+        let isShort = short != nil && openRow?.showsAllText != true
+        VStack(alignment: .leading, spacing: 2) {
+            RichMessageText(rendered: isShort ? short ?? rendered : rendered, trailing: isShort ? nil : trailing, widestText: width)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            if short != nil {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    button(isShort: isShort)
+                    if isShort { trailing }
+                }
+            }
+        }
+    }
+
+    private func button(isShort: Bool) -> some View {
+        Button {
+            guard let openRow else { return }
+            rowOpening?.willChange(openRow.id, isShort)
+            openRow.showsAllText = isShort
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: isShort ? "chevron.down" : "chevron.up")
+                    .font(.system(size: 9, weight: .semibold))
+                    .accessibilityHidden(true)
+                Text(isShort ? "Show More" : "Show Less")
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(isOverButton ? .primary : .secondary)
+            .padding(.vertical, 1)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHoverInFrontWindow { isOverButton = $0 }
     }
 }
 
@@ -226,6 +282,7 @@ struct MessageCodeView: View {
     var number: Int?
     /// The message's own record of what's been opened (`MessageOpenings`), if it's in a conversation.
     @Environment(\.messageOpenRow) private var openRow
+    @Environment(\.rowOpening) private var rowOpening
     /// Opened or cut short with its button, where there's no message to keep it.
     @State private var openedHere: Bool?
 
@@ -237,6 +294,7 @@ struct MessageCodeView: View {
 
     private func setOpened(_ value: Bool) {
         if let openRow, let number {
+            rowOpening?.willChange(openRow.id, value)
             openRow.codeBlocks[number] = value
         } else {
             openedHere = value

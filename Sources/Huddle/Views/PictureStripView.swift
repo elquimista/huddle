@@ -29,6 +29,7 @@ struct PictureStripView: View {
     @Environment(\.messageLayout) private var layout
     @Environment(\.messageHover) private var hover
     @Environment(\.messageOpenings) private var openings
+    @Environment(\.rowOpening) private var rowOpening
     @Environment(\.picturePlaces) private var places
     /// Counts the pictures found to be of another shape than their sender said.
     @State private var reshaped = 0
@@ -65,6 +66,7 @@ struct PictureStripView: View {
                     if strip.more > 0, index == shown.count - 1 {
                         MorePicturesTile(message: row.message, count: strip.more, size: frame.size, media: media,
                                          isHidden: row.eventID.map(timeline.hiddenMedia.contains) ?? false) {
+                            rowOpening?.willChange(burst.id, true)
                             opened.showsAllPictures = true
                         }
                         .modifier(PiecePlace(places: places, id: row.id))
