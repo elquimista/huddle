@@ -47,7 +47,7 @@ struct ModernRow<Content: View>: View {
 }
 
 /// The IRC layout: time, sender, text on one line, with the names in a column so the text lines up
-/// (`IRCColumns`). Yours at the right, the other way round.
+/// (`IRCColumns`). Yours at the right, the other way round, in most rooms (`OwnSide`).
 struct IRCRow<Content: View>: View {
     let message: MessageRow
     /// The time shown.
@@ -64,7 +64,7 @@ struct IRCRow<Content: View>: View {
         // name is set in the body's own size, so against text its baseline matches the first
         // line; against a picture or an audio player, which have no baseline, it marks the top.
         HStack(alignment: alignment, spacing: IRCColumns.gap) {
-            if message.isOwn {
+            if timeline.isAtRight(message) {
                 VStack(alignment: .trailing, spacing: 3) { content }
                     .background { SentGlow() }
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -78,6 +78,7 @@ struct IRCRow<Content: View>: View {
                     name.frame(width: nameWidth, alignment: .trailing)
                 }
                 VStack(alignment: .leading, spacing: 3) { content }
+                    .background { SentGlow() }
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }

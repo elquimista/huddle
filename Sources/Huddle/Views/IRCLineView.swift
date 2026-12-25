@@ -15,7 +15,8 @@ struct IRCLineFit {
 
     /// The conversation's rows, yours beside the messages they came right after.
     func lines(_ items: [PictureBurst.Item]) -> [IRCLine.Item] {
-        IRCLine.items(for: items, room: width - 2 * ConversationTableController.margin, size: size)
+        IRCLine.items(for: items, room: width - 2 * ConversationTableController.margin,
+                      ownAtLeft: timeline.putsOwnAtLeft, size: size)
     }
 
     /// A row of one line, its space above and below included.
@@ -196,17 +197,18 @@ struct IRCLineView: View, Equatable {
         let answers = CGFloat(line.answers.count) * (16 + space)
         guard case .row(let row) = line.first, let message = row.message else {
             guard case .burst(let burst) = line.first else { return 22 }
-            let isOwn = burst.messages.first?.isOwn == true
-            return max(answers, PicturesRow.estimatedHeight(of: burst, layout: .irc, width: width, names: isOwn ? ownName : names,
-                                                                theirNames: isOwn ? names : nil, in: timeline))
+            let isAtRight = burst.messages.first.map(timeline.isAtRight) ?? false
+            return max(answers, PicturesRow.estimatedHeight(of: burst, layout: .irc, width: width, names: isAtRight ? ownName : names,
+                                                                theirNames: isAtRight ? names : nil, in: timeline))
         }
-        let whole = MessageLayoutWidths.content(in: width, layout: .irc, names: message.isOwn ? ownName : names,
+        let isAtRight = timeline.isAtRight(message)
+        let whole = MessageLayoutWidths.content(in: width, layout: .irc, names: isAtRight ? ownName : names,
                                                 showsSender: false, isOneToOne: timeline.isOneToOne)
-        let room = message.isOwn ? IRCColumns.widest(in: whole, theirNames: names) : whole
+        let room = isAtRight ? IRCColumns.widest(in: whole, theirNames: names) : whole
         var height: CGFloat
         switch message.body {
         case .text(let text), .emote(let text):
-            let widest = message.isOwn ? IRCColumns.widestWords(in: whole, theirNames: names) : room
+            let widest = isAtRight ? IRCColumns.widestWords(in: whole, theirNames: names) : room
             height = LongText.shown(of: max(1, ceil(CGFloat(text.count) * 6.8 / widest))) * 16
         case .image(let image):
             height = image.displaySize(for: ImageShapes.corrected(for: image) ?? image.pixelSize, maxWidth: room).height

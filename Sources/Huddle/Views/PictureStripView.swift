@@ -35,7 +35,14 @@ struct PictureStripView: View {
     @State private var reshaped = 0
 
     /// Yours, in bubbles and in the IRC layout, keep to the right.
-    private var endsAtRight: Bool { layout != .modern && burst.messages.first?.isOwn == true }
+    private var endsAtRight: Bool {
+        guard let first = burst.messages.first else { return false }
+        return switch layout {
+        case .modern: false
+        case .bubbles: first.isOwn
+        case .irc: timeline.isAtRight(first)
+        }
+    }
 
     var body: some View {
         let opened = openings.row(burst.id)
@@ -231,14 +238,15 @@ struct PicturesRow: View, Equatable {
     }
 
     private func strip(_ first: MessageRow) -> some View {
+        let isAtRight = timeline.isAtRight(first)
         func width(theirNames: CGFloat?) -> CGFloat {
-            MessageLayoutWidths.strip(in: timelineWidth, layout: layout, names: first.isOwn ? ownNameWidth : nameWidth,
+            MessageLayoutWidths.strip(in: timelineWidth, layout: layout, names: isAtRight ? ownNameWidth : nameWidth,
                                       showsSender: MessageView.bubbleShowsSender(first, in: timeline),
                                       isOneToOne: timeline.isOneToOne, theirNames: theirNames)
         }
         return PictureStripView(burst: burst, timeline: timeline, media: media, actions: actions, highlightedRow: highlightedRow,
                                 editingRow: editingRow, searchingFor: searchingFor, receipts: receipts,
-                                width: width(theirNames: first.isOwn ? nameWidth : nil), room: width(theirNames: nil))
+                                width: width(theirNames: isAtRight ? nameWidth : nil), room: width(theirNames: nil))
     }
 
     private var receiptMarks: some View {

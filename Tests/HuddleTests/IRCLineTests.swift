@@ -42,6 +42,16 @@ final class IRCLineTests: XCTestCase {
                        "nor one that's no longer the last")
     }
 
+    /// Where yours are at the left as well (`OwnSide`), each message has a row of its own.
+    func testNoneShareARowWithYoursAtTheLeft() {
+        let rows = [row("a"), row("b", yours: true), row("c", yours: true), row("d")]
+        let lines = IRCLine.items(for: PictureBurst.items(for: rows), room: 1000, ownAtLeft: true) { _, _ in
+            XCTFail("nothing to measure")
+            return CGSize(width: 10, height: 22)
+        }
+        XCTAssertEqual(lines.map { item in if case .line(let line) = item { line.rowIDs } else { [] } }, [["a"], ["b"], ["c"], ["d"]])
+    }
+
     /// A thin line between two rows, whatever they are; not next to a date or the "New" line.
     func testLinesGoBetweenRows() {
         func ruled(_ rows: [TimelineRow]) -> [String] {

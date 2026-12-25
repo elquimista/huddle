@@ -535,6 +535,8 @@ final class RoomTimeline {
          focusedOn focusedEvent: String? = nil) {
         self.room = room
         roomID = room.id()
+        ownSide = OwnSide(known: OwnSides.shared.isLeft(in: room.id()))
+        putsOwnAtLeft = ownSide.isLeft
         nameColumn = NameColumnFit(start: IRCNameWidths.shared.longestName(in: room.id()), own: room.ownUserId())
         self.threadRoot = threadRoot
         self.isPinnedList = isPinnedList
@@ -861,6 +863,7 @@ final class RoomTimeline {
         justSent.note(rows, takesOver: handover != nil)
         self.rows = rows
         updateNameColumn()
+        updateOwnSide()
         updateNewMessages()
         forgetDeletedHiddenMedia()
         if isLive { updateLatestReaction() }
@@ -870,6 +873,31 @@ final class RoomTimeline {
         }
         fetchMissingReplyDetails()
         if PerfLog.isOn, isLive { PerfLog.rebuilt(items: items.count, rows: rows.count, converted: converted, started: started) }
+    }
+
+    @ObservationIgnored private var ownSide: OwnSide
+
+    /// Whether yours go at the left in the IRC layout, as everyone's (`OwnSide`): not in a chat
+    /// between two, where there's always someone across.
+    private(set) var putsOwnAtLeft: Bool
+
+    /// Whether a message is at the right in the IRC layout, the other way round.
+    func isAtRight(_ message: MessageRow) -> Bool { message.isOwn && !putsOwnAtLeft }
+
+    /// The conversation comes into sight, or goes out of it, when it may change sides.
+    func cameIntoSight() { ownSide.opened() }
+
+    func wentOutOfSight() {
+        ownSide.left()
+        updateOwnSide()
+    }
+
+    private func updateOwnSide() {
+        guard isLive, ownSide.note(rows, isAll: !hasMoreHistory) else { return }
+        let isLeft = ownSide.isLeft && !isOneToOne
+        OwnSides.shared.set(isLeft, in: roomID)
+        // Told of only when it changes: every row is drawn again.
+        if isLeft != putsOwnAtLeft { putsOwnAtLeft = isLeft }
     }
 
     /// The messages just sent from here, which come in from the composer.

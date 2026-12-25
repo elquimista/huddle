@@ -262,7 +262,7 @@ struct TimelineView: View {
 
     /// As it was dragged to in the room, or as wide as the names in the conversation need.
     private static func nameWidth(in timeline: RoomTimeline) -> CGFloat {
-        IRCNameWidths.shared.width(for: timeline.roomID) ?? timeline.nameColumn.width()
+        IRCNameWidths.shared.width(for: timeline.roomID) ?? timeline.nameColumn.width(hasYours: timeline.putsOwnAtLeft)
     }
 
     /// Your own name's, at the right.
@@ -271,8 +271,9 @@ struct TimelineView: View {
     /// A double-click on the edge: back to as wide as the names need, after a drag. The longest
     /// name may need more than the column takes by itself: then as wide as that, and back again.
     private func fitNames() {
-        let all = timeline.nameColumn.width(atMost: IRCNameColumn.widths.upperBound)
-        let isCutOff = all > timeline.nameColumn.width()
+        let hasYours = timeline.putsOwnAtLeft
+        let all = timeline.nameColumn.width(atMost: IRCNameColumn.widths.upperBound, hasYours: hasYours)
+        let isCutOff = all > timeline.nameColumn.width(hasYours: hasYours)
         let widths = IRCNameWidths.shared
         widths.setWidth(isCutOff && widths.width(for: timeline.roomID) != all ? all : nil, for: timeline.roomID)
     }
@@ -443,6 +444,7 @@ struct TimelineView: View {
                 bannerAnimates = true
             }
             .onAppear {
+                if isShown { timeline.cameIntoSight() }
                 // Opened again after being marked unread: read as usual from here.
                 if timeline.isLive { timeline.holdsUnread = false }
                 if room?.hasUnread == true { timeline.openedUnread() }
@@ -724,6 +726,7 @@ struct TimelineView: View {
             }
             timeline.setTyping(false)
             timeline.setWatched(false)
+            timeline.wentOutOfSight()
             let timeline = timeline
             Task { await timeline.leave() }
         }
@@ -732,6 +735,7 @@ struct TimelineView: View {
         // again, the composer taking the keyboard as on opening a room.
         .onChange(of: isShown) { _, shown in
             if shown { cameBackIntoSight() } else { wentOutOfSight() }
+            if shown { timeline.cameIntoSight() } else { timeline.wentOutOfSight() }
         }
     }
 
@@ -995,7 +999,7 @@ struct TimelineView: View {
     /// The same, for which messages share a row in the IRC layout (`IRCLineFit`).
     private var linesRevision: AnyHashable {
         [AnyHashable(messagesWidth ?? 0), AnyHashable(nameWidth), AnyHashable(ownNameWidth), AnyHashable(emojiSize),
-         AnyHashable(timeline.isOneToOne),
+         AnyHashable(timeline.isOneToOne), AnyHashable(timeline.putsOwnAtLeft),
          AnyHashable(showsLinkPreviews), AnyHashable(timeline.hiddenMedia), AnyHashable(timeline.hiddenPreviews)]
     }
 
@@ -1035,7 +1039,7 @@ struct TimelineView: View {
     private var rowConfiguration: AnyHashable {
         let editing = editTarget.map { String(describing: $0.itemID) } ?? ""
         var parts = [highlightedRow ?? "", editing, searchingFor ?? "", "\(layout)", "\(emojiSize)", "\(showsLinkPreviews)"]
-        if layout == .irc { parts += ["\(nameWidth)", "\(ownNameWidth)", "\(timeline.isOneToOne)"] }
+        if layout == .irc { parts += ["\(nameWidth)", "\(ownNameWidth)", "\(timeline.isOneToOne)", "\(timeline.putsOwnAtLeft)"] }
         return parts
     }
 
@@ -3570,15 +3574,15 @@ struct MessageView: View {
 
     /// From one side to the other, whoever's it is.
     private var room: CGFloat {
-        MessageLayoutWidths.content(in: timelineWidth, layout: layout, names: message.isOwn ? ownNameWidth : nameWidth,
+        MessageLayoutWidths.content(in: timelineWidth, layout: layout, names: isAtRight ? ownNameWidth : nameWidth,
                                     showsSender: bubbleShowsSender, isOneToOne: timeline.isOneToOne)
     }
 
     /// The read receipts' room at the row's end.
     private var gutter: CGFloat { MessageLayoutWidths.gutter(layout, isOneToOne: timeline.isOneToOne) }
 
-    /// Yours in the IRC layout, which end at the row's right (`IRCColumns`).
-    private var isAtRight: Bool { layout == .irc && message.isOwn }
+    /// Yours in the IRC layout, which end at the row's right (`IRCColumns`), in most rooms.
+    private var isAtRight: Bool { layout == .irc && timeline.isAtRight(message) }
 
     /// The bubble layout: others' messages carry their avatar and name, in rooms of more than two.
     static func bubbleShowsSender(_ message: MessageRow, in timeline: RoomTimeline) -> Bool {

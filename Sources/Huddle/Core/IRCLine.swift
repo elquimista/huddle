@@ -75,7 +75,8 @@ struct IRCLine: Equatable, Identifiable {
     ///   - room: how wide the rows are.
     ///   - size: how wide a message is at the least, its time and name included, and how tall; nil if
     ///     it's to have its row to itself. Yours, given the message it would be beside.
-    static func items(for items: [PictureBurst.Item], room: CGFloat,
+    ///   - ownAtLeft: yours are where others' are (`OwnSide`), each on a row of its own.
+    static func items(for items: [PictureBurst.Item], room: CGFloat, ownAtLeft: Bool = false,
                       size: (_ item: PictureBurst.Item, _ beside: MessageRow?) -> CGSize?) -> [Item] {
         var result: [Item] = []
         // What the last line starts with, its size once one of yours comes after it (measuring all there
@@ -92,7 +93,7 @@ struct IRCLine: Equatable, Identifiable {
                 continue
             }
             defer { rules = true }
-            if message.isOwn {
+            if message.isOwn, !ownAtLeft {
                 if case .row(let row) = item, let last = open, case .line(var line)? = result.last,
                    let first = last.size ?? size(last.item, nil),
                    let own = size(item, line.firstMessage), first.width + gap + roomToReact + own.width <= room,

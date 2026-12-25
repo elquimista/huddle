@@ -66,6 +66,20 @@ final class NameColumnFitTests: XCTestCase {
         XCTAssertNotEqual(next.longest, known)
     }
 
+    /// Yours has a column of its own; or, where your messages are at the left (`OwnSide`), it's in
+    /// this one.
+    func testYourNameCountsOnlyWhereItsInTheColumn() {
+        var fit = NameColumnFit(own: "@carol:example.org")
+        _ = fit.note([row("Carolina", from: "carol")])
+        XCTAssertEqual(fit.width(), IRCNameColumn.defaultWidth, "nobody else named")
+        let yours = fit.width(hasYours: true)
+        XCTAssertGreaterThan(yours, IRCNameColumn.widths.lowerBound)
+        XCTAssertLessThan(yours, IRCNameColumn.defaultWidth)
+        _ = fit.note([row("Bob", from: "bob")])
+        XCTAssertEqual(fit.width(), IRCNameColumn.widths.lowerBound)
+        XCTAssertEqual(fit.width(hasYours: true), yours)
+    }
+
     func testNothingToRememberWithNobodyNamed() {
         XCTAssertNil(NameColumnFit().toRemember(rowsLoaded: 0, isAll: true))
         let start = NameColumnFit.Longest(person: "@bob:example.org", width: 80)

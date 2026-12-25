@@ -68,9 +68,12 @@ struct NameColumnFit: Equatable {
     static let enoughRows = 150
 
     /// The column's width.
-    func width(atMost limit: CGFloat = widest) -> CGFloat {
-        guard let longest else { return IRCNameColumn.defaultWidth }
-        return min(IRCNameColumn.clamped(ceil(longest.width) + 1), limit)
+    /// - Parameter hasYours: your own name is in it too (`RoomTimeline.putsOwnAtLeft`).
+    func width(atMost limit: CGFloat = widest, hasYours: Bool = false) -> CGFloat {
+        guard let needed = [longest?.width, hasYours ? ownName : nil].compactMap({ $0 }).max() else {
+            return IRCNameColumn.defaultWidth
+        }
+        return min(IRCNameColumn.clamped(ceil(needed) + 1), limit)
     }
 
     /// Your own name's column: just as wide as it is.
