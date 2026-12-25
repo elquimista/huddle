@@ -668,13 +668,15 @@ private struct ConversationPreview: View {
                         .foregroundStyle(.white)
                 }
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .level, spacing: 6) {
                     Text(line.sender)
                         .fontWeight(.semibold)
                         .foregroundStyle(Decorative.text[line.color])
+                        .level()
                     Text(line.time)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .level(.caption1)
                 }
                 text(line, emojiSize: emojiSize)
             }
@@ -707,15 +709,15 @@ private struct ConversationPreview: View {
 
     /// Alice's message stands for yours, beside Bob's, the other way round.
     private func ircRow(_ line: Line, answer: Line, emojiSize: EmojiSize) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: IRCColumns.gap) {
-            HStack(alignment: .firstTextBaseline, spacing: IRCColumns.afterTime) {
+        HStack(alignment: .level, spacing: IRCColumns.gap) {
+            HStack(alignment: .level, spacing: IRCColumns.afterTime) {
                 ircTime(line)
                 ircName(line)
             }
             text(line, emojiSize: emojiSize)
             Spacer(minLength: 8)
             text(answer, emojiSize: emojiSize)
-            HStack(alignment: .firstTextBaseline, spacing: IRCColumns.afterTime) {
+            HStack(alignment: .level, spacing: IRCColumns.afterTime) {
                 ircName(answer)
                 ircTime(answer)
             }
@@ -730,6 +732,7 @@ private struct ConversationPreview: View {
             .monospacedDigit()
             .foregroundStyle(.tertiary)
             .fixedSize()
+            .level(.caption1)
     }
 
     private func ircName(_ line: Line) -> some View {
@@ -737,6 +740,7 @@ private struct ConversationPreview: View {
             .fontWeight(.medium)
             .foregroundStyle(Decorative.text[line.color])
             .fixedSize()
+            .level()
     }
 }
 

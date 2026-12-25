@@ -531,15 +531,16 @@ private struct ReminderRow: View {
                 .frame(width: 18)
                 .padding(.top, 1)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(reminder.senderName).fontWeight(.semibold)
+                HStack(alignment: .level, spacing: 4) {
+                    Text(reminder.senderName).fontWeight(.semibold).level()
                     if !reminder.roomName.isEmpty, reminder.roomName != reminder.senderName {
-                        Text("in \(reminder.roomName)").foregroundStyle(.secondary)
+                        Text("in \(reminder.roomName)").foregroundStyle(.secondary).level()
                     }
                     Spacer(minLength: 8)
                     Text(ReminderTime.describe(reminder.due))
                         .font(.caption)
                         .foregroundStyle(isDue ? Color.orange : Color.secondary)
+                        .level(.caption1)
                 }
                 .lineLimit(1)
                 if !reminder.text.isEmpty {

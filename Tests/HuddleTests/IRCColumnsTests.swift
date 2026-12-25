@@ -219,13 +219,14 @@ final class IRCColumnsTests: XCTestCase {
         }
     }
 
-    /// The name and the time: on the line of the words, large ones too, or halfway down several; for
+    /// The name and the time: level with the words, large ones too, or halfway down several lines; for
     /// a long message that's opened, about where they were.
     func testWhereTheNameStands() {
         func name(_ text: String, size: CGFloat = 13, tallest: CGFloat = Beside.Tallest.defaultValue) -> (name: CGRect, words: CGRect) {
             let seen = Seen()
-            let host = NSHostingView(rootView: HStack(alignment: .nameLine, spacing: 0) {
+            let host = NSHostingView(rootView: HStack(alignment: .rowMiddle, spacing: 0) {
                 Text("Bob").fixedSize().modifier(Note(seen: seen, key: \.quote))
+                    .level().alignmentGuide(.rowMiddle) { $0[.level] }
                 Beside { Text(text).font(.system(size: size)).fixedSize(horizontal: false, vertical: true).modifier(Note(seen: seen, key: \.words))
                     .layoutValue(key: Beside.Tallest.self, value: tallest) }
             }.coordinateSpace(.named("row")))
@@ -237,10 +238,52 @@ final class IRCColumnsTests: XCTestCase {
         XCTAssertEqual(one.name.midY, one.words.midY, accuracy: 0.5)
         XCTAssertGreaterThan(several.words.height, 30)
         XCTAssertEqual(several.name.midY, several.words.midY, accuracy: 1)
-        XCTAssertGreaterThan(large.name.midY, large.words.midY + 3, "stands where they do")
+        XCTAssertEqual(large.name.midY, large.words.midY, accuracy: 1)
         let opened = name(Array(repeating: long, count: 9).joined(separator: " "), tallest: LongText.shortHeight)
         XCTAssertGreaterThan(opened.words.height, LongText.shortHeight * 2)
         XCTAssertEqual(opened.name.midY - opened.words.minY, LongText.shortHeight / 2, accuracy: 1)
+    }
+
+    /// Text of different sizes on one line: their capitals' middles are level, to half a pixel, where
+    /// on one baseline the smaller would hang low.
+    func testTextOfDifferentSizesIsLevel() {
+        for size in [10, 11, 12, 24] as [CGFloat] {
+            let seen = Seen()
+            let host = NSHostingView(rootView: HStack(alignment: .level, spacing: 0) {
+                Text("BOB").font(.system(size: 13)).fixedSize().level().modifier(Note(seen: seen, key: \.words))
+                Text("8:53").font(.system(size: size)).fixedSize().level(size).modifier(Note(seen: seen, key: \.chips))
+            }.coordinateSpace(.named("row")))
+            host.frame = CGRect(x: 0, y: 0, width: 400, height: 100)
+            host.layoutSubtreeIfNeeded()
+            func middle(_ frame: CGRect, _ size: CGFloat) -> CGFloat {
+                let font = NSFont.systemFont(ofSize: size)
+                return frame.minY + font.ascender - font.capHeight / 2
+            }
+            XCTAssertEqual(middle(seen.words, 13), middle(seen.chips, size), accuracy: 0.75, "\(size)")
+        }
+    }
+
+    /// Read receipts in the modern layout are level with the last thing in the message.
+    func testReceiptsAreLevelWithTheLastLine() {
+        func middles(_ last: some View) -> (last: CGRect, receipts: CGRect) {
+            let seen = Seen()
+            let host = NSHostingView(rootView: HStack(alignment: .receiptLine, spacing: 0) {
+                LastLineColumn(spacing: 3) {
+                    Text("BOB").lastLineOfText()
+                    last.modifier(Note(seen: seen, key: \.words))
+                }
+                Color.clear.frame(width: 16, height: 16).levelWithLastLine().modifier(Note(seen: seen, key: \.chips))
+            }.coordinateSpace(.named("row")))
+            host.frame = CGRect(x: 0, y: 0, width: 400, height: 300)
+            host.layoutSubtreeIfNeeded()
+            return (seen.words, seen.chips)
+        }
+        let words = middles(Text("One\nTwo\nTHREE").fixedSize().lastLineOfText())
+        XCTAssertEqual(words.receipts.midY, words.last.maxY - 8, accuracy: 0.75)
+        let chips = middles(Color.clear.frame(width: 40, height: 22).levelWithLastLine())
+        XCTAssertEqual(chips.receipts.midY, chips.last.midY, accuracy: 0.01)
+        let picture = middles(Color.clear.frame(width: 100, height: 80).alignmentGuide(.receiptLine) { $0[.bottom] - ReceiptView.face / 2 })
+        XCTAssertEqual(picture.receipts.maxY, picture.last.maxY, accuracy: 0.01)
     }
 
     /// In a column too narrow for both, what's answered goes over the words.

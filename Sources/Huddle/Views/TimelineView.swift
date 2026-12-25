@@ -1689,12 +1689,13 @@ struct TimelineView: View {
                     .modifier(ComposerField())
                     .modifier(VoiceKeys(focus: $voiceFocused, send: { sendVoice(proxy) }, escape: escapeVoice))
                 } else {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .level, spacing: 6) {
                     // Whether what's typed here will be encrypted, at a glance, where it's typed.
                     EncryptionGlyph(encryption: timeline.encryption, showInfo: room?.showInfo)
                     TextField(composerPlaceholder, text: draftBinding, axis: .vertical)
                         .textFieldStyle(.plain)
                         .lineLimit(1...8)
+                        .level()
                         .focused($composerFocused)
                         .accessibilityHint(composerKeysHint)
                         .onSubmit { send(proxy) }
@@ -1759,7 +1760,12 @@ struct TimelineView: View {
                                         sendSticker: { sendSticker($0, proxy) },
                                         addStickers: { account?.sheet = .emojiSet },
                                         refresh: timeline.refreshEmoticons)
+                        // Within a line of text wherever it's centred on it, for the field to be no taller.
+                        .frame(height: ComposerField.line - 2)
                 }
+                // Text stands a little low on its line: level with the buttons either side.
+                .padding(.top, -0.5)
+                .padding(.bottom, 0.5)
                 .modifier(ComposerField())
                 }
                 sendButton(proxy)
@@ -3395,10 +3401,11 @@ private struct RepliesDivider: View {
     let count: Int
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .level, spacing: 8) {
             Text(count == 0 ? "No replies yet" : count == 1 ? "1 reply" : "\(count) replies")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .level(.caption1)
             VStack { Divider() }
         }
         .padding(.top, 10)
@@ -3439,17 +3446,18 @@ private struct TimelineRowView: View, Equatable {
         case .dateDivider(let date):
             DayRow(date: date)
         case .readMarker(let day):
-            HStack(spacing: 10) {
+            HStack(alignment: .level, spacing: 10) {
                 if let day {
                     VStack { Divider() }.frame(maxWidth: .infinity)
                     DayText(date: day)
                 }
                 // As wide as the line before the day, so that's in the middle as others are.
-                HStack(spacing: 8) {
+                HStack(alignment: .level, spacing: 8) {
                     VStack { Divider() }
                     Text("New")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.accentColor)
+                        .level(.caption1)
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -3467,7 +3475,7 @@ private struct DayRow: View {
 
     var body: some View {
         let isOnLine = layout == .irc
-        HStack(spacing: 10) {
+        HStack(alignment: .level, spacing: 10) {
             if isOnLine { IRCRule() }
             DayText(date: date)
             if isOnLine { IRCRule() }
@@ -3487,6 +3495,7 @@ private struct DayText: View {
             .font(.caption)
             .foregroundStyle(.tertiary)
             .fixedSize()
+            .level(.caption1)
             .help(DayLabel.full(date))
             .accessibilityLabel(DayLabel.full(date))
     }
@@ -3744,7 +3753,7 @@ struct MessageView: View {
                     .padding(.top, layout == .modern && message.showsHeader ? 4 : 0)
             }
         }
-        .overlay(alignment: Alignment(horizontal: .trailing, vertical: layout == .irc ? .nameLine : .bottom)) {
+        .overlay(alignment: Alignment(horizontal: .trailing, vertical: layout == .irc ? .rowMiddle : .receiptLine)) {
             if layout != .bubbles {
                 Group {
                     switch share {
@@ -3753,7 +3762,7 @@ struct MessageView: View {
                     case .first: EmptyView()
                     }
                 }
-                .modifier(ReceiptsFoot(layout: layout))
+                .levelWithLastLine()
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -4023,8 +4032,23 @@ struct MessageView: View {
         }
         replyQuote
         bodyView
+            .alignmentGuide(.receiptLine, computeValue: receiptLine)
         linkPreview(maxWidth: contentWidth)
         underneath
+    }
+
+    /// Where its read receipts are centred, in the modern layout, with nothing under it: on the last
+    /// line of its words, a few large emoji, or at the foot of a picture, a file or a player.
+    private func receiptLine(_ laid: ViewDimensions) -> CGFloat {
+        let caption: String?? = switch message.body {
+        case .image(let image): .some(image.caption)
+        case .file(let file): .some(file.caption)
+        case .audio(let audio): .some(audio.caption)
+        case .attachment: .some(nil)
+        default: nil
+        }
+        if case .some(nil) = caption { return laid[.bottom] - ReceiptView.face / 2 }
+        return isLargeEmoji || isLargeCustomEmoji ? laid[VerticalAlignment.center] : laid[.lastTextBaseline] - Capitals.half
     }
 
     /// The link a preview is shown for: the message's first to a web page, as Slack has it. Not
@@ -4079,7 +4103,7 @@ struct MessageView: View {
     /// What hangs under a message: a doubt about its sender, reactions, its thread, and why it
     /// wasn't sent.
     @ViewBuilder private var underneath: some View {
-        shieldNote
+        shieldNote.levelWithLastLine()
         if !message.reactions.isEmpty {
             // Another reaction, from right where the others are, as Slack has it: shown while
             // the message is hovered, so quiet messages stay uncluttered. On the open side of
@@ -4091,11 +4115,12 @@ struct MessageView: View {
                 ForEach(message.reactions) { reactionChip($0) }
                 if !addsFirst, showsActions { addReactionChip() }
             }
+            .levelWithLastLine()
         }
         if let thread = message.thread, let openThread {
-            ThreadChip(thread: thread, media: media, action: openThread)
+            ThreadChip(thread: thread, media: media, action: openThread).levelWithLastLine()
         }
-        failureNote
+        failureNote.levelWithLastLine()
     }
 
     /// A doubt about its sender, and why it wasn't sent.
@@ -4175,9 +4200,9 @@ struct MessageView: View {
             if case .image(let image) = message.body, let caption = image.caption {
                 besideStrip {
                     if layout == .bubbles {
-                        opensLinks(bubbled { captionText(caption) })
+                        opensLinks(bubbled { captionText(caption).lastLineOfText() })
                     } else {
-                        opensLinks(captionText(caption))
+                        opensLinks(captionText(caption)).lastLineOfText()
                     }
                 }
             }
@@ -4414,7 +4439,7 @@ struct MessageView: View {
         case .text where isLargeEmoji:
             VStack(alignment: side, spacing: 3) {
                 replyQuote
-                bodyView
+                bodyView.levelWithLastLine()
             }
             .padding(bubbleSide, Bubble.tailWidth)
             .help(message.date.formatted(date: .abbreviated, time: .shortened))
@@ -4424,7 +4449,7 @@ struct MessageView: View {
                 picture(image)
                     .padding(bubbleSide, Bubble.tailWidth)
                     .help(message.date.formatted(date: .abbreviated, time: .shortened))
-                if let caption = image.caption { bubbled { captionText(caption) } }
+                if let caption = image.caption { bubbled { captionText(caption).lastLineOfText() } }
             }
         case .file(let file):
             VStack(alignment: side, spacing: 3) {
@@ -4432,7 +4457,7 @@ struct MessageView: View {
                 attachedFile(file)
                     .padding(bubbleSide, Bubble.tailWidth)
                     .help(message.date.formatted(date: .abbreviated, time: .shortened))
-                if let caption = file.caption { bubbled { captionText(caption) } }
+                if let caption = file.caption { bubbled { captionText(caption).lastLineOfText() } }
             }
         case .audio(let audio):
             VStack(alignment: side, spacing: 3) {
@@ -4441,7 +4466,7 @@ struct MessageView: View {
                     AudioMessageView(id: message.eventID ?? audio.media.url, audio: audio,
                                      media: media, owner: timeline)
                     if let caption = audio.caption {
-                        (Text(caption.linkified) + editedLabel).textSelection(.enabled)
+                        (Text(caption.linkified) + editedLabel).textSelection(.enabled).lastLineOfText()
                     }
                 }
             }
@@ -4455,7 +4480,7 @@ struct MessageView: View {
         default:
             bubbled {
                 replyQuote
-                bodyView
+                if isLargeCustomEmoji { bodyView.levelWithLastLine() } else { bodyView.lastLineOfText() }
             }
         }
     }
@@ -5171,6 +5196,8 @@ struct ActionButton<Label: View>: View {
 /// own message has got (one grey tick while sending, two grey when sent, two coloured when read).
 struct ReceiptView: View {
     static let gutter: CGFloat = 64
+    /// How large a face is.
+    static let face: CGFloat = 16
     /// The most faces shown, the rest counted.
     private static let maxAvatars = 3
 
@@ -5193,7 +5220,7 @@ struct ReceiptView: View {
             Button {
                 showsReaders = true
             } label: {
-                HStack(spacing: 3) {
+                HStack(alignment: .level, spacing: 3) {
                     if message.readers.count > Self.maxAvatars {
                         Text("+\(message.readers.count - Self.maxAvatars)")
                             .font(.system(size: 10, weight: .medium))
@@ -5201,10 +5228,11 @@ struct ReceiptView: View {
                             .foregroundStyle(.secondary)
                             .contentTransition(.numericText())
                             .transition(.fade)
+                            .level(10)
                     }
                     HStack(spacing: -4) {
                         ForEach(message.readers.prefix(Self.maxAvatars).reversed()) { reader in
-                            AvatarView(media: media, url: reader.avatarURL, name: reader.name, seed: reader.id, size: 16)
+                            AvatarView(media: media, url: reader.avatarURL, name: reader.name, seed: reader.id, size: Self.face)
                                 .overlay { Circle().strokeBorder(.background, lineWidth: 1.5) }
                                 .matchedGeometryEffect(id: reader.id, in: space, isSource: true)
                                 .transition(reduceMotion ? .fade : .scale(scale: 0.3).combined(with: .fade))

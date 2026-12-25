@@ -791,7 +791,7 @@ private struct RoomRow: View {
     /// whether they're around), its name, a room's with its "#", and its badges. No newest
     /// message or time: VoiceOver says the newest message all the same.
     private var compact: some View {
-        HStack(spacing: 7) {
+        HStack(alignment: .level, spacing: 7) {
             AvatarView(media: media, url: room.avatarURL, name: room.name, seed: room.avatarSeed,
                        size: Self.compactIcon)
                 .overlay { avatarRing(lineWidth: 1.5) }
@@ -800,6 +800,7 @@ private struct RoomRow: View {
             name
                 .lineLimit(1)
                 .accessibilityValue(typing ?? preview)
+                .level()
             Spacer(minLength: 4)
             if typing != nil {
                 // Someone writing there: the conversation's dots, small, in the colour the
@@ -937,9 +938,10 @@ private struct RoomRow: View {
                 .help(presence?.description ?? "")
                 .accessibilityValue(presence?.description ?? "")
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .level) {
                     name
                         .lineLimit(1)
+                        .level()
                     Spacer(minLength: 4)
                     if room.hasCall {
                         // A call going on in the room.
@@ -953,6 +955,7 @@ private struct RoomRow: View {
                         Text(timestamp.roomListLabel)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .level(.caption1)
                     }
                 }
                 if let invitation {
@@ -976,12 +979,14 @@ private struct RoomRow: View {
                         }
                     }
                 } else {
-                    HStack(alignment: .center) {
-                        secondLineText
+                    HStack(alignment: .level) {
+                        secondLineText.level(.callout)
                         Spacer(minLength: 4)
                         secondLineMarks
                         badge
                     }
+                    // As if there were always a badge, for both lines to be as high from one row to the next.
+                    .frame(height: Self.badgeHeight, alignment: Alignment(horizontal: .center, vertical: .level))
                 }
             }
         }
@@ -1026,6 +1031,7 @@ private struct RoomRow: View {
 
     /// Every badge is at least this wide, so they line up down the list's right edge.
     private static let badgeWidth: CGFloat = 20
+    private static let badgeHeight: CGFloat = 18
 
     private func pill(_ text: Text, color: Color, padding: CGFloat = 4) -> some View {
         text
@@ -1033,7 +1039,7 @@ private struct RoomRow: View {
             .monospacedDigit()
             .foregroundStyle(.white)
             .padding(.horizontal, padding)
-            .frame(minWidth: Self.badgeWidth, minHeight: 18)
+            .frame(minWidth: Self.badgeWidth, minHeight: Self.badgeHeight)
             .background(color, in: Capsule())
     }
 }

@@ -291,7 +291,7 @@ struct SideBySideLayout: Layout {
         var shift = (answers.first?.dimensions(in: right)[.firstTextBaseline] ?? 0) - laid[.firstTextBaseline]
         if !alignsLines {
             let all = heights.reduce(0, +)
-            shift = -max(0, min(laid[.nameLine] - BesideWordsLayout.middle - all / 2, laid.height - all))
+            shift = -max(0, min(laid[.rowMiddle] - all / 2, laid.height - all))
         }
         result.first = CGRect(x: 0, y: max(0, shift), width: left.width ?? laid.width, height: laid.height)
         var y = max(0, -shift)

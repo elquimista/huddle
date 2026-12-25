@@ -91,7 +91,7 @@ struct PictureStripView: View {
             }
         }
         // The IRC layout: the name and the time halfway down.
-        .alignmentGuide(.nameLine) { min($0.height, BesideWordsLayout.Tallest.defaultValue) / 2 + BesideWordsLayout.middle }
+        .alignmentGuide(.rowMiddle) { min($0.height, BesideWordsLayout.Tallest.defaultValue) / 2 }
         Group {
             if isBeside {
                 BesideWordsLayout(isWords: false, endsAtRight: endsAtRight) {
@@ -146,7 +146,15 @@ struct PictureStripView: View {
         func body(content: Content) -> some View {
             switch layout {
             case .modern, .irc:
-                content.padding(.vertical, 3)
+                Group {
+                    if lastRow != nil {
+                        // The read receipts end with the pictures, as with one.
+                        content.alignmentGuide(.receiptLine) { $0[.bottom] - ReceiptView.face / 2 }
+                    } else {
+                        content
+                    }
+                }
+                .padding(.vertical, 3)
             case .bubbles:
                 Group {
                     if let lastRow {
@@ -233,8 +241,8 @@ struct PicturesRow: View, Equatable {
             }
             .modifier(MessageRowSpace(layout: layout, startsRun: first.showsHeader,
                                       gutter: endsRow ? MessageLayoutWidths.gutter(layout, isOneToOne: timeline.isOneToOne) : 0))
-            .overlay(alignment: Alignment(horizontal: .trailing, vertical: layout == .irc ? .nameLine : .bottom)) {
-                if layout != .bubbles, endsRow { receiptMarks.modifier(ReceiptsFoot(layout: layout)) }
+            .overlay(alignment: Alignment(horizontal: .trailing, vertical: layout == .irc ? .rowMiddle : .receiptLine)) {
+                if layout != .bubbles, endsRow { receiptMarks.levelWithLastLine() }
             }
         }
     }

@@ -336,14 +336,16 @@ private struct ThreadListRow: View {
                            seed: entry.senderID,
                            size: 28)
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .firstTextBaseline) {
+                    HStack(alignment: .level) {
                         Text(entry.senderName)
                             .fontWeight(.semibold)
                             .lineLimit(1)
+                            .level()
                         Spacer(minLength: 4)
                         Text(entry.latestDate.roomListLabel)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .level(.caption1)
                     }
                     Text(entry.preview)
                         .lineLimit(2)

@@ -128,19 +128,23 @@ extension HorizontalAlignment {
     static let lastBubbleTrailing = HorizontalAlignment(LastBubbleTrailing.self)
 }
 
-extension Bubble {
-    /// Half the height of a capital in the messages' text: its last line's middle is this far
-    /// above its baseline.
-    static let halfCapHeight = (NSFont.systemFont(ofSize: NSFont.systemFontSize).capHeight / 2).rounded()
-}
-
 extension View {
-    /// This is a message's bubble of text: its read receipts sit beside it, level with its last
-    /// line (`receiptLine`, `lastBubbleLeading`, `lastBubbleTrailing`).
+    /// This is a message's bubble of text: its read receipts sit beside it (`lastBubbleLeading`,
+    /// `lastBubbleTrailing`), level with the last line in it (`receiptLine`).
     func receiptsBeside() -> some View {
         alignmentGuide(.lastBubbleLeading) { $0[.leading] }
             .alignmentGuide(.lastBubbleTrailing) { $0[.trailing] }
-            .alignmentGuide(.receiptLine) { $0[.lastTextBaseline] - Bubble.halfCapHeight }
+    }
+
+    /// Text that read receipts can go beside: they're level with the middle of its last line.
+    func lastLineOfText() -> some View {
+        alignmentGuide(.receiptLine) { $0[.lastTextBaseline] - Capitals.half }
+    }
+
+    /// Read receipts, centred on the last line beside them; or something else they can go beside, all
+    /// of it one line.
+    func levelWithLastLine() -> some View {
+        alignmentGuide(.receiptLine) { $0[VerticalAlignment.center] }
     }
 }
 

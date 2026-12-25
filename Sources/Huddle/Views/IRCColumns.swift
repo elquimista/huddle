@@ -69,7 +69,7 @@ struct IRCRule: View {
 /// other way round.
 ///
 /// All of it is level with the words, halfway down where they take several lines, or are a picture,
-/// and so are the name and the time (`VerticalAlignment.nameLine`). The chips don't make a line
+/// and so are the name and the time (`VerticalAlignment.rowMiddle`). The chips don't make a line
 /// taller: they reach a little into the space above and below, so that nothing moves as someone
 /// reacts. Words that would fill the row wrap beside the chips, which go under them only where that
 /// would leave them too little; beside a picture, the chips go in rows first. The quote is cut short
@@ -118,9 +118,6 @@ struct BesideWordsLayout: Layout {
     static let widestQuote: CGFloat = 300
     static let shortestQuote: CGFloat = 120
     static let leastWords: CGFloat = 160
-    /// From the line letters stand on up to the middle of a line.
-    static let middle: CGFloat = 4.5
-
     struct Places: Equatable {
         var words = CGRect.zero
         var chips: CGRect?
@@ -128,16 +125,26 @@ struct BesideWordsLayout: Layout {
         var size = CGSize.zero
         /// Where the first line of the words stands.
         var baseline: CGFloat = 0
-        /// Where the name and the time stand: on it, or halfway down several lines.
-        var nameLine: CGFloat = 0
+        /// What the rest is halfway down: the line, several of them, or a picture.
+        var middle: CGFloat = 0
     }
 
-    /// What the rest is level with: the line of the words, or halfway down several, or a picture.
-    private func line(of laid: ViewDimensions, tallest: CGFloat) -> CGFloat {
-        let first = laid[.firstTextBaseline]
-        guard !isWords || laid[.lastTextBaseline] - first > 1 else { return first - Self.middle }
-        return min(laid.height, tallest) / 2
+    /// What the rest is level with: the middle of the words, from the first line's capitals to what
+    /// the last one stands on; or of a picture, and all that doesn't start and end with plain lines
+    /// (a block of code, large emoji).
+    private func middle(of laid: ViewDimensions, tallest: CGFloat) -> CGFloat {
+        let first = laid[.firstTextBaseline], last = laid[.lastTextBaseline]
+        guard isWords, first < Self.plainLine.above, laid.height - last < Self.plainLine.below, laid.height <= tallest else {
+            return min(laid.height, tallest) / 2
+        }
+        return (first + last) / 2 - Capitals.half
     }
+
+    /// A little more than there is above and below what a line of the messages' text stands on.
+    private static let plainLine: (above: CGFloat, below: CGFloat) = {
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        return (font.ascender + 2, 2 - font.descender)
+    }()
 
     private func places(_ proposed: CGFloat?, _ subviews: Subviews) -> Places {
         guard let words = subviews.first(where: { $0[PartKey.self] == .words }) else { return Places() }
@@ -205,8 +212,8 @@ struct BesideWordsLayout: Layout {
         }
         result.words = CGRect(x: 0, y: over, width: laid.width, height: laid.height)
         result.baseline = over + laid[.firstTextBaseline]
-        let line = over + line(of: laid, tallest: words[Tallest.self])
-        result.nameLine = line + Self.middle
+        let line = over + middle(of: laid, tallest: words[Tallest.self])
+        result.middle = line
         var taken = laid.width
         // Where what's beside the words ends.
         var end = whole
@@ -271,19 +278,20 @@ struct BesideWordsLayout: Layout {
                            subviews: Subviews, cache: inout [CGFloat: Places]) -> CGFloat? {
         switch guide {
         case .firstTextBaseline: bounds.minY + places(proposal, subviews, &cache).baseline
-        case .nameLine: bounds.minY + places(proposal, subviews, &cache).nameLine
+        case .rowMiddle: bounds.minY + places(proposal, subviews, &cache).middle
         default: nil
         }
     }
 }
 
 extension VerticalAlignment {
-    private enum NameLine: AlignmentID {
-        static func defaultValue(in dimensions: ViewDimensions) -> CGFloat { dimensions[.firstTextBaseline] }
+    private enum RowMiddle: AlignmentID {
+        static func defaultValue(in dimensions: ViewDimensions) -> CGFloat { dimensions[VerticalAlignment.center] }
     }
 
-    /// The line a message's name and time stand on, in the IRC layout.
-    static let nameLine = VerticalAlignment(NameLine.self)
+    /// The middle of a row of the IRC layout, whatever is said on it: its name, its time and its read
+    /// receipts are centred there (`BesideWordsLayout`).
+    static let rowMiddle = VerticalAlignment(RowMiddle.self)
 }
 
 /// What a message answers, beside its words: an arrow and the name, in that person's colour, and a

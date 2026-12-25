@@ -493,13 +493,15 @@ private struct RoomInfoContent: View {
 
     private var members: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .level) {
                 Text(details.joinedCount == 1 ? "1 Member" : "\(details.joinedCount) Members")
                     .font(.subheadline.weight(.semibold))
+                    .level(.subheadline)
                 if details.invitedCount > 0 {
                     Text("\(details.invitedCount) invited")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                        .level(.subheadline)
                 }
                 Spacer()
                 if details.canInvite {

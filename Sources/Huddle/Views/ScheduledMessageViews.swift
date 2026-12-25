@@ -219,15 +219,16 @@ private struct ScheduledMessageRow: View {
                 .frame(width: 18)
                 .padding(.top, 1)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(message.roomName).fontWeight(.semibold)
+                HStack(alignment: .level, spacing: 4) {
+                    Text(message.roomName).fontWeight(.semibold).level()
                     if message.threadRoot != nil {
-                        Text("in a thread").foregroundStyle(.secondary)
+                        Text("in a thread").foregroundStyle(.secondary).level()
                     }
                     Spacer(minLength: 8)
                     Text(ReminderTime.describe(message.due))
                         .font(.caption)
                         .foregroundStyle(message.failure != nil ? Color.orange : Color.secondary)
+                        .level(.caption1)
                 }
                 .lineLimit(1)
                 Text(message.text)

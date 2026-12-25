@@ -25,17 +25,19 @@ struct ModernRow<Content: View>: View {
             } else {
                 Color.clear.frame(width: Self.avatar, height: 1)
             }
-            VStack(alignment: .leading, spacing: 3) {
+            LastLineColumn(spacing: 3) {
                 if message.showsHeader {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    HStack(alignment: .level, spacing: 6) {
                         SenderButton(message: message, timeline: timeline, media: media) {
                             Text(message.senderName)
                                 .fontWeight(.semibold)
                                 .foregroundStyle(NameColors.shared.color(for: message.sender, inRoom: timeline.roomID))
                         }
+                        .level()
                         Text(message.date.formatted(date: .omitted, time: .shortened))
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .level(.caption1)
                         marks
                     }
                 }
@@ -59,22 +61,24 @@ struct IRCRow<Content: View>: View {
     @Environment(\.ircOwnNameWidth) private var ownNameWidth
 
     var body: some View {
-        // Time and name share a baseline with each other, and with the words, whatever their size;
-        // against several lines, a picture or an audio player, they're halfway down.
-        HStack(alignment: .nameLine, spacing: IRCColumns.gap) {
+        // The time and the name are level with each other, and with the middle of the words, or of a
+        // picture or an audio player.
+        HStack(alignment: .rowMiddle, spacing: IRCColumns.gap) {
             if timeline.isAtRight(message) {
                 VStack(alignment: .trailing, spacing: 3) { content }
                     .background { SentGlow() }
                     .frame(maxWidth: .infinity, alignment: .trailing)
-                HStack(alignment: .firstTextBaseline, spacing: IRCColumns.afterTime) {
+                HStack(alignment: .level, spacing: IRCColumns.afterTime) {
                     name.frame(width: ownNameWidth, alignment: .leading)
                     time.frame(width: IRCColumns.time, alignment: .leading)
                 }
+                .alignmentGuide(.rowMiddle) { $0[.level] }
             } else {
-                HStack(alignment: .firstTextBaseline, spacing: IRCColumns.afterTime) {
+                HStack(alignment: .level, spacing: IRCColumns.afterTime) {
                     time.frame(width: IRCColumns.time, alignment: .trailing)
                     name.frame(width: nameWidth, alignment: .trailing)
                 }
+                .alignmentGuide(.rowMiddle) { $0[.level] }
                 VStack(alignment: .leading, spacing: 3) { content }
                     .background { SentGlow() }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -88,12 +92,14 @@ struct IRCRow<Content: View>: View {
             .monospacedDigit()
             .foregroundStyle(.tertiary)
             .lineLimit(1)
+            .level(.caption1)
     }
 
     private var name: some View {
         SenderButton(message: message, timeline: timeline, media: media) {
             SenderColumnName(message: message, roomID: timeline.roomID)
         }
+        .level()
         .help(message.sender)
     }
 }
@@ -172,7 +178,7 @@ struct BesideBubble: ViewModifier {
             .onGeometryChange(for: CGFloat.self, of: \.size.width) { widthChanged($0) }
             .alignmentGuide(.lastBubbleLeading) { $0.width + 6 }
             .alignmentGuide(.lastBubbleTrailing) { _ in -6 }
-            .alignmentGuide(.receiptLine) { $0[VerticalAlignment.center] }
+            .levelWithLastLine()
     }
 }
 
@@ -206,22 +212,6 @@ struct MessageRowSpace: ViewModifier {
 
 /// How wide messages can be in each layout, in a conversation of some width.
 @MainActor
-/// Puts a row's read receipts level with its last line of text; or its only one, however large the
-/// emoji on it are, by its baseline.
-struct ReceiptsFoot: ViewModifier {
-    let layout: MessageLayout
-
-    func body(content: Content) -> some View {
-        content
-            // Level with the time beside them, in the IRC layout.
-            .padding(.bottom, layout == .irc ? 4 : 3)
-            .alignmentGuide(.nameLine) { $0[.bottom] - Self.belowBaseline }
-    }
-
-    /// From the baseline of a line of text to its row's end.
-    private static let belowBaseline: CGFloat = MessageRowSpace.bottom(.irc) + ceil(-NSFont.systemFont(ofSize: NSFont.systemFontSize).descender)
-}
-
 enum MessageLayoutWidths {
     /// The read receipts' room at the right of the rows. Bubbles have theirs beside each bubble
     /// instead, so yours reach the margin as others' do. In the IRC layout yours end at it, so it's
