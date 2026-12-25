@@ -881,6 +881,10 @@ final class RoomTimeline {
     /// between two, where there's always someone across.
     private(set) var putsOwnAtLeft: Bool
 
+    /// The widest there has been at the right end of a row since it was opened, of the reactions
+    /// that are there where yours are at the left (`BesideWordsLayout.chipsAtEnd`).
+    @ObservationIgnored var widestReactions: CGFloat = 0
+
     /// Whether a message is at the right in the IRC layout, the other way round.
     func isAtRight(_ message: MessageRow) -> Bool { message.isOwn && !putsOwnAtLeft }
 

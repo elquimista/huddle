@@ -3724,7 +3724,7 @@ struct MessageView: View {
                 actionBar
                     // Rides the top edge of the row, to the left of the receipts column so it
                     // covers neither this message's read receipts nor the previous one's.
-                    .offset(x: -gutter, y: actionBarOffset)
+                    .offset(x: -gutter - clearOfReactions, y: actionBarOffset)
             }
         }
         .overlay {
@@ -3749,6 +3749,15 @@ struct MessageView: View {
     /// than over the one it's for, and still overlapping the row, so the pointer can go from
     /// one to the other.
     private var actionBarOffset: CGFloat { topPadding + 1 - Self.actionBarHeight }
+
+    /// How much further left the hover bar is where reactions are at the rows' right end: it would
+    /// be over those of the message above, and in the way of clicking them coming from below. By the
+    /// widest there are, for it to be in the same place from one message to the next.
+    private var clearOfReactions: CGFloat {
+        guard layout == .irc, timeline.putsOwnAtLeft, timeline.widestReactions > 0 else { return 0 }
+        let bar = CGFloat(barReactions.count) * 29 + 105
+        return max(0, min(timeline.widestReactions + 6, contentWidth / 2, contentWidth - bar))
+    }
 
     /// Space above the message.
     private var topPadding: CGFloat { MessageRowSpace.top(layout, startsRun: message.showsHeader) }
@@ -3873,9 +3882,10 @@ struct MessageView: View {
         // baseline, as they would beside ordinary text, rather than up at the top of the tall line.
         IRCRow(message: message, date: message.date, timeline: timeline, media: media,
                alignment: isLargeEmoji ? .firstTextBaseline : .top) {
-            BesideWordsLayout(chipsBeside: isWords, endsAtRight: isAtRight, isShared: share != .whole,
+            BesideWordsLayout(chipsBeside: isWords, chipsAtEnd: timeline.putsOwnAtLeft, endsAtRight: isAtRight, isShared: share != .whole,
                               widestWords: widestWords, widest: share == .whole ? contentWidth : .infinity) {
                 bodyView
+                    .layoutValue(key: BesideWordsLayout.LastLineWidth.self, value: isLongText ? 150 : nil)
                 if hasMarks || !message.reactions.isEmpty || threadToOpen != nil {
                     chips
                         .layoutValue(key: BesideWordsLayout.PartKey.self, value: .chips)
@@ -3903,6 +3913,12 @@ struct MessageView: View {
         }
     }
 
+    /// Whether it's so long that it's cut short, or can be again.
+    private var isLongText: Bool {
+        guard case .text(let text) = message.body, !isLargeEmoji else { return false }
+        return LongText.short(rendered(text), width: textWidth) != nil
+    }
+
     /// Whether it's words, which others can go beside, rather than a picture, a file or a player.
     private var isWords: Bool {
         switch message.body {
@@ -3914,21 +3930,27 @@ struct MessageView: View {
     /// The IRC layout: what goes beside a message's words. Whether it's pinned or has a reminder,
     /// its reactions, and its thread.
     private var chips: some View {
-        ChipRows(endsAtRight: isAtRight) {
+        let size: ChipSize = timeline.putsOwnAtLeft ? .quiet : .small
+        return ChipRows(endsAtRight: isAtRight || timeline.putsOwnAtLeft) {
             if hasMarks {
                 MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue, isCompact: true)
                     .frame(height: ChipRows.rowHeight)
                     .padding(.trailing, 2)
             }
-            ForEach(message.reactions) { reactionChip($0, size: .small) }
-            if let (thread, open) = threadToOpen { ThreadLink(thread: thread, action: open) }
+            // At the rows' end, the reactions line up from one row to the next, a thread before them.
+            if timeline.putsOwnAtLeft, let (thread, open) = threadToOpen { ThreadLink(thread: thread, action: open) }
+            ForEach(message.reactions) { reactionChip($0, size: size) }
+            if !timeline.putsOwnAtLeft, let (thread, open) = threadToOpen { ThreadLink(thread: thread, action: open) }
             // The chip that adds a reaction, after those there are; its room is kept for it.
             if !message.reactions.isEmpty {
                 Group {
-                    if showsActions { addReactionChip(size: .small) } else { Color.clear.frame(width: AddReactionChip.smallWidth, height: 1) }
+                    if showsActions { addReactionChip(size: size) } else { Color.clear.frame(width: AddReactionChip.smallWidth, height: 1) }
                 }
                 .layoutValue(key: ChipRows.IsExtra.self, value: true)
             }
+        }
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { [timeline, extra = message.reactions.isEmpty ? 0 : AddReactionChip.smallWidth] width in
+            timeline.widestReactions = max(timeline.widestReactions, width - extra)
         }
     }
 
@@ -4923,7 +4945,8 @@ private struct MentionSuggestions: View {
 /// adds or takes back your own.
 /// How large a message's chips are: under it, beside its words, or on its picture.
 enum ChipSize {
-    case regular, small, onPicture
+    /// `quiet`: small, with nothing around it until it's pointed at; yours tinted all the same.
+    case regular, small, onPicture, quiet
 }
 
 private struct ReactionChipView: View {
@@ -4961,8 +4984,8 @@ private struct ReactionChipView: View {
                     .monospacedDigit()
                     .foregroundStyle(reaction.isOwn ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
             }
-            .padding(.leading, isSmall ? 6 : 7)
-            .padding(.trailing, isSmall ? 7 : 8)
+            .padding(.leading, size == .quiet ? 5 : isSmall ? 6 : 7)
+            .padding(.trailing, size == .quiet ? 5 : isSmall ? 7 : 8)
             .frame(height: isSmall ? ChipRows.rowHeight : 24)
             .background(fill, in: Capsule())
             .background { if size == .onPicture { Capsule().fill(.background.opacity(0.92)) } }
@@ -4981,13 +5004,15 @@ private struct ReactionChipView: View {
     }
 
     private var fill: Color {
-        reaction.isOwn
+        if size == .quiet, !isHovering, !reaction.isOwn { return .clear }
+        return reaction.isOwn
             ? Color.accentColor.opacity(isHovering ? 0.26 : 0.17)
             : Color.primary.opacity(isHovering ? 0.11 : 0.06)
     }
 
     private var stroke: Color {
-        reaction.isOwn ? Color.accentColor.opacity(0.85) : Color.primary.opacity(isHovering ? 0.18 : 0.1)
+        if size == .quiet, !isHovering { return .clear }
+        return reaction.isOwn ? Color.accentColor.opacity(0.85) : Color.primary.opacity(isHovering ? 0.18 : 0.1)
     }
 
     /// "You and Bob reacted with 👍", "Bob, Carol and 3 others reacted with 🎉".
@@ -5012,10 +5037,10 @@ private struct AddReactionChip: View {
                 // Centred by eye: the plus stands out past the face's top right.
                 .offset(x: -1, y: 1)
                 .frame(width: size == .regular ? 36 : Self.smallWidth, height: size == .regular ? 24 : ChipRows.rowHeight)
-                .background(Color.primary.opacity(isHovering ? 0.11 : 0.06), in: Capsule())
+                .background(Color.primary.opacity(isHovering ? 0.11 : size == .quiet ? 0 : 0.06), in: Capsule())
                 .background { if size == .onPicture { Capsule().fill(.background.opacity(0.92)) } }
                 .overlay {
-                    Capsule().strokeBorder(Color.primary.opacity(isHovering ? 0.18 : 0.1), lineWidth: 0.5)
+                    Capsule().strokeBorder(Color.primary.opacity(isHovering ? 0.18 : size == .quiet ? 0 : 0.1), lineWidth: 0.5)
                 }
                 .contentShape(Capsule())
         }

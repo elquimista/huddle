@@ -73,6 +73,10 @@ struct IRCRule: View {
 /// beside the words, they go under them. The quote is level with the first line, cut short if it
 /// must be; words with no room for it wrap beside it, and it goes over them only where that would
 /// leave them too little.
+///
+/// Where yours are at the left as everyone's (`OwnSide`), the chips are at the row's other end
+/// instead (`chipsAtEnd`): with one short message under another, many of them reacted to, they'd be
+/// all over the place right after the words.
 struct BesideWordsLayout: Layout {
     enum Part { case words, chips, quote }
 
@@ -86,8 +90,18 @@ struct BesideWordsLayout: Layout {
         static let defaultValue: CGFloat = 0
     }
 
+    /// How wide the last line of the words is, where that's known to be much shorter than they are:
+    /// a very long message ends with a button (`LongMessageText`), which chips at the row's end go
+    /// on the line of.
+    struct LastLineWidth: LayoutValueKey {
+        static let defaultValue: CGFloat? = nil
+    }
+
     /// Whether the chips may go beside the words: not beside a picture or a file.
     var chipsBeside = true
+    /// The chips at the row's end, under one another from row to row, whatever they're beside.
+    /// Words that fill the row wrap sooner for them.
+    var chipsAtEnd = false
     /// Yours: the words at the right, the rest before them.
     var endsAtRight = false
     /// Whether another message is on the row (`IRCLine`). Asked for as little as it can do with (no
@@ -135,6 +149,18 @@ struct BesideWordsLayout: Layout {
             return words.dimensions(in: ProposedViewSize(width: width.isFinite ? width : nil, height: nil))
         }
 
+        let whole = width
+        var chipsEnd = false
+        // How far the line they're on goes, if not all the words do.
+        var lastLine: CGFloat?
+        if chips != nil, chipsAtEnd, width.isFinite {
+            let left = width - Self.gap - chipsWidth
+            lastLine = words[LastLineWidth.self].flatMap { $0 <= left ? $0 : nil }
+            chipsEnd = lastLine != nil || laidOut(in: width).width <= left
+                || (chipsBeside && left >= max(Self.leastWords, width / 2))
+            if chipsEnd, lastLine == nil { width = left }
+        }
+
         // The words beside the quote; or, too narrow for both, under it.
         var over: CGFloat = 0
         var room = width
@@ -162,7 +188,18 @@ struct BesideWordsLayout: Layout {
         var taken = laid.width
         var height = over + laid.height
 
-        if let chips {
+        if let chips, chipsAtEnd, whole.isFinite {
+            let size = chips.sizeThatFits(ProposedViewSize(width: chipsEnd ? whole - (lastLine ?? laid.width) - Self.gap : whole, height: nil))
+            var y = height + Self.lineGap
+            if chipsEnd {
+                // Level with the last line of words, a caption's too; or a picture's foot in line with theirs.
+                let last = laid[.lastTextBaseline]
+                y = over + (last < laid.height ? last - Self.middle - size.height / 2 : laid.height - size.height)
+            } else {
+                height = y + size.height
+            }
+            result.chips = CGRect(origin: CGPoint(x: whole - size.width, y: y), size: size)
+        } else if let chips {
             if chipsBeside, laid.width + Self.gap + chipsWidth <= room {
                 let x = laid.width + Self.gap
                 let size = chips.sizeThatFits(ProposedViewSize(width: room.isFinite ? room - x : nil, height: nil))
