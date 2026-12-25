@@ -197,7 +197,8 @@ struct IRCLineView: View, Equatable {
         guard case .row(let row) = line.first, let message = row.message else {
             guard case .burst(let burst) = line.first else { return 22 }
             let isOwn = burst.messages.first?.isOwn == true
-            return max(answers, PicturesRow.estimatedHeight(of: burst, layout: .irc, width: width, names: isOwn ? ownName : names, in: timeline))
+            return max(answers, PicturesRow.estimatedHeight(of: burst, layout: .irc, width: width, names: isOwn ? ownName : names,
+                                                                theirNames: isOwn ? names : nil, in: timeline))
         }
         let room = MessageLayoutWidths.content(in: width, layout: .irc, names: message.isOwn ? ownName : names,
                                                showsSender: false, isOneToOne: timeline.isOneToOne)

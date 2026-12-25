@@ -183,6 +183,21 @@ final class PictureBurstTests: XCTestCase {
         XCTAssertEqual(strip.size.height, strip.frames[4].maxY)
     }
 
+    /// A last picture that would be by itself goes on the row above, unless that makes it too short.
+    func testTheLastPictureIsntLeftByItself() {
+        let landscape = CGSize(width: 360, height: 270), wide = CGSize(width: 360, height: 203)
+        func rows(_ picture: CGSize, _ count: Int, _ width: CGFloat) -> [Int] {
+            let frames = PictureStrip(Array(repeating: picture, count: count), width: width).frames
+            return Dictionary(grouping: frames, by: \.minY).sorted { $0.key < $1.key }.map(\.value.count)
+        }
+        XCTAssertEqual(rows(landscape, 3, 560), [3])
+        XCTAssertEqual(PictureStrip(Array(repeating: landscape, count: 3), width: 560).size.width, 560)
+        XCTAssertEqual(rows(landscape, 5, 560), [2, 3], "which shows them all")
+        XCTAssertEqual(rows(landscape, 4, 560), [2, 2])
+        XCTAssertEqual(rows(wide, 3, 560), [2, 1], "they'd be slivers")
+        XCTAssertEqual(rows(landscape, 3, 420), [2, 1])
+    }
+
     func testALongBurstStopsAtTwoRows() {
         let pictures = Array(repeating: CGSize(width: 360, height: 270), count: 14)
         let strip = PictureStrip(pictures, width: 780)

@@ -22,8 +22,9 @@ struct PictureStripView: View {
     let editingRow: String?
     let searchingFor: String?
     let receipts: Namespace.ID
-    /// The widest it can be.
+    /// The widest it can be, and the room there is for it and what it answers beside it.
     let width: CGFloat
+    let room: CGFloat
 
     @Environment(\.messageLayout) private var layout
     @Environment(\.messageHover) private var hover
@@ -46,7 +47,7 @@ struct PictureStripView: View {
         // What it's a reply to, and its caption, are where one picture has them.
         let above = first?.replyTo != nil
         let under = first.map(Self.hasCaption) ?? false
-        let isBeside = Self.quoteFits(beside: strip.size, in: width, layout: layout, answering: first?.replyTo, in: timeline)
+        let isBeside = Self.quoteFits(beside: strip.size, in: room, layout: layout, answering: first?.replyTo, in: timeline)
         let _ = places?.expect((above ? [.init(id: "above", member: burst.id)] : [])
             + shown.map { index, item in
                 .init(id: item.0.id, member: strip.more > 0 && index == shown.count - 1 ? nil : item.0.id)
@@ -228,11 +229,14 @@ struct PicturesRow: View, Equatable {
     }
 
     private func strip(_ first: MessageRow) -> some View {
-        PictureStripView(burst: burst, timeline: timeline, media: media, actions: actions, highlightedRow: highlightedRow,
-                         editingRow: editingRow, searchingFor: searchingFor, receipts: receipts,
-                         width: MessageLayoutWidths.strip(in: timelineWidth, layout: layout, names: first.isOwn ? ownNameWidth : nameWidth,
-                                                          showsSender: MessageView.bubbleShowsSender(first, in: timeline),
-                                                          isOneToOne: timeline.isOneToOne))
+        func width(theirNames: CGFloat?) -> CGFloat {
+            MessageLayoutWidths.strip(in: timelineWidth, layout: layout, names: first.isOwn ? ownNameWidth : nameWidth,
+                                      showsSender: MessageView.bubbleShowsSender(first, in: timeline),
+                                      isOneToOne: timeline.isOneToOne, theirNames: theirNames)
+        }
+        return PictureStripView(burst: burst, timeline: timeline, media: media, actions: actions, highlightedRow: highlightedRow,
+                                editingRow: editingRow, searchingFor: searchingFor, receipts: receipts,
+                                width: width(theirNames: first.isOwn ? nameWidth : nil), room: width(theirNames: nil))
     }
 
     private var receiptMarks: some View {
@@ -240,12 +244,15 @@ struct PicturesRow: View, Equatable {
     }
 
     /// A guess at its height, for the table (`TimelineView.estimatedHeight`).
+    /// - Parameter theirNames: as `MessageLayoutWidths.strip` has it.
     static func estimatedHeight(of burst: PictureBurst, layout: MessageLayout, width: CGFloat, names nameWidth: CGFloat,
-                                in timeline: RoomTimeline) -> CGFloat {
+                                theirNames: CGFloat? = nil, in timeline: RoomTimeline) -> CGFloat {
         guard let first = burst.messages.first else { return 0 }
         let showsSender = MessageView.bubbleShowsSender(first, in: timeline)
+        let room = MessageLayoutWidths.strip(in: width, layout: layout, names: nameWidth, showsSender: showsSender,
+                                             isOneToOne: timeline.isOneToOne)
         let stripWidth = MessageLayoutWidths.strip(in: width, layout: layout, names: nameWidth, showsSender: showsSender,
-                                                   isOneToOne: timeline.isOneToOne)
+                                                   isOneToOne: timeline.isOneToOne, theirNames: theirNames)
         let strip = PictureStrip(burst.messages.map(PictureStripView.size), width: stripWidth)
         var height = strip.size.height + MessageRowSpace.top(layout, startsRun: first.showsHeader) + MessageRowSpace.bottom(layout)
         if case .image(let image) = first.body, let caption = image.caption {
@@ -254,7 +261,7 @@ struct PicturesRow: View, Equatable {
             height += max(1, ceil(CGFloat(caption.count) * 6.8 / words)) * 16 + (layout == .bubbles ? 16 : 3)
         }
         if let reply = first.replyTo,
-           !PictureStripView.quoteFits(beside: strip.size, in: stripWidth, layout: layout, answering: reply, in: timeline) {
+           !PictureStripView.quoteFits(beside: strip.size, in: room, layout: layout, answering: reply, in: timeline) {
             height += layout == .irc ? 24 : 40
         }
         switch layout {

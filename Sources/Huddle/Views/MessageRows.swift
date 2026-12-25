@@ -260,13 +260,14 @@ enum MessageLayoutWidths {
 
     /// A strip of pictures, which fills its full rows: to where the words of a message wrap (in
     /// the modern layout the row's empty end has a gap of its own before it), or a bubble's sides.
+    /// - Parameter theirNames: for yours, in the IRC layout: how wide the column of others' names is.
     static func strip(in timelineWidth: CGFloat, layout: MessageLayout, names nameWidth: CGFloat, showsSender: Bool,
-                      isOneToOne: Bool) -> CGFloat {
+                      isOneToOne: Bool, theirNames: CGFloat? = nil) -> CGFloat {
         let timelineWidth = timelineWidth > 0 ? timelineWidth : 700
         let content = content(in: timelineWidth, layout: layout, names: nameWidth, showsSender: showsSender, isOneToOne: isOneToOne)
         return switch layout {
         case .modern: content - ModernRow<EmptyView>.gap
-        case .irc: content
+        case .irc: theirNames.map { IRCColumns.widestPictures(in: content, theirNames: $0) } ?? content
         case .bubbles: content + Bubble.textInset.leading + Bubble.textInset.trailing
         }
     }

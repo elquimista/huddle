@@ -14,9 +14,21 @@ enum IRCColumns {
     /// for the read receipts' gutter.
     static func words(names nameWidth: CGFloat) -> CGFloat { IRCNameColumn.leading + nameWidth + gap }
 
+    /// The widest anything of yours gets, of the room there is up to the row's start: not under
+    /// others' times and names; or, in a window so narrow that hardly any would be left, at least not
+    /// up to the row's start, so it reads as yours.
+    static func widest(in room: CGFloat, theirNames: CGFloat) -> CGFloat {
+        max(room - words(names: theirNames), min(200, max(room - 40, 100)))
+    }
+
     /// The widest your words get, of the room there is for them: a long message as wide as the
     /// conversation would start where others' do, and not read as yours.
     static func widestWords(in room: CGFloat) -> CGFloat { min(room, max(330, (room * 0.6).rounded())) }
+
+    /// The widest your pictures side by side get: wider than your words, or they'd be small.
+    static func widestPictures(in room: CGFloat, theirNames: CGFloat) -> CGFloat {
+        min(widest(in: room, theirNames: theirNames), max(560, (room * 0.6).rounded()))
+    }
 }
 
 /// The thin line between two rows of the IRC layout (`IRCLine.isRuled`), for the eye to follow

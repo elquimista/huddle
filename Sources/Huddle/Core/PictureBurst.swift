@@ -86,15 +86,18 @@ struct PictureBurst: Equatable, Identifiable {
     }
 }
 
-/// Where the pictures of a burst go: rows of one shared height, each picture in its own shape. They're as tall as they'd be by themselves, until they fill a row, which is then as
-/// wide as the strip. The last row isn't stretched, and a long burst stops at two rows, until it's
-/// asked for whole.
+/// Where the pictures of a burst go: rows of one shared height, each picture in its own shape.
+/// They're as tall as they'd be by themselves, until they fill a row, which is then as wide as the
+/// strip. The last row isn't stretched, and has more than one picture where the row above can take
+/// it. A long burst stops at two rows, until it's asked for whole.
 struct PictureStrip: Equatable {
     /// How tall a row gets with pictures in it that are shorter by themselves, as wide ones are:
     /// tall ones beside them aren't to be slivers.
     static let mixedHeight: CGFloat = 220
     /// How short a row gets to take one more picture, which starts the next row otherwise.
     static let shortestRow: CGFloat = 100
+    /// How short a row gets to take the last picture, which would be in a row by itself otherwise.
+    static let shortestWithLast: CGFloat = 120
     static let spacing: CGFloat = 4
     /// How many rows show until the rest is asked for.
     static let rowsAtFirst = 2
@@ -146,6 +149,14 @@ struct PictureStrip: Equatable {
             // As tall as the row above, so that they line up.
             let above = rows.last.map { max($0.height, shortest) } ?? tallest
             rows.append((start..<shapes.count, min(tallest, above), false))
+        }
+        if rows.count > 1, let last = rows.last, last.pictures.count == 1, !last.isFull {
+            let joined = rows[rows.count - 2].pictures.lowerBound..<shapes.count
+            let filled = height(shapes[joined].reduce(0, +), joined.count)
+            if filled >= Self.shortestWithLast, filled <= tallest {
+                rows.removeLast(2)
+                rows.append((joined, filled, true))
+            }
         }
 
         if !showsAll, rows.count > Self.rowsAtFirst {
