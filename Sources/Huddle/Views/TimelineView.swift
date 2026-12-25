@@ -3677,7 +3677,8 @@ struct MessageView: View {
 
     var body: some View {
         let _ = receiptPlacement?.layout = layout
-        let _ = share == .whole ? receiptPlacement?.message = rowID : nil
+        // A picture among others isn't the one with the row's: they're those of all (`PicturesRow`).
+        let _ = share == .whole && piece == nil ? receiptPlacement?.message = rowID : nil
         // Not asked for while it's hidden.
         let link = shownPreviewLink
         Group {
