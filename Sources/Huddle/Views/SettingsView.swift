@@ -707,16 +707,16 @@ private struct ConversationPreview: View {
 
     /// Alice's message stands for yours, beside Bob's, the other way round.
     private func ircRow(_ line: Line, answer: Line, emojiSize: EmojiSize) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: IRCColumns.afterColon) {
+        HStack(alignment: .firstTextBaseline, spacing: IRCColumns.gap) {
             HStack(alignment: .firstTextBaseline, spacing: IRCColumns.afterTime) {
                 ircTime(line)
-                ircName(line, "\(line.sender):")
+                ircName(line)
             }
             text(line, emojiSize: emojiSize)
             Spacer(minLength: 8)
             text(answer, emojiSize: emojiSize)
             HStack(alignment: .firstTextBaseline, spacing: IRCColumns.afterTime) {
-                ircName(answer, ":\(answer.sender)")
+                ircName(answer)
                 ircTime(answer)
             }
         }
@@ -732,8 +732,8 @@ private struct ConversationPreview: View {
             .fixedSize()
     }
 
-    private func ircName(_ line: Line, _ name: String) -> some View {
-        Text(name)
+    private func ircName(_ line: Line) -> some View {
+        Text(line.sender)
             .fontWeight(.medium)
             .foregroundStyle(Decorative.text[line.color])
             .fixedSize()

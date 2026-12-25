@@ -6,7 +6,8 @@ import SwiftUI
 enum ConversationItem: Equatable, Identifiable {
     /// The spinner above the first row drawn, while there's more history to draw or load.
     case historyEdge
-    case row(TimelineRow)
+    /// With a thin line over it, or not (`isRuled`).
+    case row(TimelineRow, isRuled: Bool = false)
     /// Pictures sent one after another, side by side.
     case pictures(PictureBurst, in: MessageLayout)
     /// In the IRC layout, a message or pictures side by side, and yours beside them.
@@ -20,7 +21,7 @@ enum ConversationItem: Equatable, Identifiable {
     var id: String {
         switch self {
         case .historyEdge: "conversation-history-edge"
-        case .row(let row): row.id
+        case .row(let row, _): row.id
         case .pictures(let burst, _): burst.id
         case .line(let line): line.id
         case .repliesDivider: "conversation-replies-divider"
@@ -32,7 +33,7 @@ enum ConversationItem: Equatable, Identifiable {
     /// The timeline's rows it shows, its own ID first: several where messages are side by side.
     var rowIDs: [String] {
         switch self {
-        case .row(let row): [row.id]
+        case .row(let row, _): [row.id]
         case .pictures(let burst, _): burst.rows.map(\.id)
         case .line(let line): line.rowIDs
         default: [id]
@@ -42,10 +43,19 @@ enum ConversationItem: Equatable, Identifiable {
     /// The message whose read receipts it shows, if it's of messages.
     var receiptMessage: MessageRow? {
         switch self {
-        case .row(let row): row.message
+        case .row(let row, _): row.message
         case .pictures(let burst, _): burst.receiptMessage
         case .line(let line): line.receiptMessage
         default: nil
+        }
+    }
+
+    /// Whether a thin line goes between it and the one above, in the IRC layout.
+    var isRuled: Bool {
+        switch self {
+        case .row(_, let isRuled): isRuled
+        case .line(let line): line.isRuled
+        default: false
         }
     }
 }
@@ -817,7 +827,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         let places = (table.rowView(atRow: index, makeIfNecessary: false) as? ConversationRowView)?.picturePlaces
         let spot = CGPoint(x: point.x, y: point.y - table.rect(ofRow: index).minY)
         switch items[index] {
-        case .row(let row):
+        case .row(let row, _):
             return row.isMessage ? row.id : nil
         case .pictures(let burst, _):
             // The picture that the point is on.

@@ -968,7 +968,7 @@ struct TimelineView: View {
     /// Where the handle for the names' width starts, across the rows, in the IRC layout: between
     /// the names and the words.
     private var nameColumnEdge: CGFloat {
-        ConversationTableController.margin + IRCColumns.words(names: nameWidth) - (IRCColumns.afterColon + NameColumnHandle.width) / 2
+        ConversationTableController.margin + IRCColumns.words(names: nameWidth) - (IRCColumns.gap + NameColumnHandle.width) / 2
     }
 
     /// Cheap token summarizing every input to `conversationItems`, while touching `timeline.rows`
@@ -1011,7 +1011,7 @@ struct TimelineView: View {
             for item in fit.lines(shown) {
                 switch item {
                 case .line(let line): items.append(.line(line))
-                case .row(let row): items.append(.row(row))
+                case .row(let row, let isRuled): items.append(.row(row, isRuled: isRuled))
                 }
                 if let rootID, items.last?.id == rootID { items.append(.repliesDivider(count: replyCount)) }
             }
@@ -1094,7 +1094,7 @@ struct TimelineView: View {
         switch item {
         case .historyEdge:
             view = AnyView(ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(12))
-        case .row(let row):
+        case .row(let row, _):
             view = AnyView(TimelineRowView(row: row, timeline: timeline, media: media, actions: messageActions(proxy),
                                            isHighlighted: row.id == highlightedRow,
                                            editingItem: editTarget?.itemID,
@@ -1122,6 +1122,7 @@ struct TimelineView: View {
             view = AnyView(TypingRow(typists: typists, isOneToOne: timeline.isOneToOne).padding(.top, 6))
         }
         return AnyView(view
+            .background(alignment: .top) { if item.isRuled { IRCRule() } }
             .padding(.horizontal, ConversationTableController.margin)
             .environment(\.messageLayout, layout)
             .environment(\.emojiSize, emojiSize)
@@ -1150,7 +1151,7 @@ struct TimelineView: View {
         case .line(let line):
             return IRCLineView.estimatedHeight(of: line, width: width, names: nameWidth(in: timeline),
                                                ownName: timeline.nameColumn.ownWidth, in: timeline)
-        case .row(let row):
+        case .row(let row, _):
             switch row.kind {
             case .dateDivider: return 36
             case .notice: return 30

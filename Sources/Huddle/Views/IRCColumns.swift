@@ -1,17 +1,14 @@
 import AppKit
 import SwiftUI
 
-/// The IRC layout's columns: a message's time, its sender's name with a colon, then what it says.
-/// Yours are the same the other way round, from the row's other end.
+/// The IRC layout's columns: a message's time, its sender's name, then what it says. Yours are the
+/// same the other way round, from the row's other end.
 enum IRCColumns {
     static let time: CGFloat = 54
     /// Between the time and the name.
     static let afterTime: CGFloat = 8
-    /// The colon at the name, and from it to the words.
-    static let colon: CGFloat = 4
-    static let afterColon: CGFloat = 8
     /// From the name to the words.
-    static let gap = colon + afterColon
+    static let gap: CGFloat = 12
 
     /// How far into a row the words start; or, for yours, how far short of its end they stop, but
     /// for the read receipts' gutter.
@@ -20,6 +17,19 @@ enum IRCColumns {
     /// The widest your words get, of the room there is for them: a long message as wide as the
     /// conversation would start where others' do, and not read as yours.
     static func widestWords(in room: CGFloat) -> CGFloat { min(room, max(330, (room * 0.6).rounded())) }
+}
+
+/// The thin line between two rows of the IRC layout (`IRCLine.isRuled`), for the eye to follow
+/// from a short message to yours, far off in a wide window. It takes no room, and is under all
+/// that's in the row.
+struct IRCRule: View {
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        Color(nsColor: .separatorColor)
+            .frame(height: 1 / max(scale, 1))
+            .accessibilityHidden(true)
+    }
 }
 
 /// A message's words with what goes with them on the same line: its chips (reactions, thread)

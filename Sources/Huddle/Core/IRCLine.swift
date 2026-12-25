@@ -16,6 +16,9 @@ struct IRCLine: Equatable, Identifiable {
     /// words in one line, and what's answered as short as it gets. Reactions then go under the words.
     var leastFirst: CGFloat = 0
     var leastAnswers: CGFloat = 0
+    /// Whether a thin line goes between it and the row above: not under a date or the "New" line,
+    /// which set it apart already.
+    var isRuled = false
 
     var id: String { first.rows[0].id }
     var rowIDs: [String] { (first.rows + answers).map(\.id) }
@@ -53,8 +56,8 @@ struct IRCLine: Equatable, Identifiable {
     // MARK: Which go together
 
     enum Item: Equatable {
-        /// A date, something that happened, the "New" line.
-        case row(TimelineRow)
+        /// A date, something that happened (which can be ruled, as a line is), the "New" line.
+        case row(TimelineRow, isRuled: Bool = false)
         case line(IRCLine)
     }
 
@@ -78,12 +81,17 @@ struct IRCLine: Equatable, Identifiable {
         // What the last line starts with, its size once one of yours comes after it (measuring all there
         // is takes a while) and how much of its height is taken; nil where none can join it.
         var open: (item: PictureBurst.Item, size: CGSize?, taken: CGFloat)?
+        // Whether the next one is under a message or something that happened.
+        var rules = false
         for item in items {
             guard let message = item.rows[0].message else {
-                result.append(.row(item.rows[0]))
+                let isNotice = if case .notice = item.rows[0].kind { true } else { false }
+                result.append(.row(item.rows[0], isRuled: rules && isNotice))
+                rules = isNotice
                 open = nil
                 continue
             }
+            defer { rules = true }
             if message.isOwn {
                 if case .row(let row) = item, let last = open, case .line(var line)? = result.last,
                    let first = last.size ?? size(last.item, nil),
@@ -95,11 +103,11 @@ struct IRCLine: Equatable, Identifiable {
                     result[result.count - 1] = .line(line)
                     open = (last.item, first, last.taken + own.height)
                 } else {
-                    result.append(.line(IRCLine(first: item)))
+                    result.append(.line(IRCLine(first: item, isRuled: rules)))
                     open = nil
                 }
             } else {
-                result.append(.line(IRCLine(first: item)))
+                result.append(.line(IRCLine(first: item, isRuled: rules)))
                 open = (item, nil, 0)
             }
         }

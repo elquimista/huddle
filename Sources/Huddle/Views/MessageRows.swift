@@ -63,24 +63,18 @@ struct IRCRow<Content: View>: View {
         // Time and name share a baseline with each other, and sit at the top of the message. The
         // name is set in the body's own size, so against text its baseline matches the first
         // line; against a picture or an audio player, which have no baseline, it marks the top.
-        HStack(alignment: alignment, spacing: IRCColumns.afterColon) {
+        HStack(alignment: alignment, spacing: IRCColumns.gap) {
             if message.isOwn {
                 VStack(alignment: .trailing, spacing: 3) { content }
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 HStack(alignment: .firstTextBaseline, spacing: IRCColumns.afterTime) {
-                    HStack(alignment: .firstTextBaseline, spacing: 0) {
-                        colon
-                        name.frame(width: ownNameWidth, alignment: .leading)
-                    }
+                    name.frame(width: ownNameWidth, alignment: .leading)
                     time.frame(width: IRCColumns.time, alignment: .leading)
                 }
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: IRCColumns.afterTime) {
                     time.frame(width: IRCColumns.time, alignment: .trailing)
-                    HStack(alignment: .firstTextBaseline, spacing: 0) {
-                        name.frame(width: nameWidth, alignment: .trailing)
-                        colon
-                    }
+                    name.frame(width: nameWidth, alignment: .trailing)
                 }
                 VStack(alignment: .leading, spacing: 3) { content }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -101,15 +95,6 @@ struct IRCRow<Content: View>: View {
             SenderColumnName(message: message, roomID: timeline.roomID)
         }
         .help(message.sender)
-    }
-
-    /// Outside the name, which can be cut short.
-    private var colon: some View {
-        Text(":")
-            .fontWeight(.medium)
-            .foregroundStyle(NameColors.shared.color(for: message.sender, inRoom: timeline.roomID))
-            .frame(width: IRCColumns.colon, alignment: message.isOwn ? .leading : .trailing)
-            .accessibilityHidden(true)
     }
 }
 

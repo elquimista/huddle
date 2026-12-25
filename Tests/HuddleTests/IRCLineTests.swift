@@ -23,7 +23,7 @@ final class IRCLineTests: XCTestCase {
             return CGSize(width: Double(text) ?? 100, height: heights[row.id] ?? 22)
         }.map { item in
             switch item {
-            case .row(let row): row.id
+            case .row(let row, _): row.id
             case .line(let line): line.rowIDs.joined(separator: " ")
             }
         }
@@ -40,6 +40,24 @@ final class IRCLineTests: XCTestCase {
         XCTAssertEqual(shape([row("a", "alone"), row("b", yours: true)]), ["a", "b"])
         XCTAssertEqual(shape([row("a"), row("b", "alone", yours: true), row("c", yours: true)]), ["a", "b", "c"],
                        "nor one that's no longer the last")
+    }
+
+    /// A thin line between two rows, whatever they are; not next to a date or the "New" line.
+    func testLinesGoBetweenRows() {
+        func ruled(_ rows: [TimelineRow]) -> [String] {
+            IRCLine.items(for: PictureBurst.items(for: rows), room: 400) { _, _ in CGSize(width: 100, height: 22) }.compactMap { item in
+                switch item {
+                case .row(let row, let isRuled): isRuled ? row.id : nil
+                case .line(let line): line.isRuled ? line.id : nil
+                }
+            }
+        }
+        let date = TimelineRow(id: "date", kind: .dateDivider(Date(timeIntervalSince1970: 0)))
+        let joined = TimelineRow(id: "joined", kind: .notice("Dan joined")), left = TimelineRow(id: "left", kind: .notice("Dan left"))
+        XCTAssertEqual(ruled([row("a"), row("b", yours: true), row("c"), row("d", yours: true), row("e", yours: true)]), ["c", "e"])
+        XCTAssertEqual(ruled([date, row("a"), joined, left, row("b", yours: true)]), ["joined", "left", "b"])
+        XCTAssertEqual(ruled([row("a"), date, joined, row("b")]), ["b"])
+        XCTAssertEqual(ruled([row("a"), TimelineRow(id: "new", kind: .readMarker), row("b"), row("c")]), ["c"])
     }
 
     /// With room for a reaction kept, so that the first one doesn't have to go under the words.
