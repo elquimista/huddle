@@ -1154,7 +1154,7 @@ struct TimelineView: View {
         case .typing: return 30
         case .pictures(let burst, let layout):
             return PicturesRow.estimatedHeight(of: burst, layout: layout, width: width,
-                                               names: nameWidth(in: timeline), in: timeline)
+                                               names: nameWidth(in: timeline), ownNames: timeline.nameColumn.ownWidth, in: timeline)
         case .line(let line):
             return IRCLineView.estimatedHeight(of: line, width: width, names: nameWidth(in: timeline),
                                                ownName: timeline.nameColumn.ownWidth, in: timeline)
@@ -3564,17 +3564,20 @@ struct MessageView: View {
 
     /// What is left for the message itself.
     private var contentWidth: CGFloat {
-        isAtRight ? IRCColumns.widest(in: room, theirNames: nameWidth) : room
+        layout == .irc ? side.widest(in: room) : room
     }
 
     /// The same for its words, which in the IRC layout stop shorter still if they're yours.
     private var textWidth: CGFloat {
-        isAtRight ? IRCColumns.widestWords(in: room, theirNames: nameWidth) : room
+        layout == .irc ? side.widestWords(in: room) : room
     }
+
+    /// Where it is in the IRC layout.
+    private var side: IRCSide { timeline.ircSide(of: message, names: nameWidth, ownNames: ownNameWidth) }
 
     /// From one side to the other, whoever's it is.
     private var room: CGFloat {
-        MessageLayoutWidths.content(in: timelineWidth, layout: layout, names: isAtRight ? ownNameWidth : nameWidth,
+        MessageLayoutWidths.content(in: timelineWidth, layout: layout, names: side.names,
                                     showsSender: bubbleShowsSender, isOneToOne: timeline.isOneToOne)
     }
 
@@ -3870,7 +3873,8 @@ struct MessageView: View {
         // baseline, as they would beside ordinary text, rather than up at the top of the tall line.
         IRCRow(message: message, date: message.date, timeline: timeline, media: media,
                alignment: isLargeEmoji ? .firstTextBaseline : .top) {
-            BesideWordsLayout(chipsBeside: isWords, endsAtRight: isAtRight, isShared: share != .whole, widestWords: widestWords) {
+            BesideWordsLayout(chipsBeside: isWords, endsAtRight: isAtRight, isShared: share != .whole,
+                              widestWords: widestWords, widest: share == .whole ? contentWidth : .infinity) {
                 bodyView
                 if hasMarks || !message.reactions.isEmpty || threadToOpen != nil {
                     chips
@@ -3885,10 +3889,10 @@ struct MessageView: View {
         }
     }
 
-    /// Yours keep to the right however long they are, tables and blocks of code less so. Beside
-    /// someone else's, they fit on one line (`IRCLineFit`), and take it.
+    /// Yours keep to the right however long they are, tables and blocks of code less so. Two on one
+    /// row fit on one line (`IRCLineFit`), and take it.
     private var widestWords: CGFloat {
-        guard isAtRight, share != .answer else { return .infinity }
+        guard share == .whole else { return .infinity }
         switch message.body {
         case .text(let text):
             let segments = rendered(text).segments

@@ -13,23 +13,41 @@ enum IRCColumns {
     /// How far into a row the words start; or, for yours, how far short of its end they stop, but
     /// for the read receipts' gutter.
     static func words(names nameWidth: CGFloat) -> CGFloat { IRCNameColumn.leading + nameWidth + gap }
+}
 
-    /// The widest anything of yours gets, of the room there is up to the row's start: blocks of
-    /// code and tables take all of it. Not under others' times and names; or, in a window so narrow
-    /// that hardly any would be left, at least not up to the row's start, so it reads as yours.
-    static func widest(in room: CGFloat, theirNames: CGFloat) -> CGFloat {
-        max(room - words(names: theirNames), min(200, max(room - 40, 100)))
+/// Which side of the IRC layout a message is at, and how far it goes towards the other: never under
+/// the names and times over there.
+struct IRCSide: Equatable {
+    /// How wide its names column is, and the one across; nil where there's none, as your messages
+    /// are with everyone's (`OwnSide`).
+    let names: CGFloat
+    let across: CGFloat?
+    /// Yours, but there.
+    let isAtRight: Bool
+
+    init(isAtRight: Bool, names: CGFloat, ownNames: CGFloat, ownAtLeft: Bool) {
+        self.isAtRight = isAtRight
+        self.names = isAtRight ? ownNames : names
+        across = ownAtLeft ? nil : isAtRight ? names : ownNames
     }
 
-    /// The widest your words get: a long message as wide as the conversation would start where
+    /// The widest anything gets, of the room there is from its names to the row's other end: blocks
+    /// of code and tables take all of it. In a window so narrow that hardly any would be left, others'
+    /// go on under your name after all; yours stop short of the row's start, to read as yours.
+    func widest(in room: CGFloat) -> CGFloat {
+        guard let across else { return room }
+        return max(room - IRCColumns.words(names: across), min(200, isAtRight ? max(room - 40, 100) : room))
+    }
+
+    /// The widest words get: a long message of yours as wide as the conversation would start where
     /// others' do, and not read as yours.
-    static func widestWords(in room: CGFloat, theirNames: CGFloat) -> CGFloat {
-        min(widest(in: room, theirNames: theirNames), max(330, (room * 0.6).rounded()))
+    func widestWords(in room: CGFloat) -> CGFloat {
+        isAtRight ? min(widest(in: room), max(330, (room * 0.6).rounded())) : widest(in: room)
     }
 
-    /// The widest your pictures side by side get: wider than your words, or they'd be small.
-    static func widestPictures(in room: CGFloat, theirNames: CGFloat) -> CGFloat {
-        min(widest(in: room, theirNames: theirNames), max(560, (room * 0.6).rounded()))
+    /// The widest pictures side by side get: yours wider than your words, or they'd be small.
+    func widestPictures(in room: CGFloat) -> CGFloat {
+        isAtRight ? min(widest(in: room), max(560, (room * 0.6).rounded())) : widest(in: room)
     }
 }
 
@@ -76,7 +94,9 @@ struct BesideWordsLayout: Layout {
     /// width at all), it's then as wide as it is with everything beside the words, none of them
     /// wrapped and the quote cut as short as it gets.
     var isShared = false
+    /// The widest the words get, and all of it.
     var widestWords = CGFloat.infinity
+    var widest = CGFloat.infinity
 
     static let gap: CGFloat = 10
     /// Between the words and what's under or over them.
@@ -105,7 +125,7 @@ struct BesideWordsLayout: Layout {
         let quoteLeast = min(quoteIdeal, Self.shortestQuote)
         let chipsWidth = chips.map { $0.sizeThatFits(.unspecified).width - $0[ExtraWidth.self] } ?? 0
 
-        var width = proposed ?? .infinity
+        var width = min(proposed ?? .infinity, widest)
         if isShared, width <= 0 {
             width = min(words.sizeThatFits(.unspecified).width, widestWords)
                 + (chips != nil && chipsBeside ? Self.gap + chipsWidth : 0) + (quote != nil ? Self.gap + quoteLeast : 0)

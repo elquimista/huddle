@@ -884,6 +884,10 @@ final class RoomTimeline {
     /// Whether a message is at the right in the IRC layout, the other way round.
     func isAtRight(_ message: MessageRow) -> Bool { message.isOwn && !putsOwnAtLeft }
 
+    func ircSide(of message: MessageRow, names: CGFloat, ownNames: CGFloat) -> IRCSide {
+        IRCSide(isAtRight: isAtRight(message), names: names, ownNames: ownNames, ownAtLeft: putsOwnAtLeft)
+    }
+
     /// The conversation comes into sight, or goes out of it, when it may change sides.
     func cameIntoSight() { ownSide.opened() }
 

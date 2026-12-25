@@ -15,10 +15,10 @@ final class IRCColumnsTests: XCTestCase {
 
     private func laidOut(_ text: String, chips: CGFloat? = nil, extra: CGFloat = 0, quote: CGFloat? = nil,
                          picture: CGSize? = nil, yours: Bool = false, widest: CGFloat = .infinity,
-                         width: CGFloat) -> (size: CGSize, seen: Seen) {
+                         all: CGFloat = .infinity, width: CGFloat) -> (size: CGSize, seen: Seen) {
         let seen = Seen()
         func note(_ key: ReferenceWritableKeyPath<Seen, CGRect>) -> some ViewModifier { Note(seen: seen, key: key) }
-        let host = NSHostingView(rootView: Beside(chipsBeside: picture == nil, endsAtRight: yours, widestWords: widest) {
+        let host = NSHostingView(rootView: Beside(chipsBeside: picture == nil, endsAtRight: yours, widestWords: widest, widest: all) {
             Group {
                 if let picture { Color.clear.frame(width: picture.width, height: picture.height) } else { Text(text) }
             }
@@ -90,9 +90,10 @@ final class IRCColumnsTests: XCTestCase {
     /// Yours don't reach under others' times and names, nor, but for blocks of code, across a wide window.
     func testYoursStopShortOfTheOtherSide() {
         let names: CGFloat = 40, theirs = IRCColumns.words(names: names)
+        let side = IRCSide(isAtRight: true, names: names, ownNames: 70, ownAtLeft: false)
+        XCTAssertEqual(side.names, 70)
         func widths(in room: CGFloat) -> [CGFloat] {
-            [IRCColumns.widestWords(in: room, theirNames: names), IRCColumns.widestPictures(in: room, theirNames: names),
-             IRCColumns.widest(in: room, theirNames: names)]
+            [side.widestWords(in: room), side.widestPictures(in: room), side.widest(in: room)]
         }
         XCTAssertEqual(widths(in: 1500), [900, 900, 1500 - theirs])
         XCTAssertEqual(widths(in: 730), [438, 560, 730 - theirs])
@@ -101,6 +102,37 @@ final class IRCColumnsTests: XCTestCase {
         XCTAssertEqual(widths(in: 260), [200, 200, 200], "but not tiny")
         XCTAssertEqual(widths(in: 185), [145, 145, 145], "still short of the row's start")
         XCTAssertEqual(widths(in: 120), [100, 100, 100])
+    }
+
+    /// Nor do others' reach under your name and times: they stop where your words do, on every row.
+    func testTheirsStopShortOfYourName() {
+        let theirs = IRCSide(isAtRight: false, names: 70, ownNames: 40, ownAtLeft: false)
+        let yours = IRCSide(isAtRight: true, names: 70, ownNames: 40, ownAtLeft: false)
+        func widths(in room: CGFloat) -> [CGFloat] {
+            [theirs.widestWords(in: room), theirs.widestPictures(in: room), theirs.widest(in: room)]
+        }
+        for row: CGFloat in [1700, 900, 600] {
+            let room = row - IRCColumns.words(names: theirs.names), end = row - IRCColumns.words(names: yours.names)
+            XCTAssertEqual(widths(in: room), Array(repeating: end - IRCColumns.words(names: theirs.names), count: 3))
+        }
+        XCTAssertEqual(widths(in: 260), [200, 200, 200], "in a narrow window, wide enough to read comes first")
+        XCTAssertEqual(widths(in: 164), [164, 164, 164])
+        // Nobody across: all of it.
+        for isOwn in [true, false] {
+            let side = IRCSide(isAtRight: false, names: 70, ownNames: isOwn ? 40 : 90, ownAtLeft: true)
+            XCTAssertEqual(side.widestWords(in: 1500), 1500)
+            XCTAssertEqual(side.widestPictures(in: 1500), 1500)
+        }
+    }
+
+    /// With reactions beside them too, words go no further than they may; the reactions go under them.
+    func testWhatGoesBesideTheWordsStopsWithThem() {
+        let all = laidOut("that's my boat!", chips: 60, all: 130, width: 600)
+        XCTAssertEqual(all.seen.chips.minX, 0, accuracy: 0.5)
+        XCTAssertGreaterThan(all.seen.chips.minY, all.seen.words.maxY)
+        XCTAssertLessThanOrEqual(laidOut(long, chips: 60, quote: 300, all: 400, width: 600).size.width, 600)
+        let quoted = laidOut("that's my boat!", quote: 300, all: 300, width: 600).seen
+        XCTAssertLessThanOrEqual(quoted.quote.maxX, 300.5)
     }
 
     /// The chips of yours: each row up to the words, the one that adds a reaction before the rest.

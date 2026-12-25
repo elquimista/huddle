@@ -238,15 +238,15 @@ struct PicturesRow: View, Equatable {
     }
 
     private func strip(_ first: MessageRow) -> some View {
-        let isAtRight = timeline.isAtRight(first)
-        func width(theirNames: CGFloat?) -> CGFloat {
-            MessageLayoutWidths.strip(in: timelineWidth, layout: layout, names: isAtRight ? ownNameWidth : nameWidth,
+        func width(isWhole: Bool) -> CGFloat {
+            MessageLayoutWidths.strip(in: timelineWidth, layout: layout,
+                                      side: timeline.ircSide(of: first, names: nameWidth, ownNames: ownNameWidth),
                                       showsSender: MessageView.bubbleShowsSender(first, in: timeline),
-                                      isOneToOne: timeline.isOneToOne, theirNames: theirNames)
+                                      isOneToOne: timeline.isOneToOne, isWhole: isWhole)
         }
         return PictureStripView(burst: burst, timeline: timeline, media: media, actions: actions, highlightedRow: highlightedRow,
                                 editingRow: editingRow, searchingFor: searchingFor, receipts: receipts,
-                                width: width(theirNames: isAtRight ? nameWidth : nil), room: width(theirNames: nil))
+                                width: width(isWhole: false), room: width(isWhole: true))
     }
 
     private var receiptMarks: some View {
@@ -254,19 +254,19 @@ struct PicturesRow: View, Equatable {
     }
 
     /// A guess at its height, for the table (`TimelineView.estimatedHeight`).
-    /// - Parameter theirNames: as `MessageLayoutWidths.strip` has it.
-    static func estimatedHeight(of burst: PictureBurst, layout: MessageLayout, width: CGFloat, names nameWidth: CGFloat,
-                                theirNames: CGFloat? = nil, in timeline: RoomTimeline) -> CGFloat {
+    static func estimatedHeight(of burst: PictureBurst, layout: MessageLayout, width: CGFloat, names: CGFloat,
+                                ownNames: CGFloat, in timeline: RoomTimeline) -> CGFloat {
         guard let first = burst.messages.first else { return 0 }
+        let side = timeline.ircSide(of: first, names: names, ownNames: ownNames)
         let showsSender = MessageView.bubbleShowsSender(first, in: timeline)
-        let room = MessageLayoutWidths.strip(in: width, layout: layout, names: nameWidth, showsSender: showsSender,
-                                             isOneToOne: timeline.isOneToOne)
-        let stripWidth = MessageLayoutWidths.strip(in: width, layout: layout, names: nameWidth, showsSender: showsSender,
-                                                   isOneToOne: timeline.isOneToOne, theirNames: theirNames)
+        let room = MessageLayoutWidths.strip(in: width, layout: layout, side: side, showsSender: showsSender,
+                                             isOneToOne: timeline.isOneToOne, isWhole: true)
+        let stripWidth = MessageLayoutWidths.strip(in: width, layout: layout, side: side, showsSender: showsSender,
+                                                   isOneToOne: timeline.isOneToOne)
         let strip = PictureStrip(burst.messages.map(PictureStripView.size), width: stripWidth)
         var height = strip.size.height + MessageRowSpace.top(layout, startsRun: first.showsHeader) + MessageRowSpace.bottom(layout)
         if case .image(let image) = first.body, let caption = image.caption {
-            let words = MessageLayoutWidths.content(in: width, layout: layout, names: nameWidth, showsSender: showsSender,
+            let words = MessageLayoutWidths.content(in: width, layout: layout, names: side.names, showsSender: showsSender,
                                                     isOneToOne: timeline.isOneToOne)
             height += max(1, ceil(CGFloat(caption.count) * 6.8 / words)) * 16 + (layout == .bubbles ? 16 : 3)
         }

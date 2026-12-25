@@ -13,6 +13,11 @@ struct IRCLineFit {
     let emojiSize: EmojiSize
     let showsLinkPreviews: Bool
 
+    /// Where others' messages are.
+    private var theirs: IRCSide {
+        IRCSide(isAtRight: false, names: names, ownNames: ownName, ownAtLeft: timeline.putsOwnAtLeft)
+    }
+
     /// The conversation's rows, yours beside the messages they came right after.
     func lines(_ items: [PictureBurst.Item]) -> [IRCLine.Item] {
         IRCLine.items(for: items, room: width - 2 * ConversationTableController.margin,
@@ -30,7 +35,7 @@ struct IRCLineFit {
         switch item {
         case .burst(let burst):
             let strip = PictureStrip(burst.messages.map(PictureStripView.size),
-                                     width: MessageLayoutWidths.strip(in: width, layout: .irc, names: names, showsSender: false,
+                                     width: MessageLayoutWidths.strip(in: width, layout: .irc, side: theirs, showsSender: false,
                                                                       isOneToOne: timeline.isOneToOne))
             guard let first = burst.messages.first, let least = leastUnderPicture(first, picture: strip.size.width) else { return nil }
             return CGSize(width: IRCColumns.words(names: names) + least, height: strip.size.height + Self.space)
@@ -59,8 +64,8 @@ struct IRCLineFit {
     /// A picture or a video, drawn as large as it is by itself. One hidden on this Mac is a small tile.
     private func picture(of message: MessageRow) -> CGSize? {
         if let eventID = message.eventID, timeline.hiddenMedia.contains(eventID) { return nil }
-        let room = MessageLayoutWidths.content(in: width, layout: .irc, names: names, showsSender: false,
-                                               isOneToOne: timeline.isOneToOne)
+        let room = theirs.widest(in: MessageLayoutWidths.content(in: width, layout: .irc, names: names, showsSender: false,
+                                                                 isOneToOne: timeline.isOneToOne))
         switch message.body {
         case .image(let image):
             return image.displaySize(for: ImageShapes.corrected(for: image) ?? image.pixelSize, maxWidth: room)
@@ -197,19 +202,17 @@ struct IRCLineView: View, Equatable {
         let answers = CGFloat(line.answers.count) * (16 + space)
         guard case .row(let row) = line.first, let message = row.message else {
             guard case .burst(let burst) = line.first else { return 22 }
-            let isAtRight = burst.messages.first.map(timeline.isAtRight) ?? false
-            return max(answers, PicturesRow.estimatedHeight(of: burst, layout: .irc, width: width, names: isAtRight ? ownName : names,
-                                                                theirNames: isAtRight ? names : nil, in: timeline))
+            return max(answers, PicturesRow.estimatedHeight(of: burst, layout: .irc, width: width, names: names,
+                                                            ownNames: ownName, in: timeline))
         }
-        let isAtRight = timeline.isAtRight(message)
-        let whole = MessageLayoutWidths.content(in: width, layout: .irc, names: isAtRight ? ownName : names,
+        let side = timeline.ircSide(of: message, names: names, ownNames: ownName)
+        let whole = MessageLayoutWidths.content(in: width, layout: .irc, names: side.names,
                                                 showsSender: false, isOneToOne: timeline.isOneToOne)
-        let room = isAtRight ? IRCColumns.widest(in: whole, theirNames: names) : whole
+        let room = side.widest(in: whole)
         var height: CGFloat
         switch message.body {
         case .text(let text), .emote(let text):
-            let widest = isAtRight ? IRCColumns.widestWords(in: whole, theirNames: names) : room
-            height = LongText.shown(of: max(1, ceil(CGFloat(text.count) * 6.8 / widest))) * 16
+            height = LongText.shown(of: max(1, ceil(CGFloat(text.count) * 6.8 / side.widestWords(in: whole)))) * 16
         case .image(let image):
             height = image.displaySize(for: ImageShapes.corrected(for: image) ?? image.pixelSize, maxWidth: room).height
                 + 6 + (image.caption == nil ? 0 : 20)
