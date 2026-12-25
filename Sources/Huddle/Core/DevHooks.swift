@@ -77,6 +77,8 @@ import Foundation
 ///                        And "app.huddle.dev.action" sends a menu item's action ("selectAll:", "delete:")
 ///                        down the sheet's responder chain, or the main window's, as the menu does with Huddle
 ///                        in front ("DEV_ACTION …" in the log).
+///                        "app.huddle.dev.send" sends its object from the main window's message field, as
+///                        if typed there; starting with "thread:", what follows from the open thread's.
 ///                        "app.huddle.dev.arrow" presses an arrow key in the main window ("left", "right",
 ///                        "up" or "down"), for the image viewer.
 ///   HUDDLE_DEV_POINTER   where the room list takes the pointer to be, when asked from outside: the
@@ -506,6 +508,15 @@ enum DevHooks {
         }
     }
 
+    static let sendText = Notification.Name("HuddleDevSendText")
+
+    private static func listenForSending() {
+        DistributedNotificationCenter.default().addObserver(forName: .init("app.huddle.dev.send"), object: nil,
+                                                            queue: .main) { note in
+            NotificationCenter.default.post(name: sendText, object: note.object as? String ?? "")
+        }
+    }
+
     private static func listenForPointer() {
         DistributedNotificationCenter.default().addObserver(forName: .init("app.huddle.dev.pointer"), object: nil,
                                                             queue: .main) { note in
@@ -582,6 +593,7 @@ enum DevHooks {
             listenForClicks()
             listenForReminderAnswers()
             listenForActions()
+            listenForSending()
         }
 
         if let server = env["HUDDLE_DEV_SERVER"], let password = env["HUDDLE_DEV_PASSWORD"] {

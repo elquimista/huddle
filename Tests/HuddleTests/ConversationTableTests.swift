@@ -125,4 +125,38 @@ final class ConversationTableTests: XCTestCase {
         XCTAssertTrue(controller.isFullyVisible(row.id))
         controller.scrollView.removeFromSuperview()
     }
+
+    /// The rows above a message just sent move up to make room for it: by as much as it's tall,
+    /// though its height is a guess at first, and though there's always a row after it (for
+    /// reminders come due). For any other, they're where they belong at once.
+    func testRowsMakeRoomForAMessageJustSent() throws {
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        let rows = (0..<30).map { ConversationItem.row(TimelineRow(id: "row \($0)", kind: .notice("\($0)"))) }
+        let controller = ConversationTableController()
+        controller.estimate = { _, _ in 30 }
+        controller.comesIn = { $0.id == "row 29" }
+        func update(_ items: [ConversationItem]) {
+            controller.update(items: items + [.reminders], width: 400, insets: NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0),
+                              configuration: "", environment: EnvironmentValues()) { item in
+                AnyView(Text(item.id).frame(height: item == .reminders ? 1 : 40))
+            }
+            controller.scrollView.window?.layoutIfNeeded()
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        controller.scrollView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        window.contentView?.addSubview(controller.scrollView)
+        update(Array(rows[..<28]))
+        controller.scrollToEnd()
+        turn(0.1)
+
+        update(Array(rows[..<29]))
+        XCTAssertEqual(controller.glideDistance, 0)
+        turn(0.1)
+        update(rows)
+        XCTAssertEqual(controller.glideDistance, 40, accuracy: 0.5)
+        XCTAssertTrue(controller.isFullyVisible("row 29"), "where it belongs, for the pointer")
+        controller.scrollView.removeFromSuperview()
+    }
 }

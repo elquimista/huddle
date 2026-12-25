@@ -66,6 +66,7 @@ struct IRCRow<Content: View>: View {
         HStack(alignment: alignment, spacing: IRCColumns.gap) {
             if message.isOwn {
                 VStack(alignment: .trailing, spacing: 3) { content }
+                    .background { SentGlow() }
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 HStack(alignment: .firstTextBaseline, spacing: IRCColumns.afterTime) {
                     name.frame(width: ownNameWidth, alignment: .leading)

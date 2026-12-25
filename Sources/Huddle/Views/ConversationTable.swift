@@ -114,6 +114,12 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     /// A guess at an item's height, for rows not drawn yet.
     var estimate: (ConversationItem, CGFloat) -> CGFloat = { _, _ in 44 }
 
+    /// Whether an item new to the table comes in from the composer (`SentArrival`): the rows above
+    /// then move up to make room for it, rather than be there at once.
+    var comesIn: (ConversationItem) -> Bool = { _ in false }
+    /// Until when they're on their way, and the last of them.
+    private var gliding: (row: String, until: Date)?
+
     /// Each row's height as it last told it, at `width`.
     private var heights: [String: CGFloat] = [:]
     /// Heights told at an earlier width, paired with the width each was measured at, kept for
@@ -344,6 +350,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
 
         let itemsMayHaveChanged = itemsRevision == nil || itemsRevision != lastItemsRevision || newItems.count != items.count
         lastItemsRevision = itemsRevision
+        var glidesFrom: CGFloat?
         if itemsMayHaveChanged {
             let oldIDs = items.map(\.id)
             let newIDs = newItems.map(\.id)
@@ -352,6 +359,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
                 items = newItems
                 reindex()
                 let difference = newIDs.difference(from: oldIDs)
+                if case .end = place { glidesFrom = noteGlide(old, difference) }
                 table.beginUpdates()
                 for case let .remove(offset, _, _) in difference.removals.reversed() {
                     table.removeRows(at: [offset], withAnimation: [])
@@ -374,6 +382,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         if reconfigures, !didReconfigureForWidth { reconfigureAll() }
         orderRowViews()
         restore(place)
+        glide(from: glidesFrom)
         if let awaited, indexes[awaited.id] != nil || Date() > awaited.until {
             self.awaited = nil
             if Date() < awaited.until {
@@ -464,6 +473,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
             return
         }
         let place = currentPlace()
+        let top = glidingTop()
         heights[id] = height
         earlierHeights[id] = nil
         NSAnimationContext.runAnimationGroup { context in
@@ -471,8 +481,60 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
             table.noteHeightOfRows(withIndexesChanged: [index])
         }
         restore(place)
+        glide(from: top)
         refreshReceipts(force: true)
         reportSoon()
+    }
+
+    // MARK: Making room for a message just sent
+
+    /// If one of the items coming in is such a message: where the row before it is in the view, by
+    /// which to tell how far they all move. The table still has the old rows.
+    private func noteGlide(_ old: [ConversationItem], _ difference: CollectionDifference<String>) -> CGFloat? {
+        gliding = nil
+        let new = difference.insertions.lazy.compactMap { change -> Int? in
+            guard case .insert(let offset, _, _) = change, self.comesIn(self.items[offset]) else { return nil }
+            return offset
+        }.first
+        guard let new, isShown, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              let before = old.lastIndex(where: { indexes[$0.id].map { $0 < new } ?? false }) else { return nil }
+        // The new one's height is known a moment after it's put in.
+        gliding = (old[before].id, Date().addingTimeInterval(0.15))
+        return table.rect(ofRow: before).minY - clip.bounds.minY
+    }
+
+    /// Where that row is in the view.
+    private func glidingTop() -> CGFloat? {
+        guard let gliding, Date() < gliding.until, let index = indexes[gliding.row] else { return nil }
+        return table.rect(ofRow: index).minY - clip.bounds.minY
+    }
+
+    /// The rows are where they belong already, for the pointer and for Accessibility: only what's
+    /// drawn moves there, from where it was. One on top of another, if they move again meanwhile.
+    private func glide(from top: CGFloat?) {
+        guard let top, let now = glidingTop(), let layer = overlay.layer else { return }
+        let distance = top - now
+        if Self.traces { trace("glide by \(distance)") }
+        guard abs(distance) > 0.5, abs(distance) < visibleRect.height else { return }
+        let glide = CASpringAnimation(perceptualDuration: Motion.sentDuration, bounce: 0)
+        glide.keyPath = "position.y"
+        glide.isAdditive = true
+        glide.fromValue = distance
+        glide.toValue = 0
+        glide.duration = glide.settlingDuration
+        glide.speed = Float(1 / Motion.slowdown)
+        glides += 1
+        layer.add(glide, forKey: "\(Self.glideKey)\(glides)")
+    }
+
+    private static let glideKey = "glide "
+    private var glides = 0
+
+    /// How far the rows are drawn from where they belong as they set off, for tests.
+    var glideDistance: CGFloat {
+        guard let layer = overlay.layer else { return 0 }
+        return (layer.animationKeys() ?? []).filter { $0.hasPrefix(Self.glideKey) }
+            .compactMap { (layer.animation(forKey: $0) as? CABasicAnimation)?.fromValue as? CGFloat }.reduce(0, +)
     }
 
     private func noteAllHeights() {

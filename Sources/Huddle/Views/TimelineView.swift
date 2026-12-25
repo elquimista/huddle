@@ -954,6 +954,7 @@ struct TimelineView: View {
                 historyEdgeInView = inView
             }
             controller.rowOpening.willChange = { id, opens in rowWillOpen(id, opens) }
+            controller.comesIn = { [timeline] item in item.rowIDs.contains { timeline.justSent.contains($0) } }
             controller.hoverBars = { [hoverState] in hoverState.bars }
             controller.onPointerOrRowsMoved = { [hoverState] in hoverState.resolveSoon() }
             hoverState.locate = { [weak controller] in controller?.messagePointedAt(active: $0, bars: $1) }
@@ -1693,6 +1694,12 @@ struct TimelineView: View {
                         .focused($composerFocused)
                         .accessibilityHint(composerKeysHint)
                         .onSubmit { send(proxy) }
+                        .onReceive(NotificationCenter.default.publisher(for: DevHooks.sendText)) { note in
+                            guard AppEnvironment.isDev, isShown, let text = note.object as? String,
+                                  text.hasPrefix("thread:") == (timeline.threadRoot != nil) else { return }
+                            draft = String(text.dropFirst(timeline.threadRoot == nil ? 0 : 7))
+                            DispatchQueue.main.async { send(proxy) }
+                        }
                         // While suggestions (people, rooms or emoji) are showing, the arrows move through
                         // them and Return or Tab picks one instead of sending. Shift-Return starts a new line, as
                         // in Element and most chat apps (Option-Return does too, as in any field).
@@ -3661,7 +3668,7 @@ struct MessageView: View {
         // Gone to, a very long one is shown whole: what was looked for may be past its first lines.
         .onChange(of: isHighlighted, initial: true) { if isHighlighted { opened.showsAllText = true } }
         .modifier(MessageRowSpace(layout: layout, startsRun: message.showsHeader, gutter: share == .first ? 0 : gutter))
-        .opacity(message.sendState != nil && message.sendState != .failed && !isImage ? 0.55 : 1)
+        .modifier(arrival)
         // The whole row is the message, gaps and all. Set here, before the action bar goes on,
         // so the half of the bar that sits over the message above is this message's too: there
         // the pointer is still on this message, and the bar's buttons take clicks.
@@ -4072,7 +4079,13 @@ struct MessageView: View {
             .environment(\.messageContentWidth, contentWidth)
             .environment(\.messageIsHovered, hover.row(hoverID).isActive || isDevHovered)
             .environment(\.messageOpenRow, opened)
-            .opacity(message.sendState != nil && message.sendState != .failed && !isImage ? 0.55 : 1)
+            .modifier(arrival)
+    }
+
+    /// If it's being sent from here.
+    private var arrival: SentArrival {
+        SentArrival(rowID: rowID, message: message, timeline: timeline, layout: layout,
+                    isSending: message.sendState != nil && message.sendState != .failed && !isImage)
     }
 
     @ViewBuilder private func stripContent(_ piece: StripPiece) -> some View {
@@ -5685,6 +5698,10 @@ enum Motion {
 
     /// A reader's avatar moving on: unhurried, settling without a bounce.
     static let receipt = Animation.spring(duration: 0.45, bounce: 0.12).speed(1 / slowdown)
+
+    /// A message rising from the composer into its place, and the ones above making room for it.
+    static let sent = Animation.spring(duration: sentDuration, bounce: 0.16).speed(1 / slowdown)
+    static let sentDuration: TimeInterval = 0.42
 
     /// The thread panel arriving: a soft spring that decelerates into place, no overshoot.
     static let panelIn = Animation.spring(duration: 0.42, bounce: 0.04).speed(1 / slowdown)

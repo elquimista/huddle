@@ -858,6 +858,7 @@ final class RoomTimeline {
         // Detect history landing above what was the oldest message, so the view can hold its place.
         let oldFirst = self.rows.first(where: \.isMessage)?.id
         let newFirst = rows.first(where: \.isMessage)?.id
+        justSent.note(rows, takesOver: handover != nil)
         self.rows = rows
         updateNameColumn()
         updateNewMessages()
@@ -870,6 +871,9 @@ final class RoomTimeline {
         fetchMissingReplyDetails()
         if PerfLog.isOn, isLive { PerfLog.rebuilt(items: items.count, rows: rows.count, converted: converted, started: started) }
     }
+
+    /// The messages just sent from here, which come in from the composer.
+    @ObservationIgnored var justSent = JustSent()
 
     /// How wide the names in it need their column to be, in the IRC layout.
     private(set) var nameColumn: NameColumnFit
