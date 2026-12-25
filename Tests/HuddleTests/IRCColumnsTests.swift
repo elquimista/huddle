@@ -15,15 +15,14 @@ final class IRCColumnsTests: XCTestCase {
 
     private func laidOut(_ text: String, chips: CGFloat? = nil, extra: CGFloat = 0, quote: CGFloat? = nil,
                          picture: CGSize? = nil, yours: Bool = false, widest: CGFloat = .infinity,
-                         all: CGFloat = .infinity, atEnd: Bool = false, lastLine: CGFloat? = nil, width: CGFloat) -> (size: CGSize, seen: Seen) {
+                         all: CGFloat = .infinity, atEnd: Bool = false, width: CGFloat) -> (size: CGSize, seen: Seen) {
         let seen = Seen()
         func note(_ key: ReferenceWritableKeyPath<Seen, CGRect>) -> some ViewModifier { Note(seen: seen, key: key) }
-        let host = NSHostingView(rootView: Beside(chipsBeside: picture == nil, chipsAtEnd: atEnd, endsAtRight: yours, widestWords: widest, widest: all) {
+        let host = NSHostingView(rootView: Beside(isWords: picture == nil, chipsAtEnd: atEnd, endsAtRight: yours, widestWords: widest, widest: all) {
             Group {
                 if let picture { Color.clear.frame(width: picture.width, height: picture.height) } else { Text(text) }
             }
             .modifier(note(\.words))
-            .layoutValue(key: Beside.LastLineWidth.self, value: lastLine)
             if let chips {
                 Color.clear.frame(width: chips + extra, height: 20)
                     .modifier(note(\.chips))
@@ -150,16 +149,11 @@ final class IRCColumnsTests: XCTestCase {
         let quoted = laidOut("ok", chips: 60, quote: 80, atEnd: true, width: 600).seen
         XCTAssertEqual(quoted.quote.minX, quoted.words.maxX + Beside.gap, accuracy: 1)
         XCTAssertEqual(quoted.chips.maxX, 600, accuracy: 0.5)
-        // Long words make room, the reactions level with their last line.
+        // Long words make room, the reactions halfway down them.
         let wrapped = laidOut(long, chips: 60, atEnd: true, width: 600).seen
         XCTAssertLessThanOrEqual(wrapped.words.maxX, 600 - 60 - Beside.gap + 0.5)
         XCTAssertEqual(wrapped.chips.maxX, 600, accuracy: 0.5)
-        XCTAssertLessThan(abs(wrapped.chips.maxY - wrapped.words.maxY), 5)
-        // Not where the last line is a button: it has room for them.
-        let cut = laidOut(long, chips: 60, atEnd: true, lastLine: 150, width: 600).seen
-        XCTAssertEqual(cut.words, laidOut(long, width: 600).seen.words)
-        XCTAssertEqual(cut.chips.maxX, 600, accuracy: 0.5)
-        XCTAssertLessThan(abs(cut.chips.maxY - cut.words.maxY), 5)
+        XCTAssertEqual(wrapped.chips.midY, wrapped.words.midY, accuracy: 1)
         // A lot of them, or little room: under the words, still at the end.
         let many = laidOut(long, chips: 400, atEnd: true, width: 600).seen
         XCTAssertGreaterThan(many.words.width, 500)
@@ -167,11 +161,11 @@ final class IRCColumnsTests: XCTestCase {
         XCTAssertEqual(many.chips.maxX, 600, accuracy: 0.5)
     }
 
-    /// Beside a picture, at its foot; under one there's no room beside.
+    /// Beside a picture, halfway down it; under one there's no room beside.
     func testReactionsAtTheEndOfAPicture() {
         let beside = laidOut("", chips: 60, picture: CGSize(width: 300, height: 200), atEnd: true, width: 600)
         XCTAssertEqual(beside.seen.chips.maxX, 600, accuracy: 0.5)
-        XCTAssertEqual(beside.seen.chips.maxY, 200, accuracy: 0.5)
+        XCTAssertEqual(beside.seen.chips.midY, 100, accuracy: 0.5)
         XCTAssertEqual(beside.size.height, 200, accuracy: 0.5)
         let under = laidOut("", chips: 60, picture: CGSize(width: 560, height: 200), atEnd: true, width: 600)
         XCTAssertEqual(under.seen.words.width, 560, accuracy: 0.5, "no smaller for them")
@@ -195,16 +189,58 @@ final class IRCColumnsTests: XCTestCase {
         XCTAssertEqual(ChipRows.fromRight(narrow.places, chips, width: narrow.size.width).map { $0?.x }, [10, 0, nil])
     }
 
-    /// Reactions go under words that fill the line; what's answered stays on the first.
+    /// Words that fill the line wrap sooner for reactions, and for what's answered, all of it halfway
+    /// down them.
     func testLongWords() {
         let plain = laidOut(long, width: 600)
         let reacted = laidOut(long, chips: 60, width: 600)
-        XCTAssertEqual(reacted.size.height, plain.size.height + Beside.lineGap + 20, accuracy: 1)
-        XCTAssertEqual(reacted.seen.chips.minX, 0)
+        XCTAssertLessThan(reacted.size.height, plain.size.height + 20, "a line more at the most")
+        XCTAssertEqual(reacted.seen.chips.minX, reacted.seen.words.maxX + Beside.gap, accuracy: 1)
+        XCTAssertLessThanOrEqual(reacted.seen.chips.maxX, 600.5)
+        XCTAssertEqual(reacted.seen.chips.midY, reacted.seen.words.midY, accuracy: 1)
         let answer = laidOut(long, quote: 280, width: 600)
         XCTAssertEqual(answer.seen.quote.width, Beside.shortestQuote, accuracy: 1, "cut short")
         XCTAssertLessThanOrEqual(answer.seen.words.maxX + Beside.gap, answer.seen.quote.minX + 0.5)
-        XCTAssertLessThan(answer.seen.quote.midY, 14, "level with the first line")
+        XCTAssertEqual(answer.seen.quote.midY, answer.seen.words.midY, accuracy: 1)
+        for atEnd in [false, true] {
+            let both = laidOut(long, chips: 60, extra: 33, quote: 280, atEnd: atEnd, width: 600).seen
+            XCTAssertGreaterThanOrEqual(atEnd ? both.quote.minX : both.chips.minX, both.words.maxX + Beside.gap - 0.5)
+            XCTAssertLessThanOrEqual(atEnd ? both.quote.maxX : both.chips.maxX, (atEnd ? both.chips.minX : both.quote.minX) - Beside.gap + 0.5)
+            XCTAssertLessThanOrEqual(max(both.quote.maxX, both.chips.maxX), 600.5)
+            XCTAssertGreaterThanOrEqual(both.quote.width, Beside.shortestQuote - 0.5)
+            XCTAssertEqual(both.chips.midY, both.quote.midY, accuracy: 1)
+        }
+        // A lot of them, or a narrow column: under the words, which stay as they are.
+        for (chips, width) in [(400, 600), (90, 240)] as [(CGFloat, CGFloat)] {
+            let under = laidOut(long, chips: chips, width: width).seen
+            XCTAssertEqual(under.words, laidOut(long, width: width).seen.words)
+            XCTAssertEqual(under.chips.minX, 0, accuracy: 0.5)
+            XCTAssertEqual(under.chips.minY, under.words.maxY + Beside.lineGap, accuracy: 1)
+        }
+    }
+
+    /// The name and the time: on the line of the words, large ones too, or halfway down several; for
+    /// a long message that's opened, about where they were.
+    func testWhereTheNameStands() {
+        func name(_ text: String, size: CGFloat = 13, tallest: CGFloat = Beside.Tallest.defaultValue) -> (name: CGRect, words: CGRect) {
+            let seen = Seen()
+            let host = NSHostingView(rootView: HStack(alignment: .nameLine, spacing: 0) {
+                Text("Bob").fixedSize().modifier(Note(seen: seen, key: \.quote))
+                Beside { Text(text).font(.system(size: size)).fixedSize(horizontal: false, vertical: true).modifier(Note(seen: seen, key: \.words))
+                    .layoutValue(key: Beside.Tallest.self, value: tallest) }
+            }.coordinateSpace(.named("row")))
+            host.frame = CGRect(x: 0, y: 0, width: 400, height: 2000)
+            host.layoutSubtreeIfNeeded()
+            return (seen.quote, seen.words)
+        }
+        let one = name("See you there"), several = name(long), large = name("🎉🎉", size: 32)
+        XCTAssertEqual(one.name.midY, one.words.midY, accuracy: 0.5)
+        XCTAssertGreaterThan(several.words.height, 30)
+        XCTAssertEqual(several.name.midY, several.words.midY, accuracy: 1)
+        XCTAssertGreaterThan(large.name.midY, large.words.midY + 3, "stands where they do")
+        let opened = name(Array(repeating: long, count: 9).joined(separator: " "), tallest: LongText.shortHeight)
+        XCTAssertGreaterThan(opened.words.height, LongText.shortHeight * 2)
+        XCTAssertEqual(opened.name.midY - opened.words.minY, LongText.shortHeight / 2, accuracy: 1)
     }
 
     /// In a column too narrow for both, what's answered goes over the words.
@@ -228,14 +264,73 @@ final class IRCColumnsTests: XCTestCase {
         }
     }
 
-    /// Beside a picture there's only what it answers, level with its top; its reactions go under it.
+    /// A picture's reactions and what it answers go beside it, halfway down, as with words.
     func testBesideAPicture() {
         let picture = CGSize(width: 300, height: 200)
-        let row = laidOut("", chips: 60, quote: 80, picture: picture, width: 600)
-        XCTAssertEqual(row.size.height, 200 + Beside.lineGap + 20)
-        XCTAssertEqual(row.seen.quote.minX, 300 + Beside.gap, accuracy: 0.5)
-        XCTAssertEqual(row.seen.quote.minY, 3)
-        XCTAssertEqual(laidOut("", quote: 80, picture: picture, width: 340).seen.words.minY, 18 + Beside.lineGap, "no room beside it")
+        for yours in [false, true] {
+            let row = laidOut("", chips: 60, extra: 33, quote: 80, picture: picture, yours: yours, width: 600)
+            XCTAssertEqual(row.size.height, 200, accuracy: 0.5, "no taller for them")
+            XCTAssertEqual(row.seen.chips.midY, 100, accuracy: 0.5)
+            XCTAssertEqual(row.seen.quote.midY, 100, accuracy: 0.5)
+            XCTAssertEqual(row.seen.words.width, 300, accuracy: 0.5)
+            XCTAssertEqual(yours ? row.seen.words.minX - row.seen.chips.maxX : row.seen.chips.minX - row.seen.words.maxX, Beside.gap, accuracy: 0.5)
+        }
+        // No room beside it: over it, and under it.
+        XCTAssertEqual(laidOut("", quote: 80, picture: picture, width: 340).seen.words.minY, 18 + Beside.lineGap)
+        let under = laidOut("", chips: 60, picture: picture, width: 340).seen
+        XCTAssertEqual(under.words.width, 300, accuracy: 0.5, "no smaller for them")
+        XCTAssertEqual(under.chips.minY, 200 + Beside.lineGap, accuracy: 0.5)
+    }
+
+    /// Many reactions go beside a picture in rows, as long as those are no taller than it is.
+    func testManyReactionsBesideAPicture() {
+        func chips(beside height: CGFloat, in width: CGFloat) -> CGRect {
+            let seen = Seen()
+            let host = NSHostingView(rootView: Beside(isWords: false) {
+                Color.clear.frame(width: 300, height: height)
+                ChipRows { ForEach(0..<12) { _ in Color.clear.frame(width: 44, height: 20) } }
+                    .modifier(Note(seen: seen, key: \.chips))
+                    .layoutValue(key: Beside.PartKey.self, value: .chips)
+            }
+            .frame(width: width, alignment: .leading).coordinateSpace(.named("row")))
+            host.frame = CGRect(x: 0, y: 0, width: width, height: height)
+            host.layoutSubtreeIfNeeded()
+            return seen.chips
+        }
+        let beside = chips(beside: 200, in: 520)
+        XCTAssertEqual(beside.minX, 300 + Beside.gap, accuracy: 0.5)
+        XCTAssertLessThanOrEqual(beside.maxX, 520.5)
+        XCTAssertEqual(beside.height, 3 * 20 + 2 * ChipRows.spacing, accuracy: 0.5)
+        XCTAssertEqual(beside.midY, 100, accuracy: 0.5)
+        XCTAssertEqual(chips(beside: 44, in: 520).minX, 0, accuracy: 0.5, "taller than a file")
+        XCTAssertEqual(chips(beside: 200, in: 420).minX, 0, accuracy: 0.5, "hardly any room")
+    }
+
+    /// Yours beside a picture: halfway down it, level with its name, together.
+    func testAnswersBesideAPicture() {
+        func answers(_ count: Int, height: CGFloat) -> CGRect {
+            let seen = Seen()
+            let host = NSHostingView(rootView: SideBySideLayout(alignsLines: false) {
+                Beside(isWords: false) { Color.clear.frame(width: 300, height: height) }
+                ForEach(0..<count, id: \.self) { _ in
+                    Color.clear.frame(width: 90, height: 22).onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("row")) }) {
+                        seen.words = seen.words.union($0)
+                    }
+                }
+            }.coordinateSpace(.named("row")))
+            host.frame = CGRect(x: 0, y: 0, width: 800, height: height)
+            host.layoutSubtreeIfNeeded()
+            return seen.words
+        }
+        for count in 1...4 {
+            let all = answers(count, height: 200)
+            XCTAssertEqual(all.midY, 100, accuracy: 0.5)
+            XCTAssertEqual(all.height, CGFloat(count) * 22, accuracy: 0.5)
+            XCTAssertEqual(all.maxX, 800, accuracy: 0.5)
+        }
+        // Under where the name is in a very tall row, but never past its ends.
+        XCTAssertEqual(answers(1, height: 900).midY, Beside.Tallest.defaultValue / 2, accuracy: 0.5)
+        XCTAssertEqual(answers(2, height: 44).minY, 0, accuracy: 0.5)
     }
 
     /// The quoted picture, enlarged: in its own shape, no larger than it is, under the small one,

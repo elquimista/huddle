@@ -90,9 +90,11 @@ struct PictureStripView: View {
                     .zIndex(1)
             }
         }
+        // The IRC layout: the name and the time halfway down.
+        .alignmentGuide(.nameLine) { min($0.height, BesideWordsLayout.Tallest.defaultValue) / 2 + BesideWordsLayout.middle }
         Group {
             if isBeside {
-                BesideWordsLayout(chipsBeside: false, endsAtRight: endsAtRight) {
+                BesideWordsLayout(isWords: false, endsAtRight: endsAtRight) {
                     pictures
                     piece(burst.rows[0], .quote(isBeside: true), id: "above")
                         .layoutValue(key: BesideWordsLayout.PartKey.self, value: .quote)
@@ -231,7 +233,7 @@ struct PicturesRow: View, Equatable {
             }
             .modifier(MessageRowSpace(layout: layout, startsRun: first.showsHeader,
                                       gutter: endsRow ? MessageLayoutWidths.gutter(layout, isOneToOne: timeline.isOneToOne) : 0))
-            .overlay(alignment: .bottomTrailing) {
+            .overlay(alignment: Alignment(horizontal: .trailing, vertical: layout == .irc ? .nameLine : .bottom)) {
                 if layout != .bubbles, endsRow { receiptMarks.modifier(ReceiptsFoot(layout: layout)) }
             }
         }

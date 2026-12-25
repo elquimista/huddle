@@ -69,15 +69,16 @@ struct LongMessageText: View {
     let rendered: RenderedMessage
     /// " (edited)", if it has been: after the text, or beside the button of one cut short.
     let trailing: Text?
-    /// How wide its text gets.
+    /// How wide its text gets, and how wide it is beside its reactions, near enough.
     let width: CGFloat
+    var besideChips: CGFloat?
     @Environment(\.messageOpenRow) private var openRow
     @Environment(\.rowOpening) private var rowOpening
     @State private var isOverButton = false
 
     var body: some View {
         // Not without a message to keep whether it was opened.
-        let short = openRow == nil ? nil : LongText.short(rendered, width: width)
+        let short = openRow == nil ? nil : LongText.short(rendered, width: width, shown: besideChips ?? width)
         let isShort = short != nil && openRow?.showsAllText != true
         VStack(alignment: .leading, spacing: 2) {
             RichMessageText(rendered: isShort ? short ?? rendered : rendered, trailing: isShort ? nil : trailing, widestText: width)

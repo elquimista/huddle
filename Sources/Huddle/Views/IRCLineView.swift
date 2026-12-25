@@ -151,6 +151,7 @@ struct IRCLineView: View, Equatable {
     @Environment(\.messageHover) private var hover
     @Environment(\.picturePlaces) private var places
     @Environment(\.receiptPlacement) private var receiptPlacement
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let isShared = !line.answers.isEmpty
@@ -170,11 +171,17 @@ struct IRCLineView: View, Equatable {
                     .modifier(PiecePlace(places: places, id: row.id))
                     // Its actions go over the one above it.
                     .zIndex(hover.row(row.id).isActive ? 1 : 0)
+                    // It comes in by itself (`SentArrival`).
+                    .transition(.identity)
             }
         }
+        // Halfway down a picture, those there already move up for one just sent, as rows do.
+        .animation(isLine || reduceMotion || !(line.answers.last.map { timeline.justSent.contains($0.id) } ?? false) ? nil : Motion.sent,
+                   value: line.answers.count)
     }
 
-    /// Whether it starts with a line of words, on which yours stand too, however tall either is.
+    /// Whether it starts with a line of words, on which yours stand too, however tall either is;
+    /// they're halfway down a picture.
     private var isLine: Bool {
         switch line.firstMessage?.body {
         case .image, .file, .audio, nil: false
@@ -231,7 +238,8 @@ struct IRCLineView: View, Equatable {
 struct SideBySideLayout: Layout {
     var leastFirst: CGFloat = 0
     var leastAnswers: CGFloat = 0
-    /// Whether the first answer stands on the line the first message does.
+    /// Whether the first answer stands on the line the first message does; else they're all halfway
+    /// down it, as its name is.
     var alignsLines = true
 
     /// How wide the answers are, in a row this wide.
@@ -277,12 +285,16 @@ struct SideBySideLayout: Layout {
         let right = ProposedViewSize(width: side, height: nil)
         let laid = first.dimensions(in: left)
         var result = Sides()
+        let heights = answers.map { $0.sizeThatFits(right).height }
         // On one line, where one is taller (a few emoji, drawn large).
-        let shift = alignsLines ? (answers.first?.dimensions(in: right)[.firstTextBaseline] ?? 0) - laid[.firstTextBaseline] : 0
+        var shift = (answers.first?.dimensions(in: right)[.firstTextBaseline] ?? 0) - laid[.firstTextBaseline]
+        if !alignsLines {
+            let all = heights.reduce(0, +)
+            shift = -max(0, min(laid[.nameLine] - BesideWordsLayout.middle - all / 2, laid.height - all))
+        }
         result.first = CGRect(x: 0, y: max(0, shift), width: left.width ?? laid.width, height: laid.height)
         var y = max(0, -shift)
-        for answer in answers {
-            let height = answer.sizeThatFits(right).height
+        for height in heights {
             result.answers.append(CGRect(x: width - side, y: y, width: side, height: height))
             y += height
         }

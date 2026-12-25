@@ -3706,7 +3706,7 @@ struct MessageView: View {
                     .padding(.top, layout == .modern && message.showsHeader ? 4 : 0)
             }
         }
-        .overlay(alignment: layout == .irc && isLargeEmoji ? .trailingLastTextBaseline : .bottomTrailing) {
+        .overlay(alignment: Alignment(horizontal: .trailing, vertical: layout == .irc ? .nameLine : .bottom)) {
             if layout != .bubbles {
                 Group {
                     switch share {
@@ -3878,14 +3878,12 @@ struct MessageView: View {
     }
 
     private var ircRow: some View {
-        // A message of large emoji is one line of text all the same: time and name sit on its
-        // baseline, as they would beside ordinary text, rather than up at the top of the tall line.
-        IRCRow(message: message, date: message.date, timeline: timeline, media: media,
-               alignment: isLargeEmoji ? .firstTextBaseline : .top) {
-            BesideWordsLayout(chipsBeside: isWords, chipsAtEnd: timeline.putsOwnAtLeft, endsAtRight: isAtRight, isShared: share != .whole,
+        IRCRow(message: message, date: message.date, timeline: timeline, media: media) {
+            BesideWordsLayout(isWords: isWords, chipsAtEnd: timeline.putsOwnAtLeft, endsAtRight: isAtRight, isShared: share != .whole,
                               widestWords: widestWords, widest: share == .whole ? contentWidth : .infinity) {
                 bodyView
-                    .layoutValue(key: BesideWordsLayout.LastLineWidth.self, value: isLongText ? 150 : nil)
+                    .layoutValue(key: BesideWordsLayout.Tallest.self,
+                                 value: isOpenedLongText ? LongText.shortHeight : BesideWordsLayout.Tallest.defaultValue)
                 if hasMarks || !message.reactions.isEmpty || threadToOpen != nil {
                     chips
                         .layoutValue(key: BesideWordsLayout.PartKey.self, value: .chips)
@@ -3913,13 +3911,22 @@ struct MessageView: View {
         }
     }
 
-    /// Whether it's so long that it's cut short, or can be again.
-    private var isLongText: Bool {
-        guard case .text(let text) = message.body, !isLargeEmoji else { return false }
+    /// How wide its words are beside its reactions, near enough, for cutting it short: about 47
+    /// points for each.
+    private var textWidthBesideChips: CGFloat {
+        guard layout == .irc, !message.reactions.isEmpty || threadToOpen != nil else { return textWidth }
+        let chips = CGFloat(message.reactions.count) * 47 + (threadToOpen == nil ? 0 : 60) + AddReactionChip.smallWidth + BesideWordsLayout.gap
+        let left = contentWidth - chips
+        return left >= max(BesideWordsLayout.leastWords, contentWidth / 2) ? min(left, textWidth) : textWidth
+    }
+
+    /// Whether it's one that's cut short otherwise.
+    private var isOpenedLongText: Bool {
+        guard opened.showsAllText, case .text(let text) = message.body, !isLargeEmoji else { return false }
         return LongText.short(rendered(text), width: textWidth) != nil
     }
 
-    /// Whether it's words, which others can go beside, rather than a picture, a file or a player.
+    /// Whether it's words, which have what's beside them on their line, rather than a picture, a file or a player.
     private var isWords: Bool {
         switch message.body {
         case .image, .file, .audio, .attachment: false
@@ -4589,7 +4596,8 @@ struct MessageView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 1)
         case .text(let text):
-            LongMessageText(rendered: rendered(text), trailing: message.isEdited ? editedLabel : nil, width: textWidth)
+            LongMessageText(rendered: rendered(text), trailing: message.isEdited ? editedLabel : nil, width: textWidth,
+                            besideChips: textWidthBesideChips)
         case .emote(let text):
             let r = rendered(text)
             CustomEmojiText(sources: r.allEmojiSources) { drawnOver in

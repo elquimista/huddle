@@ -44,6 +44,16 @@ final class LongTextTests: XCTestCase {
         }
     }
 
+    /// Beside reactions, as many lines at the width that leaves; only one that's too long without them.
+    func testBesideReactions() throws {
+        let long = rendered(String(repeating: sentence, count: 24)), fits = rendered(String(repeating: sentence, count: 16))
+        let short = try XCTUnwrap(LongText.short(long, width: 400, shown: 280))
+        XCTAssertEqual(LongText.lines(of: short.attributed, width: 280, atMost: 100).count, LongText.shownLines, accuracy: 1)
+        XCTAssertNil(LongText.short(fits, width: 400, shown: 280))
+        XCTAssertNotNil(LongText.short(fits, width: 280))
+        XCTAssertEqual(LongText.short(long, width: 400, shown: 400)?.attributed, LongText.short(long, width: 400)?.attributed)
+    }
+
     /// By its lines, however short. It ends without "…" where a line of its own does, and not on
     /// the empty line between two paragraphs.
     func testShortLines() {

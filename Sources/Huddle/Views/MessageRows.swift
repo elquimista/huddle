@@ -54,16 +54,14 @@ struct IRCRow<Content: View>: View {
     let date: Date
     let timeline: RoomTimeline
     let media: MediaLoader
-    var alignment = VerticalAlignment.top
     @ViewBuilder let content: Content
     @Environment(\.ircNameWidth) private var nameWidth
     @Environment(\.ircOwnNameWidth) private var ownNameWidth
 
     var body: some View {
-        // Time and name share a baseline with each other, and sit at the top of the message. The
-        // name is set in the body's own size, so against text its baseline matches the first
-        // line; against a picture or an audio player, which have no baseline, it marks the top.
-        HStack(alignment: alignment, spacing: IRCColumns.gap) {
+        // Time and name share a baseline with each other, and with the words, whatever their size;
+        // against several lines, a picture or an audio player, they're halfway down.
+        HStack(alignment: .nameLine, spacing: IRCColumns.gap) {
             if timeline.isAtRight(message) {
                 VStack(alignment: .trailing, spacing: 3) { content }
                     .background { SentGlow() }
@@ -216,7 +214,7 @@ struct ReceiptsFoot: ViewModifier {
         content
             // Level with the time beside them, in the IRC layout.
             .padding(.bottom, layout == .irc ? 4 : 3)
-            .alignmentGuide(.lastTextBaseline) { $0[.bottom] - Self.belowBaseline }
+            .alignmentGuide(.nameLine) { $0[.bottom] - Self.belowBaseline }
     }
 
     /// From the baseline of a line of text to its row's end.

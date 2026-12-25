@@ -9,11 +9,20 @@ enum LongText {
     static let shownLines = 10
     /// The fewest lines worth hiding: a message only a little longer is shown whole.
     static let fewestHidden = 4
+    /// About how tall one cut short is, its button included.
+    static let shortHeight = CGFloat(shownLines + 1) * 16 + 4
 
     /// A message cut short to go where it's this wide; nil for one that isn't too long.
     ///
     /// Only its text counts as too long: a block of code is cut short by itself (`MessageCodeView`),
     /// so one that comes before the cut is shown as it is.
+    /// - Parameter shown: how wide it's drawn, where that's narrower, for its reactions beside it.
+    ///   What's shown goes by that; not whether it's too long, or it would be cut as someone reacts.
+    static func short(_ rendered: RenderedMessage, width: CGFloat, shown: CGFloat) -> RenderedMessage? {
+        guard let short = short(rendered, width: width) else { return nil }
+        return shown < width ? self.short(rendered, width: shown) ?? short : short
+    }
+
     static func short(_ rendered: RenderedMessage, width: CGFloat) -> RenderedMessage? {
         guard width.isFinite, width > 0, mayBeLong(rendered, width: width) else { return nil }
         let width = width.rounded(.down)
