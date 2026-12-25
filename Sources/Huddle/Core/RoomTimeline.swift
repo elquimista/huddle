@@ -114,6 +114,13 @@ struct MessageRow: Equatable {
     var threadRootID: String?
     /// Read receipts placed on this message, as the SDK reports them. Resolved into `readers`.
     var receipts: [RawReceipt] = []
+
+    /// Those of the people whose faces go beside it, of the receipts it has: not its sender's. That
+    /// they've read what they wrote goes without saying, and in the IRC layout, where yours can be
+    /// beside it on its row, it would look as if they'd read yours.
+    func shownReceipts(_ receipts: [RawReceipt]) -> [RawReceipt] {
+        receipts.filter { $0.userID != sender }
+    }
     /// The sender's HTML formatting for a text message, if their client sent any.
     var html: String?
     var mentionsRoom = false
@@ -1201,7 +1208,7 @@ final class RoomTimeline {
             message.readDate = message.isOwn && readByOthers ? evidenceDate : nil
             message.readDateIsExact = !others.isEmpty
 
-            message.readers = isOneToOne ? [] : others.map(reader(for:))
+            message.readers = isOneToOne ? [] : message.shownReceipts(others).map(reader(for:))
 
             if !message.isOwn || message.sendState == .failed {
                 message.delivery = nil

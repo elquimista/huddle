@@ -97,6 +97,16 @@ final class IRCLineTests: XCTestCase {
         XCTAssertEqual(line.receiptMessage?.delivery, .read)
     }
 
+    /// Someone's own message doesn't say they've read it; it does of everyone else.
+    func testNobodysFaceIsOnTheirOwnMessage() throws {
+        func receipt(_ name: String) -> MessageRow.RawReceipt { .init(userID: "@\(name):example.org", date: nil) }
+        let bobs = try XCTUnwrap(row("a").message), yours = try XCTUnwrap(row("b", yours: true).message)
+        let receipts = [receipt("carol"), receipt("bob"), receipt("dan")]
+        XCTAssertEqual(bobs.shownReceipts(receipts).map(\.userID), ["@carol:example.org", "@dan:example.org"])
+        XCTAssertEqual(yours.shownReceipts(receipts), receipts)
+        XCTAssertEqual(bobs.shownReceipts([receipt("bob")]), [])
+    }
+
     /// The row's receipts go where its last message has them, whatever the one before it, or another
     /// layout's, still says on its way out.
     func testWhereARowsReceiptsGo() {
