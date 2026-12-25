@@ -6,7 +6,7 @@ import SwiftUI
 /// conversation out of view. A button under it shows it all (`LongMessageText`).
 enum LongText {
     /// How many lines are shown of one cut short.
-    static let shownLines = 6
+    static let shownLines = 10
     /// The fewest lines worth hiding: a message only a little longer is shown whole.
     static let fewestHidden = 4
 
@@ -108,6 +108,8 @@ enum LongText {
                 // No spaces between its words, or one very long.
                 end = string.index(end, offsetBy: -2, limitedBy: start) ?? end
             }
+            // After a whole sentence, not "word.…".
+            while end > start, string[string.index(before: end)] == "." { end = string.index(before: end) }
         }
         let characters = string.distance(from: string.startIndex, to: end)
         let short = AttributedString(text[text.startIndex..<text.index(text.startIndex, offsetByCharacters: characters)])

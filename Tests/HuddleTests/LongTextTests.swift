@@ -25,7 +25,7 @@ final class LongTextTests: XCTestCase {
     /// Only where that hides several lines, and shown whole again where there's more room.
     func testWhereItsCut() throws {
         XCTAssertNil(short(rendered("See you Saturday"), width: 400))
-        let text = String(repeating: sentence, count: 14)
+        let text = String(repeating: sentence, count: 24)
         let first = try XCTUnwrap(short(rendered(text), width: 400)?.first)
         // Between two words, and as many lines as it's meant to have.
         XCTAssertTrue(first.hasSuffix("…"))
@@ -33,6 +33,15 @@ final class LongTextTests: XCTestCase {
         XCTAssertEqual(LongText.lines(of: AttributedString(first), width: 400, atMost: 100).count, LongText.shownLines)
         XCTAssertNil(short(rendered(text), width: 1200))
         XCTAssertNil(short(rendered(text), width: .infinity), "not laid out yet")
+    }
+
+    /// Where a sentence ends there, its full stop makes way for the "…".
+    func testCutAfterASentence() throws {
+        for width in stride(from: 300, through: 420, by: 10) as StrideThrough<CGFloat> {
+            let first = try XCTUnwrap(short(rendered(String(repeating: "It is so. ", count: 160)), width: width)?.first)
+            XCTAssertTrue(first.hasSuffix("…"))
+            XCTAssertFalse(first.hasSuffix(".…"), first.suffix(12).description)
+        }
     }
 
     /// By its lines, however short. It ends without "…" where a line of its own does, and not on
@@ -46,7 +55,7 @@ final class LongTextTests: XCTestCase {
 
     /// Words with no spaces between them, and emoji, which aren't cut in two.
     func testWithoutSpaces() throws {
-        let text = String(repeating: "一二三四五👨‍👩‍👧", count: 60)
+        let text = String(repeating: "一二三四五👨‍👩‍👧", count: 100)
         let first = try XCTUnwrap(short(rendered(text), width: 300)?.first)
         XCTAssertTrue(first.hasSuffix("…"))
         XCTAssertTrue(text.hasPrefix(first.dropLast()))
@@ -55,7 +64,7 @@ final class LongTextTests: XCTestCase {
 
     /// The formatting up to there is kept, and only the links shown are offered to VoiceOver.
     func testFormattingIsKept() throws {
-        let html = "<p><strong>Read</strong> <a href=\"https://example.org/a\">this</a> " + String(repeating: sentence, count: 14)
+        let html = "<p><strong>Read</strong> <a href=\"https://example.org/a\">this</a> " + String(repeating: sentence, count: 24)
             + "<a href=\"https://example.org/b\">and this</a></p>"
         let whole = rendered("text", html: html), short = try XCTUnwrap(LongText.short(whole, width: 400))
         XCTAssertEqual(whole.links.count, 2)
@@ -79,7 +88,7 @@ final class LongTextTests: XCTestCase {
         let code = "<pre><code>" + (1...40).map { "line \($0)" }.joined(separator: "\n") + "</code></pre>"
         XCTAssertNil(short(rendered("code", html: "<p>Here:</p>" + code), width: 400))
         XCTAssertNil(short(rendered("code", html: "<p>Here:</p>" + code + "<p>That's it.</p>"), width: 400))
-        let long = String(repeating: sentence, count: 14)
+        let long = String(repeating: sentence, count: 24)
         XCTAssertEqual(short(rendered("code", html: "<p>Here:</p>" + code + "<p>\(long)</p>"), width: 400), ["Here:", "code"])
         XCTAssertEqual(short(rendered("code", html: "<p>\(long)</p>" + code), width: 400)?.count, 1)
     }
@@ -87,7 +96,7 @@ final class LongTextTests: XCTestCase {
     /// Cut short until it's opened, and as it was once it's cut short again.
     func testShownWhole() {
         let row = MessageOpenings().row("1")
-        let message = rendered(String(repeating: sentence, count: 14))
+        let message = rendered(String(repeating: sentence, count: 24))
         func height(_ row: MessageOpenings.Row?) -> CGFloat {
             self.height(LongMessageText(rendered: message, trailing: nil, width: 400).environment(\.messageOpenRow, row), width: 400)
         }
