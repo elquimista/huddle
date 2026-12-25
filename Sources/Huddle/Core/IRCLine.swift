@@ -53,6 +53,28 @@ struct IRCLine: Equatable, Identifiable {
         return message.replyTo?.eventID == eventID
     }
 
+    /// The messages, without what one answers where that's the very message before it: being right
+    /// under or beside it says so. A date or the "New" line between them is nothing in between;
+    /// something that happened is, and after several pictures, the quote says which.
+    static func withoutPlainQuotes(_ items: [PictureBurst.Item]) -> [PictureBurst.Item] {
+        var last: MessageRow?
+        return items.map { item in
+            guard var message = item.rows[0].message else {
+                if case .notice = item.rows[0].kind { last = nil }
+                return item
+            }
+            defer { last = if case .row = item { message } else { nil } }
+            guard isAnswer(message, to: last) else { return item }
+            message.replyTo = nil
+            var rows = item.rows
+            rows[0].kind = .message(message)
+            return switch item {
+            case .row: .row(rows[0])
+            case .burst: .burst(PictureBurst(rows: rows))
+            }
+        }
+    }
+
     // MARK: Which go together
 
     enum Item: Equatable {

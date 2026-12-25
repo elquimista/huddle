@@ -20,8 +20,9 @@ struct IRCLineFit {
 
     /// The conversation's rows, yours beside the messages they came right after.
     func lines(_ items: [PictureBurst.Item]) -> [IRCLine.Item] {
-        IRCLine.items(for: items, room: width - 2 * ConversationTableController.margin,
-                      ownAtLeft: timeline.putsOwnAtLeft, size: size)
+        // The pinned ones don't come one after another.
+        IRCLine.items(for: timeline.isPinnedList ? items : IRCLine.withoutPlainQuotes(items),
+                      room: width - 2 * ConversationTableController.margin, ownAtLeft: timeline.putsOwnAtLeft, size: size)
     }
 
     /// A row of one line, its space above and below included.

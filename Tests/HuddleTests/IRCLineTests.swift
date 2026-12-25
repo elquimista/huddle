@@ -128,6 +128,39 @@ final class IRCLineTests: XCTestCase {
         XCTAssertFalse(IRCLine.isAnswer(try XCTUnwrap(row("c", yours: true).message), to: first))
     }
 
+    /// Nor where it's the very message before it, whoever wrote either and whichever row it's on.
+    func testNoQuoteOfTheMessageRightBefore() throws {
+        let image = MessageRow.Body.image(ImageAttachment(ImageMessageContent(
+            filename: "road.png", caption: nil, formattedCaption: nil, source: try MediaSource.fromUrl(url: "mxc://example.org/1"), info: nil)))
+        func answer(_ id: String, to other: String, yours: Bool = false, picture: Bool = false) throws -> TimelineRow {
+            let answered = try XCTUnwrap(row(other).message)
+            return row(id, yours: yours) {
+                $0.replyTo = ReplyPreview(replyingTo: answered)
+                if picture { $0.body = image }
+            }
+        }
+        func picture(_ id: String) -> TimelineRow { row(id) { $0.body = image; $0.showsHeader = false } }
+        /// Those that still show what they answer.
+        func quoting(_ rows: [TimelineRow]) -> [String] {
+            IRCLine.withoutPlainQuotes(PictureBurst.items(for: rows)).flatMap(\.rows).filter { $0.message?.replyTo != nil }.map(\.id)
+        }
+        XCTAssertEqual(quoting([row("a"), try answer("b", to: "a"), try answer("c", to: "b", yours: true), try answer("d", to: "c", yours: true)]), [])
+        XCTAssertEqual(quoting([row("a"), row("b"), try answer("c", to: "a"), try answer("d", to: "a")]), ["c", "d"], "further up")
+        XCTAssertEqual(quoting([try answer("b", to: "a")]), ["b"], "not loaded yet")
+
+        let date = TimelineRow(id: "date", kind: .dateDivider(Date(timeIntervalSince1970: 0)))
+        let new = TimelineRow(id: "new", kind: .readMarker()), joined = TimelineRow(id: "joined", kind: .notice("Dan joined"))
+        XCTAssertEqual(quoting([row("a"), new, date, try answer("b", to: "a")]), [])
+        XCTAssertEqual(quoting([row("a"), joined, try answer("b", to: "a")]), ["b"])
+
+        XCTAssertEqual(quoting([picture("a"), try answer("b", to: "a")]), [], "a picture by itself")
+        XCTAssertEqual(quoting([picture("a"), picture("b"), try answer("c", to: "b")]), ["c"], "it says which picture")
+        // Pictures that answer it, still side by side.
+        let answers = [row("a"), try answer("b", to: "a", picture: true), picture("c")]
+        XCTAssertEqual(quoting(answers), [])
+        XCTAssertEqual(IRCLine.withoutPlainQuotes(PictureBurst.items(for: answers)).map { $0.rows.map(\.id) }, [["a"], ["b", "c"]])
+    }
+
     /// The row's receipts: the last one's, and those who have only read the first.
     func testReceiptsOfARow() {
         func reader(_ name: String) -> MessageRow.Reader { .init(id: name, name: name) }
