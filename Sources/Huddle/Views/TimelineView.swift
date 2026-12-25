@@ -1160,7 +1160,7 @@ struct TimelineView: View {
                                                ownName: timeline.nameColumn.ownWidth, in: timeline)
         case .row(let row, _):
             switch row.kind {
-            case .dateDivider: return 36
+            case .dateDivider: return 20
             case .notice: return 30
             case .readMarker: return 20
             case .message(let message):
@@ -3437,21 +3437,58 @@ private struct TimelineRowView: View, Equatable {
         case .notice(let text):
             NoticeRow(text: text)
         case .dateDivider(let date):
-            Text(date.dayLabel)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
+            DayRow(date: date)
+        case .readMarker(let day):
+            HStack(spacing: 10) {
+                if let day {
+                    VStack { Divider() }.frame(maxWidth: .infinity)
+                    DayText(date: day)
+                }
+                // As wide as the line before the day, so that's in the middle as others are.
+                HStack(spacing: 8) {
+                    VStack { Divider() }
+                    Text("New")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
                 .frame(maxWidth: .infinity)
-                .padding(.top, 14)
-                .padding(.bottom, 6)
-        case .readMarker:
-            HStack(spacing: 8) {
-                VStack { Divider() }
-                Text("New")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.accentColor)
             }
             .padding(.vertical, 4)
         }
+    }
+}
+
+/// The day what's under it was said: no more to the eye than a message's time, as in a quiet room
+/// there's one over every message. In the IRC layout it's on the thin line between two rows
+/// (`IRCRule`).
+private struct DayRow: View {
+    let date: Date
+    @Environment(\.messageLayout) private var layout
+
+    var body: some View {
+        let isOnLine = layout == .irc
+        HStack(spacing: 10) {
+            if isOnLine { IRCRule() }
+            DayText(date: date)
+            if isOnLine { IRCRule() }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, isOnLine ? 2 : 8)
+        .padding(.bottom, 2)
+    }
+}
+
+/// A day's name, and all of it when pointed at.
+private struct DayText: View {
+    let date: Date
+
+    var body: some View {
+        Text(DayLabel.short(date))
+            .font(.caption)
+            .foregroundStyle(.tertiary)
+            .fixedSize()
+            .help(DayLabel.full(date))
+            .accessibilityLabel(DayLabel.full(date))
     }
 }
 
@@ -5718,16 +5755,6 @@ extension String {
             result[lower..<upper].link = url
         }
         return result
-    }
-}
-
-private extension Date {
-    /// "Today", "Yesterday", or the full date.
-    var dayLabel: String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(self) { return "Today" }
-        if calendar.isDateInYesterday(self) { return "Yesterday" }
-        return formatted(date: .complete, time: .omitted)
     }
 }
 

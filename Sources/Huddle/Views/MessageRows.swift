@@ -113,9 +113,10 @@ struct BubbleRow<Content: View>: View {
     var body: some View {
         VStack(alignment: first.isOwn ? .trailing : .leading, spacing: 3) {
             if first.startsAfterPause {
+                // As a date is.
                 Text(first.date.formatted(date: .omitted, time: .shortened))
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 8)
                     .padding(.bottom, 5)

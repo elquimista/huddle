@@ -36,7 +36,7 @@ final class IRCLineTests: XCTestCase {
         XCTAssertEqual(shape([row("a"), row("b", yours: true), row("c", yours: true)]), ["a b", "c"], "one on a line of words")
         XCTAssertEqual(shape([row("a", yours: true), row("b"), row("c")]), ["a", "b", "c"], "never theirs beside yours")
         XCTAssertEqual(shape([row("a"), TimelineRow(id: "n", kind: .notice("Dan joined")), row("b", yours: true)]), ["a", "n", "b"])
-        XCTAssertEqual(shape([row("a"), TimelineRow(id: "new", kind: .readMarker), row("b", yours: true)]), ["a", "new", "b"])
+        XCTAssertEqual(shape([row("a"), TimelineRow(id: "new", kind: .readMarker()), row("b", yours: true)]), ["a", "new", "b"])
         XCTAssertEqual(shape([row("a", "alone"), row("b", yours: true)]), ["a", "b"])
         XCTAssertEqual(shape([row("a"), row("b", "alone", yours: true), row("c", yours: true)]), ["a", "b", "c"],
                        "nor one that's no longer the last")
@@ -67,7 +67,22 @@ final class IRCLineTests: XCTestCase {
         XCTAssertEqual(ruled([row("a"), row("b", yours: true), row("c"), row("d", yours: true), row("e", yours: true)]), ["c", "e"])
         XCTAssertEqual(ruled([date, row("a"), joined, left, row("b", yours: true)]), ["joined", "left", "b"])
         XCTAssertEqual(ruled([row("a"), date, joined, row("b")]), ["b"])
-        XCTAssertEqual(ruled([row("a"), TimelineRow(id: "new", kind: .readMarker), row("b"), row("c")]), ["c"])
+        XCTAssertEqual(ruled([row("a"), TimelineRow(id: "new", kind: .readMarker()), row("b"), row("c")]), ["c"])
+    }
+
+    /// A day that starts at the "New" line is on that line; one further on has its own.
+    func testADayOnTheNewLine() {
+        let days = [Date(timeIntervalSince1970: 0), Date(timeIntervalSince1970: 86_400)]
+        let new = TimelineRow(id: "new", kind: .readMarker())
+        let dates = days.map { TimelineRow(id: "\($0.timeIntervalSince1970)", kind: .dateDivider($0)) }
+        func rows(_ rows: [TimelineRow]) -> [TimelineRow.Kind] {
+            IRCLine.items(for: PictureBurst.items(for: rows), room: 400) { _, _ in nil }.compactMap {
+                if case .row(let row, _) = $0 { row.kind } else { nil }
+            }
+        }
+        XCTAssertEqual(rows([row("a"), new, dates[0], row("b"), dates[1], row("c")]), [.readMarker(day: days[0]), .dateDivider(days[1])])
+        XCTAssertEqual(rows([row("a"), dates[0], row("b"), new, row("c")]), [.dateDivider(days[0]), .readMarker()])
+        XCTAssertEqual(shape([row("a"), new, dates[0], row("b", yours: true)]), ["a", "new", "b"], "yours isn't beside one before it")
     }
 
     /// With room for a reaction kept, so that the first one doesn't have to go under the words.

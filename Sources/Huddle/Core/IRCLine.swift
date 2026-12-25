@@ -86,6 +86,12 @@ struct IRCLine: Equatable, Identifiable {
         var rules = false
         for item in items {
             guard let message = item.rows[0].message else {
+                // A day that starts at the "New" line goes on that line.
+                if case .dateDivider(let day) = item.rows[0].kind, case .row(var line, _)? = result.last, case .readMarker = line.kind {
+                    line.kind = .readMarker(day: day)
+                    result[result.count - 1] = .row(line)
+                    continue
+                }
                 let isNotice = if case .notice = item.rows[0].kind { true } else { false }
                 result.append(.row(item.rows[0], isRuled: rules && isNotice))
                 rules = isNotice

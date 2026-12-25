@@ -8,7 +8,8 @@ struct TimelineRow: Identifiable, Equatable {
         case message(MessageRow)
         case notice(String)
         case dateDivider(Date)
-        case readMarker
+        /// The "New" line; in the IRC layout, with the day that starts there on it (`IRCLine.items`).
+        case readMarker(day: Date? = nil)
     }
 
     let id: String
@@ -1066,7 +1067,7 @@ final class RoomTimeline {
                     rows[place - 1].kind = .message(last)
                 }
             }
-            rows.insert(TimelineRow(id: NewLine.id, kind: .readMarker), at: place)
+            rows.insert(TimelineRow(id: NewLine.id, kind: .readMarker()), at: place)
         }
         // A date with nothing under it, every event of that day being one not shown (a call's
         // end just after midnight, say).

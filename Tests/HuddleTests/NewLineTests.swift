@@ -75,7 +75,7 @@ final class NewLineTests: XCTestCase {
 
     // MARK: What's under it
 
-    private let line = TimelineRow(id: NewLine.id, kind: .readMarker)
+    private let line = TimelineRow(id: NewLine.id, kind: .readMarker())
 
     func testCountsWhatOthersSentUnderTheLine() {
         let rows = [row("old", 1), line, row("mine", 2, isOwn: true), row("a", 3),
