@@ -1697,6 +1697,7 @@ struct TimelineView: View {
                         .lineLimit(1...8)
                         .level()
                         .focused($composerFocused)
+                        .background(MenuAnchorView(anchor: composerField.place))
                         .accessibilityHint(composerKeysHint)
                         .onSubmit { send(proxy) }
                         .onReceive(NotificationCenter.default.publisher(for: DevHooks.sendText)) { note in
@@ -2120,7 +2121,7 @@ struct TimelineView: View {
                     imageNotice = (error as? ImagePreparationError)?.message ?? "That image couldn’t be read."
                 }
             }
-            composerFocused = true
+            focusComposer()
         }
     }
 
@@ -2164,7 +2165,7 @@ struct TimelineView: View {
                     imageNotice = (error as? FilePreparationError)?.message ?? "“\(url.lastPathComponent)” couldn’t be read."
                 }
             }
-            composerFocused = true
+            focusComposer()
         }
     }
 
@@ -2174,7 +2175,7 @@ struct TimelineView: View {
         guard let target = ReplyPreview(replyingTo: message, contactName: timeline.contactName) else { return }
         if editTarget != nil { finishEdit() }
         replyTarget = target
-        composerFocused = true
+        focusComposer()
     }
 
     /// Goes to the message a reply answers and lights it up, loading older history if it isn't
@@ -2294,7 +2295,7 @@ struct TimelineView: View {
         imageNotice = nil
         dismissedQuery = nil
         editTarget = EditTarget(itemID: message.itemID, kind: kind, text: restored.text, original: original)
-        composerFocused = true
+        focusComposer(at: NSRange(location: (restored.text as NSString).length, length: 0))
     }
 
     private func saveEdit(_ edit: EditTarget) {
@@ -2408,7 +2409,8 @@ struct TimelineView: View {
 
     /// Follows the cursor in the composer: for the suggestions, and to put it back on coming back.
     private func followSelection(in editor: NSTextView) {
-        guard editor.isFieldEditor, let field = editor.delegate as? NSTextField else { return }
+        guard editor.isFieldEditor, let field = editor.delegate as? NSTextField,
+              field === composerField.field || composerField.isComposers(field) else { return }
         MessageFieldEditor.keep(editor)
         // Told apart by its text the first time it's seen, as it takes the keyboard (all of it
         // selected); by the field after that, as its text runs a moment ahead of `draft`.
@@ -2422,7 +2424,21 @@ struct TimelineView: View {
         // Not everything selected as the field took the keyboard: that's not where the cursor was.
         if range.length == 0 || range.length < (editor.string as NSString).length {
             account?.composerSelections[draftKey] = range
+        } else if let cursor = composerField.cursor, Date() < cursor.until {
+            // Once the field has finished taking it (`focusComposer`).
+            DispatchQueue.main.async {
+                guard editor.selectedRange() == range, editor.delegate === field else { return }
+                Self.placeCursor(cursor.range, in: editor)
+            }
         }
+    }
+
+    /// Gives the composer the keyboard, the cursor at `cursor`, or else where it was left. A field
+    /// that takes the keyboard selects all it holds, and the next letter typed, or emoji picked,
+    /// would take the place of the whole message.
+    private func focusComposer(at cursor: NSRange? = nil) {
+        composerField.cursor = (cursor ?? account?.composerSelections[draftKey], Date().addingTimeInterval(1))
+        composerFocused = true
     }
 
     /// Keeps what is being written here (while editing, what was set aside for it).
@@ -3364,7 +3380,7 @@ struct TimelineView: View {
         let length = (draft as NSString).length
         var range = composerEditor.flatMap { $0.string == draft ? $0.selectedRange() : nil }
             ?? composerSelection ?? account?.composerSelections[draftKey] ?? NSRange(location: length, length: 0)
-        if NSMaxRange(range) > length { range = NSRange(location: length, length: 0) }
+        if Range(range, in: draft) == nil { range = NSRange(location: length, length: 0) }
         var text = key
         if key.hasPrefix("mxc://") {
             guard let emoticon = timeline.emoticons().emoticon(forURL: key) else { return }
@@ -3375,7 +3391,7 @@ struct TimelineView: View {
             }
         }
         replaceInDraft(range, with: text)
-        composerFocused = true
+        focusComposer(at: NSRange(location: range.location + (text as NSString).length, length: 0))
     }
 
     /// Sends a sticker picked from the emoji button: as a reply, if one is being written.
@@ -3385,7 +3401,7 @@ struct TimelineView: View {
         scrollToBottom(proxy)
         Task { await timeline.sendSticker(sticker, replyTo: replyTo) }
         if timeline.focusedEvent != nil { room?.returnToLive() }
-        composerFocused = true
+        focusComposer()
     }
 
     private func replaceInDraft(_ range: NSRange, with replacement: String) {
@@ -6052,6 +6068,19 @@ private struct ComposerHost<Content: View>: View {
 @MainActor
 final class ComposerFieldRef {
     weak var field: NSTextField?
+    /// Laid out right behind the composer's field.
+    let place = MenuAnchor()
+    /// Where the cursor goes should the field, taking the keyboard before `until`, select all it
+    /// holds; nil for the end.
+    var cursor: (range: NSRange?, until: Date)?
+
+    /// Whether a field is the composer's: the one that's where it is. What it says doesn't tell.
+    /// The emoji picker's search field is as empty as a message not begun yet, and taken for the
+    /// composer's, it was given the emoji picked, which went with the picker as it closed.
+    func isComposers(_ field: NSTextField) -> Bool {
+        guard let place = place.view, let window = place.window, field.window === window else { return false }
+        return field.convert(field.bounds, to: nil).intersects(place.convert(place.bounds, to: nil))
+    }
 }
 
 /// What the composer held when an edit began.
