@@ -176,6 +176,15 @@ final class PasteInterceptor {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
     }
+
+    /// Stopped for good, the conversation closed: what it calls holds the conversation's view,
+    /// whose state holds this, and neither would ever go.
+    func letGo() {
+        stop()
+        onImages = nil
+        onFiles = nil
+        onText = nil
+    }
 }
 
 /// Reading what was dropped: files of any kind, or pictures dragged straight out of another app.
@@ -285,6 +294,15 @@ final class TypeToCompose {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         pending = []
+    }
+
+    /// Stopped for good, the conversation closed (`PasteInterceptor.letGo`).
+    func letGo() {
+        stop()
+        focus = nil
+        placeCursor = nil
+        takeAttachments = nil
+        pasteText = nil
     }
 
     /// Keys waiting for the composer to take the keyboard, oldest first.

@@ -710,9 +710,9 @@ struct TimelineView: View {
             // The room's own conversation opens here again, if it was up its history.
             if room != nil { account?.keepReadingSpot(readingSpot, for: timeline.roomID) }
             searchTask?.cancel()
-            input.stop()
-            pasteInterceptor.stop()
-            typeToCompose.stop()
+            input.letGo()
+            pasteInterceptor.letGo()
+            typeToCompose.letGo()
             AudioPlayback.shared.stop(owner: timeline)
             VideoPlayback.shared.stop(owner: timeline)
             PlayingLinkVideo.shared.stop(owner: timeline)
@@ -924,7 +924,7 @@ struct TimelineView: View {
     /// (`ConversationTableController`) rather than by scrolling SwiftUI's view after each change.
     private func tableConversation(_ proxy: ScrollViewProxy) -> some View {
         let controller = tableBox.controller
-        return ConversationTableHost(controller: controller, items: { conversationItems },
+        return ConversationTableHost(box: tableBox, controller: controller, items: { conversationItems },
                                      itemsRevision: conversationItemsRevision, width: messagesWidth ?? 0,
                                      insets: NSEdgeInsets(top: tableInsets.top + 8, left: 0,
                                                           bottom: tableInsets.bottom + 8, right: 0),
@@ -5395,6 +5395,13 @@ private final class ScrollInputTracker {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
     }
+
+    /// Stopped for good, the conversation closed: what it tells holds the conversation's view,
+    /// whose state holds this, and neither would ever go.
+    func letGo() {
+        stop()
+        onInput = nil
+    }
 }
 
 /// The edge between the IRC layout's names and messages, all the way down the conversation:
@@ -5492,7 +5499,8 @@ private final class JumpCounter {
 
 /// The AppKit table the conversation is in, handed what to show as the
 /// timeline changes.
-private struct ConversationTableHost: NSViewRepresentable {
+struct ConversationTableHost: NSViewRepresentable {
+    let box: ConversationTableBox
     let controller: ConversationTableController
     let items: () -> [ConversationItem]
     let itemsRevision: AnyHashable
@@ -5504,7 +5512,16 @@ private struct ConversationTableHost: NSViewRepresentable {
     let alignsToBottom: Bool
     let content: (ConversationItem) -> AnyView
 
-    func makeNSView(context: Context) -> NSScrollView { controller.scrollView }
+    func makeCoordinator() -> ConversationTableBox { box }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        context.coordinator.shown(controller)
+        return controller.scrollView
+    }
+
+    static func dismantleNSView(_ view: NSScrollView, coordinator: ConversationTableBox) {
+        coordinator.takenDown()
+    }
 
     func updateNSView(_ view: NSScrollView, context: Context) {
         controller.followsNewest = followsNewest

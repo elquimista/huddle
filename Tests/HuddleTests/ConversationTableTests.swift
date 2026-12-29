@@ -195,4 +195,62 @@ final class ConversationTableTests: XCTestCase {
         XCTAssertNil(try menu(atX: 380))
         controller.scrollView.removeFromSuperview()
     }
+
+    /// A conversation closed goes, table, rows and all. (Each room opened stayed in memory, 5 MB
+    /// or so, for as long as Huddle ran: what draws the rows holds the conversation's view, whose
+    /// state holds the table, which holds what draws the rows.)
+    func testAClosedConversationIsLetGo() {
+        let seen = Seen()
+        let host = NSHostingView(rootView: Conversation(isOpen: true, seen: seen))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.layoutIfNeeded()
+        turn(0.1)
+        XCTAssertNotNil(seen.controller)
+        XCTAssertGreaterThan(seen.rowsMade, 0, "rows drawn, which hold the view too")
+
+        host.rootView = Conversation(isOpen: false, seen: seen)
+        window.layoutIfNeeded()
+        turn(0.2)
+        XCTAssertTrue(seen.hadTableAsItWent, "for the place it was being read at, to be kept")
+        XCTAssertNil(seen.controller)
+        window.contentView = nil
+    }
+
+    @MainActor private final class Seen {
+        weak var controller: ConversationTableController?
+        var rowsMade = 0
+        var hadTableAsItWent = false
+    }
+
+    /// As the timeline's: its state has the table's box, and what draws the rows has the view.
+    private struct Conversation: View {
+        let isOpen: Bool
+        let seen: Seen
+        var body: some View { if isOpen { Open(seen: seen) } }
+
+        private struct Open: View {
+            let seen: Seen
+            @State private var box = ConversationTableBox()
+
+            var body: some View {
+                let controller = box.controller
+                ConversationTableHost(box: box, controller: controller,
+                                      items: { (0..<20).map { .row(TimelineRow(id: "row \($0)", kind: .notice("\($0)"))) } },
+                                      itemsRevision: 0, width: 400,
+                                      insets: NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0), nameColumnEdge: nil,
+                                      configuration: "", followsNewest: true, alignsToBottom: true) { item in
+                    seen.rowsMade += 1
+                    return AnyView(Text(item.id).frame(height: 40).onTapGesture { box.controller.scrollToEnd() })
+                }
+                .onAppear {
+                    seen.controller = controller
+                    controller.onEndChange = { _ in _ = box }
+                }
+                .onDisappear { seen.hadTableAsItWent = box.controller === seen.controller }
+            }
+        }
+    }
 }

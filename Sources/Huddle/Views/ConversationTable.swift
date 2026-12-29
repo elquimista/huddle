@@ -1441,7 +1441,33 @@ final class ConversationTableView: NSTableView {
 
 /// Holds a conversation's table, made only when first asked for: SwiftUI makes a view's state
 /// anew each time the view is made, and keeps only the first.
+///
+/// The table is let go once it's no longer shown (`ConversationTableHost`). What draws its rows,
+/// and what it tells of its changes, hold the conversation's view, whose state holds this: with
+/// the table still here, none of them would ever go, and each room opened stayed in memory whole.
 @MainActor
 final class ConversationTableBox {
-    lazy var controller = ConversationTableController()
+    private var held: ConversationTableController?
+    /// How many views show it: two for a moment, should one be made anew before the old one goes.
+    private var hosts = 0
+
+    var controller: ConversationTableController {
+        if let held { return held }
+        let made = ConversationTableController()
+        held = made
+        return made
+    }
+
+    func shown(_ controller: ConversationTableController) {
+        hosts += 1
+        held = controller
+    }
+
+    /// A turn later: the conversation, going too, still asks it where it was being read.
+    func takenDown() {
+        hosts -= 1
+        DispatchQueue.main.async { [self] in
+            if hosts == 0 { held = nil }
+        }
+    }
 }

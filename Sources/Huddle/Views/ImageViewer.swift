@@ -706,9 +706,14 @@ final class ViewerInput {
         }
     }
 
+    /// As the viewer closes. What it calls goes too: it holds the viewer's view, whose state holds
+    /// this, and neither would ever go, nor the picture shown full size.
     func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        onKey = nil
+        onZoom = nil
+        onPan = nil
     }
 
     private func keyDown(_ event: NSEvent) -> NSEvent? {
