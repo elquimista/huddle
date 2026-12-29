@@ -193,13 +193,16 @@ final class MessageTextMenu {
             let isControlClick = event.type == .leftMouseDown
                 && event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .control
             guard event.type == .rightMouseDown || isControlClick else { return event }
-            return Self.showMenu(for: event) ? nil : event
+            guard let (menu, view) = Self.menu(for: event) else { return event }
+            NSMenu.popUpContextMenu(menu, with: event, for: view)
+            return nil
         }
     }
 
-    private static func showMenu(for event: NSEvent) -> Bool {
+    /// The menu for a right-click on a message's text, and the view it's for; nil elsewhere.
+    static func menu(for event: NSEvent) -> (menu: NSMenu, view: NSView)? {
         guard let window = event.window,
-              let field = SelectableText.field(in: window, at: event.locationInWindow) else { return false }
+              let field = SelectableText.field(in: window, at: event.locationInWindow) else { return nil }
         // What's under the pointer, read before SwiftUI is asked for its menu, which can change it.
         var first = linkItems(in: field, at: event)
         if let editor = field.currentEditor() as? NSTextView, editor.selectedRange().length > 0 {
@@ -208,7 +211,7 @@ final class MessageTextMenu {
         // The menu SwiftUI has for this place: the message's (`.contextMenu` round its row).
         var view = field.superview
         while let current = view {
-            if String(describing: type(of: current)).hasPrefix("NSHostingView"), let found = current.menu(for: event) {
+            if holdsSwiftUI(current), let found = current.menu(for: event) {
                 // A menu of this one's own, SwiftUI's items moved into it whole: SwiftUI fills the
                 // menu it gives again as it opens, which would leave out what's added here.
                 let menu = NSMenu()
@@ -219,10 +222,20 @@ final class MessageTextMenu {
                     found.removeItem(item)
                     menu.addItem(item)
                 }
-                NSMenu.popUpContextMenu(menu, with: event, for: current)
-                return true
+                return (menu, current)
             }
             view = current.superview
+        }
+        return nil
+    }
+
+    /// Whether a view is SwiftUI's (an NSHostingView, of whatever it shows), or one made from it,
+    /// as a row of the conversation is (`ConversationHostView`).
+    private static func holdsSwiftUI(_ view: NSView) -> Bool {
+        var kind: AnyClass? = type(of: view)
+        while let current = kind {
+            if String(describing: current).hasPrefix("NSHostingView") { return true }
+            kind = current.superclass()
         }
         return false
     }

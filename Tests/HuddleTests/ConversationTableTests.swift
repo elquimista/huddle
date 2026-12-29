@@ -159,4 +159,40 @@ final class ConversationTableTests: XCTestCase {
         XCTAssertTrue(controller.isFullyVisible("row 29"), "where it belongs, for the pointer")
         controller.scrollView.removeFromSuperview()
     }
+
+    /// A right-click on a message's text opens the message's menu, as one beside it does. (It
+    /// opened the text's own, and selected a word: the table's rows weren't known for SwiftUI's.)
+    func testARightClickOnTextOpensTheMessagesMenu() throws {
+        let controller = ConversationTableController()
+        controller.estimate = { _, _ in 40 }
+        controller.update(items: [.row(TimelineRow(id: "row", kind: .notice("")))], width: 400,
+                          insets: NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0),
+                          configuration: "", environment: EnvironmentValues()) { _ in
+            AnyView(Text(verbatim: "Words that can be selected").textSelection(.enabled)
+                .frame(width: 400, height: 40, alignment: .leading)
+                .contentShape(Rectangle())
+                .contextMenu { Button("Reply") {}; Button("Copy Text") {} })
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        controller.scrollView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        window.contentView?.addSubview(controller.scrollView)
+        window.layoutIfNeeded()
+        turn(0.1)
+
+        func menu(atX x: CGFloat) throws -> [String]? {
+            // The one row stands at the foot of the conversation.
+            let event = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .rightMouseDown, location: NSPoint(x: x, y: 20), modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            XCTAssertIdentical(event.window, window)
+            return MessageTextMenu.menu(for: event)?.menu.items.map(\.title)
+        }
+        XCTAssertNotNil(SelectableText.field(in: window, at: NSPoint(x: 40, y: 20)), "text under the pointer")
+        XCTAssertEqual(try menu(atX: 40), ["Reply", "Copy Text"])
+        // Beside the text, SwiftUI opens the same menu by itself.
+        XCTAssertNil(try menu(atX: 380))
+        controller.scrollView.removeFromSuperview()
+    }
 }
