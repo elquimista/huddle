@@ -184,10 +184,13 @@ struct MainView: View {
                         .accessibilityHidden(true)
                 }
             }
-            // The open room's buttons: one set, following the room (`RoomToolbar`).
+            // The open room's picture and buttons: one set, following the room.
             .toolbar {
                 if sidebarState == .hidden {
                     SidebarToolbar(account: account, sidebar: sidebar, isInDetail: true)
+                }
+                if account.browsingSpaceID == nil, let roomID = account.selectedRoomID {
+                    RoomTitlePicture(account: account, roomID: roomID, isSidebarHidden: sidebarState != .shown)
                 }
                 if let roomID = account.roomShowingConversation {
                     RoomToolbar(account: account, roomID: roomID)

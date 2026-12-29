@@ -124,9 +124,8 @@ struct RoomView: View {
             focused = nil
             account.roomWasLeft(roomID)
         }
-        // The window's, while it's shown. Its subtitle: in a direct chat, whether the
-        // other person is around; in a room, its topic.
-        .shownTitle(title, subtitle: subtitle)
+        // The window's, while it's shown.
+        .shownTitle(title, subtitle: summary.map(account.titleDetail) ?? "")
     }
 
     /// The panel's place at the room's trailing edge. Closed, it is no width at all, and the
@@ -229,24 +228,6 @@ struct RoomView: View {
             },
             onEnd: { dragStartWidth = nil },
             onReset: { preferredPanelWidth = 0 })
-    }
-
-    /// Whether the room is encrypted isn't said here: the lock at the start of the message
-    /// field says so where it matters, as what's typed is sent, and Room Info says more.
-    private var subtitle: String {
-        [presenceLine, topicLine].filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-
-    /// A room's topic, as Slack and Element show it under a room's name: what it's for, where
-    /// it can be seen. A direct chat has the person's whereabouts there instead.
-    private var topicLine: String {
-        guard summary?.directUserID == nil else { return "" }
-        return summary?.topic ?? ""
-    }
-
-    private var presenceLine: String {
-        guard let user = summary?.directUserID else { return "" }
-        return account.presence.info(for: user)?.description ?? ""
     }
 
     private var title: String {
@@ -410,6 +391,67 @@ struct RoomToolbar: ToolbarContent {
     }
 }
 
+/// The open room's picture before its name, the window's title: one, following the room, as its
+/// buttons are (`RoomToolbar`), and there for an invitation too.
+struct RoomTitlePicture: ToolbarContent {
+    let account: AccountSession
+    let roomID: String
+    let isSidebarHidden: Bool
+
+    var body: some ToolbarContent {
+        if #available(macOS 26.0, *) {
+            // A picture, not a button: none of the glass those stand on there.
+            item.sharedBackgroundVisibility(.hidden)
+        } else {
+            item
+        }
+    }
+
+    private var item: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            RoomTitleAvatar(account: account, roomID: roomID, isSidebarHidden: isSidebarHidden)
+        }
+    }
+}
+
+/// The room's picture as its row in the list has it: in a direct chat the other person's, with
+/// whether they're around.
+private struct RoomTitleAvatar: View {
+    let account: AccountSession
+    let roomID: String
+    /// With the sidebar hidden, the title comes straight after the accounts' pictures: a line
+    /// between, or the room's reads as one more of them.
+    let isSidebarHidden: Bool
+    @Environment(\.displayScale) private var displayScale
+
+    private static let size: CGFloat = 28
+
+    var body: some View {
+        if let room = account.summary(of: roomID) {
+            let presence = room.directUserID.flatMap { account.presence.info(for: $0) }
+            // A title with no line under it is drawn half a point above the bar's middle.
+            let isLoneTitle = account.titleDetail(of: room).isEmpty
+            HStack(spacing: 14) {
+                if isSidebarHidden {
+                    Rectangle()
+                        .fill(.separator)
+                        .frame(width: 1, height: 20)
+                }
+                AvatarView(media: account.media, url: room.avatarURL, name: room.name, seed: room.avatarSeed,
+                           size: Self.size, loadedSize: 36)    // the room list's, there at once
+                    .overlay { AvatarRing(lineWidth: 1.5) }
+                    .presenceDot(presence, avatarSize: Self.size)
+                    .help(presence?.description ?? "")
+                    .offset(y: isLoneTitle && displayScale >= 2 ? -0.5 : 0)
+                    // Another room's from its first frame, not this one's changing into it.
+                    .id(roomID)
+            }
+            // The title says whose it is, and the line under it whether they're around.
+            .accessibilityHidden(true)
+        }
+    }
+}
+
 /// A voice call: in a direct chat it rings the other person; in a room it starts one, or joins
 /// the one going on.
 private struct RoomCallButton: View {
@@ -516,6 +558,15 @@ private struct RoomPanelButton: View {
 }
 
 extension AccountSession {
+    /// The line under a room's name in the title bar: its topic, as Slack and Element show it
+    /// there (what it's for, where it can be seen); in a direct chat, whether the other person is
+    /// around. Whether the room is encrypted isn't said here: the lock at the start of the message
+    /// field says so where it matters, as what's typed is sent, and Room Info says more.
+    func titleDetail(of room: RoomSummary) -> String {
+        guard let user = room.directUserID else { return room.topic ?? "" }
+        return presence.info(for: user)?.description ?? ""
+    }
+
     /// The open room, if its conversation is showing, with its buttons in the toolbar
     /// (`RoomToolbar`): not while a space is browsed, nor for an invitation or a room Huddle
     /// can't show, as `RoomView` has them.

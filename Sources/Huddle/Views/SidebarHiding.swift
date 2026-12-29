@@ -6,7 +6,7 @@ import SwiftUI
 /// While the sidebar is hidden, the toolbar still gives what's above it no more room than its
 /// minimum width, however wide the window, and puts the rest in its » menu, where New Message
 /// stayed even with the sidebar shown again. So they're the conversation's then (`MainView`),
-/// before the room's name, which is where they stand anyway: the one becomes the
+/// before the room's picture and name, which is where they stand anyway: the one becomes the
 /// other unseen, once the sidebar has gone.
 struct SidebarToolbar: ToolbarContent {
     let account: AccountSession

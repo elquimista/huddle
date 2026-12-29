@@ -870,17 +870,12 @@ private struct RoomRow: View {
 
     private static let compactIcon: CGFloat = 18
 
-    /// A ring at the picture's edge, inside it, on every row: the open room's picture keeps its
-    /// outline on the selection, where a room's colour near the accent's own (Element's blue)
-    /// melted into the row the list draws in it; and on every row alike, so it isn't the open
-    /// one alone that changes. A shade of the text's colour; white on the accent colour, as the
-    /// row's text turns. The presence dot's cutout cuts it too.
+    /// A ring on every row: the open room's picture keeps its outline on the selection, where a
+    /// room's colour near the accent's own (Element's blue) melted into the row the list draws in
+    /// it; and on every row alike, so it isn't the open one alone that changes. White on the
+    /// accent colour, as the row's text turns.
     private func avatarRing(lineWidth: CGFloat) -> some View {
-        Circle()
-            .strokeBorder(prominence == .increased ? AnyShapeStyle(Color.white)
-                                                   : AnyShapeStyle(Color.primary.opacity(0.25)),
-                          lineWidth: lineWidth)
-            .accessibilityHidden(true)
+        AvatarRing(lineWidth: lineWidth, isOnAccent: prominence == .increased)
     }
 
     /// A reminder come due in the room: the title bar's alarm clock, in its dot's orange. Its
