@@ -123,6 +123,7 @@ struct MainView: View {
     @Environment(AccountStore.self) private var store
     @Bindable var account: AccountSession
     @State private var sidebar = SidebarWidth()
+    @State private var sidebarState = SidebarState.shown
     /// The accounts shown since launch. Each one's columns stay drawn, out of sight, while
     /// another is shown, so that going back to it shows them as they were, at once, rather than
     /// building its room list and conversation anew, which took a third of a second.
@@ -153,23 +154,10 @@ struct MainView: View {
             // Measured inside the column-width modifier: outside it, the split view no longer
             // sees the width and opens the sidebar far narrower than its minimum.
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sidebar.width = $0 }
-            .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 460)
+            .navigationSplitViewColumnWidth(min: SidebarWidth.narrowest, ideal: 340, max: 460)
             .toolbar {
-                ToolbarItem(placement: .automatic) {
-                    AccountBar(sidebar: sidebar)
-                }
-                if !account.reminders.isEmpty {
-                    ToolbarItem(placement: .primaryAction) {
-                        RemindersButton(account: account)
-                    }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        account.sheet = .newMessage
-                    } label: {
-                        Label("New Message", systemImage: "square.and.pencil")
-                    }
-                    .help("New message (⌘N)")
+                if sidebarState != .hidden {
+                    SidebarToolbar(account: account, sidebar: sidebar)
                 }
             }
         } detail: {
@@ -198,6 +186,9 @@ struct MainView: View {
             }
             // The open room's buttons: one set, following the room (`RoomToolbar`).
             .toolbar {
+                if sidebarState == .hidden {
+                    SidebarToolbar(account: account, sidebar: sidebar, isInDetail: true)
+                }
                 if let roomID = account.roomShowingConversation {
                     RoomToolbar(account: account, roomID: roomID)
                 }
@@ -233,6 +224,7 @@ struct MainView: View {
             Text("You’ll stop getting its messages, and may need an invitation to come back.")
         }
         .detailTitlebarSeparatorHidden()
+        .sidebarState($sidebarState)
     }
 }
 

@@ -33,20 +33,10 @@ private struct TitlebarSeparatorRemover: NSViewRepresentable {
         func apply() {
             guard let window, let root = window.contentView else { return }
             if window.titlebarSeparatorStyle != .none { window.titlebarSeparatorStyle = .none }
-            if let detail = Self.splitViewController(in: root)?.splitViewItems.last,
+            if let detail = NSSplitViewController.first(in: root)?.splitViewItems.last,
                detail.titlebarSeparatorStyle != .none {
                 detail.titlebarSeparatorStyle = .none
             }
-        }
-
-        private static func splitViewController(in view: NSView) -> NSSplitViewController? {
-            if let split = view as? NSSplitView, let controller = split.delegate as? NSSplitViewController {
-                return controller
-            }
-            for subview in view.subviews {
-                if let found = splitViewController(in: subview) { return found }
-            }
-            return nil
         }
     }
 }

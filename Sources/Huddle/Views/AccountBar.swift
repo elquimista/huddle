@@ -24,7 +24,7 @@ struct AccountBar: View {
         let chip = store.selected.map { AccountButton.nameRoom(for: $0) } ?? 0
         // And the Reminders button, while the open account has reminders.
         let reminders = store.selected?.reminders.isEmpty == false ? RemindersButton.width : 0
-        let fits = max(1, Int((max(sidebar.width, 280) - Self.reserved - reminders - chip) / Self.slot))
+        let fits = max(1, Int((max(sidebar.width, SidebarWidth.narrowest) - Self.reserved - reminders - chip) / Self.slot))
         guard all.count > fits else { return (all, []) }
         // One slot goes to the "+N" button.
         var shown = Array(all.prefix(max(0, fits - 1)))
@@ -107,7 +107,9 @@ final class SidebarWidth {
     /// Starts at the narrowest the sidebar can be. The toolbar drops an item that is too wide
     /// for it when first laid out, and doesn't bring it back once it shrinks; it does let an
     /// item grow.
-    var width: CGFloat = 280
+    var width: CGFloat = narrowest
+
+    static let narrowest: CGFloat = 280
 }
 
 private struct MoreAccountsButton: View {
