@@ -15,7 +15,7 @@ struct AudioDevicePicker<Label: View>: View {
         let options = AudioDevices.options(chosen: chosen,
                                            connected: kind == .microphone ? devices.inputs : devices.outputs)
         let system = kind == .microphone ? devices.systemInput : devices.systemOutput
-        Picker(selection: Binding(get: { chosen?.uid ?? "" }, set: { tag in
+        GroupedPicker(selection: Binding(get: { chosen?.uid ?? "" }, set: { tag in
             let device = options.first { $0.tag == tag }?.device
             if kind == .microphone { devices.microphone = device } else { devices.speaker = device }
         })) {

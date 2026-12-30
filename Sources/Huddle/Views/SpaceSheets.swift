@@ -92,8 +92,7 @@ private struct SheetForm<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View { WithPerceptionTracking {
-        Form { content }
-            .compatFormStyleGrouped()
+        GroupedForm { content }
             .compatScrollDisabled(true)
             .compatScrollContentBackgroundHidden()
             .fixedSize(horizontal: false, vertical: true)
@@ -133,15 +132,16 @@ struct NewSpaceSheet: View {
             SheetTitle(title: "New Space",
                        detail: "A space gathers rooms in one place, so the people in it can find them and join.")
             SheetForm {
-                Section {
-                    TextField("Name", text: $name, prompt: Text("Required"))
-                        .focused($nameIsFocused)
-                    TextField("Topic", text: $topic, prompt: Text("Optional"))
+                GroupedSection {
+                    GroupedTextField("Name", text: $name, prompt: "Required", isFocused: $nameIsFocused)
+                    GroupedTextField("Topic", text: $topic, prompt: "Optional")
                 }
-                Section {
-                    Picker("Who can join", selection: $isPublic) {
+                GroupedSection {
+                    GroupedPicker(selection: $isPublic, stacked: true) {
                         Text("Only people invited").tag(false)
                         Text("Anyone").tag(true)
+                    } label: {
+                        Text("Who can join")
                     }
                     .pickerStyle(.radioGroup)
                 } footer: {
@@ -222,34 +222,37 @@ struct NewRoomSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             SheetTitle(title: "New Room")
             SheetForm {
-                Section {
-                    TextField("Name", text: $name, prompt: Text("Required"))
-                        .focused($nameIsFocused)
-                    TextField("Topic", text: $topic, prompt: Text("Optional"))
+                GroupedSection {
+                    GroupedTextField("Name", text: $name, prompt: "Required", isFocused: $nameIsFocused)
+                    GroupedTextField("Topic", text: $topic, prompt: "Optional")
                     if !spaces.isEmpty {
-                        Picker("Space", selection: $spaceID) {
+                        GroupedPicker(selection: $spaceID) {
                             Text("None").tag(String?.none)
                             Divider()
                             ForEach(spaces, id: \.id) { space in WithPerceptionTracking {
                                 Text(space.name).tag(Optional(space.id))
                             } }
+                        } label: {
+                            Text("Space")
                         }
                     }
                 }
-                Section {
-                    Picker("Who can join", selection: $access) {
+                GroupedSection {
+                    GroupedPicker(selection: $access, stacked: true) {
                         if let spaceID {
                             Text("Members of \(account.spaceName(spaceID))").tag(AccountSession.RoomAccess.spaceMembers(spaceID))
                         }
                         Text("Only people invited").tag(AccountSession.RoomAccess.invited)
                         Text("Anyone").tag(AccountSession.RoomAccess.anyone)
+                    } label: {
+                        Text("Who can join")
                     }
                     .pickerStyle(.radioGroup)
                 } footer: {
                     Text(accessNote)
                         .sheetFootnote()
                 }
-                Section {
+                GroupedSection {
                     Toggle("End-to-end encryption", isOn: $isEncrypted)
                 } footer: {
                     Text(isEncrypted ? "Only the people in the room can read its messages. This can’t be turned off later."

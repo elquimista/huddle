@@ -64,7 +64,7 @@ struct GoToRoomPanel: View {
             .frame(width: 480)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.separator) }
-            .shadow(color: .black.opacity(0.25), radius: 24, y: 10)
+            .compatPanelShadow(cornerRadius: 12, opacity: 0.25, radius: 24, y: 10)
             .padding(.top, 72)
         }
         .onAppear { DispatchQueue.main.async { isFocused = true } }

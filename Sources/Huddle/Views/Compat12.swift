@@ -67,6 +67,18 @@ struct UnevenRoundedShape: Shape {
     }
 }
 
+/// All round a panel, not under it.
+private struct OutsideOfPanel: Shape {
+    let cornerRadius: CGFloat
+    let reach: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path(rect.insetBy(dx: -reach, dy: -reach))
+        path.addPath(Path(roundedRect: rect, cornerRadius: cornerRadius, style: .continuous))
+        return path
+    }
+}
+
 // MARK: - Geometry change shim (macOS 12 compat for onGeometryChange)
 
 private struct CompatGeometryReader<T: Equatable>: View {
@@ -112,6 +124,36 @@ extension View {
 // MARK: - Small SwiftUI modifier shims (macOS 12 compat)
 
 extension View {
+    /// A calendar at its own size: on macOS 12 it takes all the width it's offered, and draws its
+    /// days at the left of it.
+    @ViewBuilder
+    func compatCalendarSize() -> some View {
+        if #available(macOS 13.0, *) {
+            self
+        } else {
+            fixedSize()
+        }
+    }
+
+    /// The shadow of a panel with a see-through background. On macOS 12 what such a panel holds
+    /// casts it, not the panel (a selected row, on the rows under it), so there it's drawn round it.
+    @ViewBuilder
+    func compatPanelShadow(cornerRadius: CGFloat, opacity: Double, radius: CGFloat, y: CGFloat) -> some View {
+        if #available(macOS 13.0, *) {
+            shadow(color: .black.opacity(opacity), radius: radius, y: y)
+        } else {
+            background {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(.black)
+                    .shadow(color: .black.opacity(opacity), radius: radius, y: y)
+                    .mask {
+                        OutsideOfPanel(cornerRadius: cornerRadius, reach: radius * 2 + abs(y))
+                            .fill(style: FillStyle(eoFill: true))
+                    }
+            }
+        }
+    }
+
     @ViewBuilder
     func compatAccessibilityActions<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         if #available(macOS 13.0, *) {
@@ -129,15 +171,6 @@ extension View {
             keyboardShortcut(shortcut)
         } else {
             self
-        }
-    }
-
-    @ViewBuilder
-    func compatFormStyleGrouped() -> some View {
-        if #available(macOS 13.0, *) {
-            formStyle(.grouped)
-        } else {
-            self.padding(.vertical, 6)
         }
     }
 
@@ -201,15 +234,6 @@ extension View {
             transition(.push(from: .bottom))
         } else {
             transition(.opacity)
-        }
-    }
-
-    @ViewBuilder
-    func compatMenuStyleButton() -> some View {
-        if #available(macOS 13.0, *) {
-            menuStyle(.button)
-        } else {
-            menuStyle(.borderedButton)
         }
     }
 

@@ -56,6 +56,7 @@ struct ScheduleSheet: View {
             DatePicker("Day", selection: $due, in: Date()..., displayedComponents: .date)
                 .datePickerStyle(.graphical)
                 .labelsHidden()
+                .compatCalendarSize()
                 .frame(maxWidth: .infinity)
             HStack {
                 Text("Time")

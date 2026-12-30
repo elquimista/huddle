@@ -146,14 +146,15 @@ extension View {
 }
 
 extension View {
-    /// At most this wide, and no wider than the content needs.
+    /// At most this wide, and no wider than the content needs. Macs with macOS 12 have no way to
+    /// say so of any view (a frame with a maximum width takes the whole of it, which put your
+    /// own bubbles in the middle), so there it does nothing, and what's capped sees to it: a
+    /// bubble by the room left beside it, a quote by its text's width.
     @ViewBuilder func widthCap(_ maxWidth: CGFloat) -> some View {
         if #available(macOS 13.0, *) {
             WidthCap(maxWidth: maxWidth) { self }
         } else {
             self
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: maxWidth, alignment: .leading)
         }
     }
 }

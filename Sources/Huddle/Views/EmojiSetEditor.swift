@@ -224,16 +224,12 @@ struct EmojiSetEditor: View {
                 model.add(paths.split(separator: ",").map { URL(fileURLWithPath: String($0)) })
             }
         }
-        .alert("Rename \(renaming?.code ?? "")", isPresented: Binding(get: { renaming != nil },
-                                                                     set: { if !$0 { renaming = nil } })) {
-            TextField("Name", text: $newName)
-            Button("Rename") {
-                if let renaming, !model.rename(renaming.shortcode, to: newName) { renameFailed = true }
-                renaming = nil
-            }
-            Button("Cancel", role: .cancel) { renaming = nil }
-        } message: {
-            Text("It’s typed between colons in a message.")
+        .textPrompt("Rename \(renaming?.code ?? "")",
+                    isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
+                    text: $newName, placeholder: "Name", message: "It’s typed between colons in a message.",
+                    action: "Rename") {
+            if let renaming, !model.rename(renaming.shortcode, to: newName) { renameFailed = true }
+            renaming = nil
         }
         .alert("Couldn’t Rename It", isPresented: $renameFailed) {
             Button("OK") {}
@@ -604,16 +600,10 @@ struct RoomEmojiSetsSheet: View {
                            detail: "In \(roomName), for everyone in it.",
                            newName: existing == nil ? newName.trimmingCharacters(in: .whitespaces) : nil)
         } }
-        .alert("New Set", isPresented: $asksForName) {
-            TextField("Name", text: $newName)
-            Button("Create") {
-                let key = account.newEmojiSetKey(named: newName, in: roomID)
-                editing = .room(roomID: roomID, stateKey: key)
-            }
-            .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("A name for the set, shown above its pictures.")
+        .textPrompt("New Set", isPresented: $asksForName, text: $newName, placeholder: "Name",
+                    message: "A name for the set, shown above its pictures.", action: "Create", needsText: true) {
+            let key = account.newEmojiSetKey(named: newName, in: roomID)
+            editing = .room(roomID: roomID, stateKey: key)
         }
     } }
 

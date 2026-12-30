@@ -36,6 +36,8 @@ struct ReplyQuoteView: View {
     @State private var isHovering = false
     @Environment(\.nameColorRoom) private var room
 
+    private static let widest: CGFloat = 460
+
     var body: some View { WithPerceptionTracking {
         Button(action: action) {
             HStack(spacing: 8) {
@@ -69,10 +71,37 @@ struct ReplyQuoteView: View {
         .onHoverInFrontWindow { isHovering = $0 }
         .help(reply.state == .ready ? "Go to this message" : "")
         // No wider than it needs: in a bubble, a short quote keeps the bubble short.
-        .widthCap(460)
+        .widthCap(Self.widest)
+        .modifier(LongQuoteWidth(reply: reply, widest: Self.widest))
         .accessibilityLabel(reply.state == .ready ? "In reply to \(reply.senderName): \(reply.text)" : reply.placeholder)
         .accessibilityHint(reply.state == .ready ? "Goes to that message" : "")
     } }
+}
+
+/// A quote's width on macOS 12, where `widthCap` does nothing: one whose text is wider than a
+/// quote gets is given that much, and takes all of it anyway; a shorter one is left as wide as it is.
+private struct LongQuoteWidth: ViewModifier {
+    let reply: ReplyPreview
+    let widest: CGFloat
+
+    func body(content: Content) -> some View {
+        if #available(macOS 13.0, *) {
+            content
+        } else if isLong {
+            content.frame(maxWidth: widest, alignment: .leading)
+        } else {
+            content
+        }
+    }
+
+    private var isLong: Bool {
+        guard reply.state == .ready else { return false }
+        // No need to measure all of a long message.
+        let text = String(reply.text.prefix(200)) as NSString
+        let width = text.size(withAttributes: [.font: NSFont.preferredFont(forTextStyle: .callout)]).width
+        // The bar and its gap, the room after the text, and a picture's or file's symbol.
+        return width + 11 + 10 + (reply.icon == nil ? 0 : 18) > widest
+    }
 }
 
 /// Above the composer while writing a reply: who and what is being answered, and a way out.

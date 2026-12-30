@@ -105,6 +105,8 @@ final class MessageFormatterTests: XCTestCase {
         XCTAssertEqual(table.headerRows, [0])
         XCTAssertEqual(table.rows.map { $0.map { String($0.characters) } },
                        [["Name", "Points"], ["Bob", "3"], ["\u{202F}@me\u{202F}", ""]])
+        // What macOS 12, with no grid, gives each column its width by.
+        XCTAssertEqual(table.widestCells.map { String($0.characters) }, ["Name", "Points"])
         let plain = MessageFormatter.plainText(text: "", formatted: FormattedBody(format: .html, body: html))
         XCTAssertEqual(plain, "Scores Name | Points Bob | 3 @x done")
     }

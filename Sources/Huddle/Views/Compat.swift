@@ -405,7 +405,7 @@ extension EnvironmentValues {
     }
 }
 
-/// SF Symbols that came with macOS 14, and what stands in for each on macOS 13, which draws
+/// SF Symbols that came with a later macOS, and what stands in for each before it, which draws
 /// nothing for a name it doesn't know (and a toolbar button with nothing in it doesn't show).
 enum Symbols {
     /// Threads: their list's button and empty state, a message's Reply in Thread, its replies.
@@ -419,6 +419,18 @@ enum Symbols {
     /// Room unavailable empty state (`questionmark.bubble` came with macOS 13).
     static var roomUnavailable: String {
         if #available(macOS 13, *) { "questionmark.bubble" } else { "questionmark.circle" }
+    }
+    /// The recovery key (`key.horizontal` came with macOS 13).
+    static var recoveryKey: String {
+        if #available(macOS 13, *) { "key.horizontal" } else { "key" }
+    }
+    /// This Mac isn't verified (`lock.trianglebadge.exclamationmark` came with macOS 13).
+    static var unverified: String {
+        if #available(macOS 13, *) { "lock.trianglebadge.exclamationmark" } else { "exclamationmark.shield" }
+    }
+    /// Verifying someone (`person.badge.shield.checkmark` came with macOS 13).
+    static var verifyPerson: String {
+        if #available(macOS 13, *) { "person.badge.shield.checkmark" } else { "person.crop.circle.badge.checkmark" }
     }
 }
 

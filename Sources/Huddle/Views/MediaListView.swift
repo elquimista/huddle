@@ -272,9 +272,13 @@ private struct MediaKindList: View {
                                 .padding(.bottom, 2)
                             } else {
                                 ForEach(month.items) { item in WithPerceptionTracking {
-                                    MediaListRow(item: item, media: account.media, owner: timeline)
-                                        .contextMenu { WithPerceptionTracking { menu(for: item) } }
-                                    Divider().padding(.leading, 12)
+                                    // In a stack of its own: in the lazy one, on macOS 12, a
+                                    // line inside `WithPerceptionTracking` is an upright one.
+                                    VStack(spacing: 0) {
+                                        MediaListRow(item: item, media: account.media, owner: timeline)
+                                            .contextMenu { WithPerceptionTracking { menu(for: item) } }
+                                        Divider().padding(.leading, 12)
+                                    }
                                 } }
                             }
                         } header: {

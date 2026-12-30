@@ -60,11 +60,11 @@ struct RoomListView: View {
                     // A request that came in while something else was open.
                     Banner(icon: "checkmark.shield", text: request, action: "Review") { account.sheet = .verify }
                 } else if account.verification == .unverified {
-                    Banner(icon: "lock.trianglebadge.exclamationmark",
+                    Banner(icon: Symbols.unverified,
                            text: "This Mac isn’t verified",
                            action: "Verify") { account.sheet = .verify }
                 } else if account.suggestsRecoveryKey, !account.recoveryNudgeDismissed {
-                    Banner(icon: "key.horizontal",
+                    Banner(icon: Symbols.recoveryKey,
                            text: "No recovery key yet",
                            action: "Set Up",
                            dismiss: { account.recoveryNudgeDismissed = true }) { account.sheet = .recoveryKey }
@@ -88,22 +88,17 @@ struct RoomListView: View {
     /// Naming, renaming and deleting sections, and what went wrong changing anything.
     private func dialogs(on content: some View) -> some View {
         content
-            .alert("New Section", isPresented: Binding(get: { newSection != nil }, set: { if !$0 { newSection = nil } })) { WithPerceptionTracking {
-                TextField("Name", text: $sectionName)
-                Button("Create") { createSection() }
-                    .disabled(sectionName.trimmingCharacters(in: .whitespaces).isEmpty)
-                Button("Cancel", role: .cancel) {}
-            } } message: {
-                Text(newSection?.roomID == nil ? "Name the section. Put rooms in it from their Move To menu, or drag them there."
-                     : "Name the section. The room goes in it.")
+            .textPrompt("New Section", isPresented: Binding(get: { newSection != nil }, set: { if !$0 { newSection = nil } }),
+                        text: $sectionName, placeholder: "Name",
+                        message: newSection?.roomID == nil ? "Name the section. Put rooms in it from their Move To menu, or drag them there."
+                            : "Name the section. The room goes in it.",
+                        action: "Create", needsText: true) { createSection() }
+            .textPrompt("Rename Section", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
+                        text: $sectionName, placeholder: "Name", action: "Rename", needsText: true) {
+                guard let section = renaming else { return }
+                let name = sectionName
+                run { try await account.renameSection(section.id, to: name) }
             }
-            .alert("Rename Section", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
-                   presenting: renaming) { section in WithPerceptionTracking {
-                TextField("Name", text: $sectionName)
-                Button("Rename") { run { try await account.renameSection(section.id, to: sectionName) } }
-                    .disabled(sectionName.trimmingCharacters(in: .whitespaces).isEmpty)
-                Button("Cancel", role: .cancel) {}
-            } }
             .confirmationDialog("Delete the “\(deleting?.title ?? "")” section?",
                                 isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                                 presenting: deleting) { section in WithPerceptionTracking {
@@ -1092,37 +1087,73 @@ private struct RoomListFilters: View {
             FilterChip(title: "Mentions", accessibilityLabel: "Show only rooms mentioning you", isOn: isOn(.mentions))
                 .help(filter == .mentions ? "Show all rooms" : "Show only rooms where you’re mentioned")
             Spacer(minLength: 0)
-            Menu {
-                Picker("Sort Rooms By", selection: $sort) {
-                    ForEach(RoomListSort.allCases) { order in
-                        Text(order.title).tag(order)
-                    }
-                }
-                .pickerStyle(.inline)
-                Divider()
-                SectionSwitches(account: account)
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.up.arrow.down")
-                        .font(.system(size: 11, weight: .medium))
-                    Text(sort.title)
-                }
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .contentShape(Rectangle())
-            }
-            // A button's menu, plain: its label as drawn, the arrows and all, as a borderless
-            // menu's isn't (that keeps only the title).
-            .compatMenuStyleButton()
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Sort rooms, and show or hide sections")
-            .accessibilityLabel("Room list options")
-            .accessibilityValue("Sorted by \(sort.title.lowercased())")
+            options
+                .fixedSize()
+                .help("Sort rooms, and show or hide sections")
+                .accessibilityLabel("Room list options")
+                .accessibilityValue("Sorted by \(sort.title.lowercased())")
         }
         .padding(.top, 2)
         .compatListRowSeparatorHidden()
+    }
+
+    @ViewBuilder private var options: some View {
+        if #available(macOS 13.0, *) {
+            // A button's menu, plain: its label as drawn, the arrows and all, as a borderless
+            // menu's isn't (that keeps only the title).
+            optionsMenu
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+        } else {
+            // A button's menu can't be plain on macOS 12, but a grey box, wide enough to cut the
+            // chips' titles short. So the label is drawn by itself, with a menu over it that has
+            // only a blank picture for one. (Making the menu see-through would send clicks past it.)
+            optionsLabel
+                .accessibilityHidden(true)
+                .overlay {
+                    Menu {
+                        optionsItems
+                    } label: {
+                        Image(nsImage: Self.blank)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .accessibilityLabel(sort.title)
+                }
+        }
+    }
+
+    private static let blank = NSImage(size: NSSize(width: 40, height: 16))
+
+    private var optionsMenu: some View {
+        Menu {
+            optionsItems
+        } label: {
+            optionsLabel
+        }
+    }
+
+    @ViewBuilder private var optionsItems: some View {
+        Picker("Sort Rooms By", selection: $sort) {
+            ForEach(RoomListSort.allCases) { order in
+                Text(order.title).tag(order)
+            }
+        }
+        .pickerStyle(.inline)
+        Divider()
+        SectionSwitches(account: account)
+    }
+
+    private var optionsLabel: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "arrow.up.arrow.down")
+                .font(.system(size: 11, weight: .medium))
+            Text(sort.title)
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .contentShape(Rectangle())
     }
 
     /// A chip's state: on while it's the filter; turned on, it's the filter, another one going off.

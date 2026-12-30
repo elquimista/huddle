@@ -303,8 +303,7 @@ private struct SettingsForm<Content: View>: View {
     @Environment(\.settingsFormHeight) private var reportHeight
 
     var body: some View { WithPerceptionTracking {
-        Form { content }
-            .compatFormStyleGrouped()
+        GroupedForm { content }
             .frame(width: Self.width)
             .fixedSize(horizontal: false, vertical: true)
             .compatOnGeometryChange(for: CGFloat.self, of: \.size.height) { reportHeight($0) }
@@ -363,14 +362,14 @@ private struct NotificationSettingsTab: View {
 
     var body: some View { WithPerceptionTracking {
         SettingsForm {
-            Section {
+            GroupedSection {
                 Toggle(isOn: $notificationsEnabled) {
                     Text("Show notifications")
                     Text("New messages, mentions and invitations.")
                 }
                 // Huddle's own sounds, then macOS's tones, as Messages offers them; each heard as
                 // it's chosen, through the device alerts play through.
-                Picker(selection: Binding(get: { AlertSound.chosen.id }, set: { soundChoice = $0 })) {
+                GroupedPicker(selection: Binding(get: { AlertSound.chosen.id }, set: { soundChoice = $0 })) {
                     Text(AlertSound.none.title).tag(AlertSound.none.id)
                     Section("Huddle") {
                         ForEach(AlertSound.huddle) { Text($0.title).tag($0.id) }
@@ -432,7 +431,7 @@ private struct AppearanceSettingsTab: View {
 
     var body: some View { WithPerceptionTracking {
         SettingsForm {
-            Section {
+            GroupedSection {
                 SettingRow(title: "Appearance", detail: appearance.summary) {
                     Picker("Appearance", selection: $appearance) {
                         ForEach(AppAppearance.allCases) { option in WithPerceptionTracking {
@@ -445,7 +444,7 @@ private struct AppearanceSettingsTab: View {
                 }
             }
             .onChanged(of: appearance) { AppAppearance.apply() }
-            Section {
+            GroupedSection {
                 SettingRow(title: "Layout", detail: roomListStyle.summary) {
                     Picker("Room list layout", selection: $roomListStyle) {
                         ForEach(RoomListStyle.allCases) { option in
@@ -469,7 +468,7 @@ private struct AppearanceSettingsTab: View {
             } header: {
                 Text("Room List")
             }
-            Section {
+            GroupedSection {
                 SettingRow(title: "Layout", detail: layout.summary) {
                     Picker("Layout", selection: $layout) {
                         ForEach(MessageLayout.allCases) { option in WithPerceptionTracking {
@@ -509,7 +508,7 @@ private struct QuickReactionsSection: View {
     private var reactions: QuickReactions { .shared }
 
     var body: some View { WithPerceptionTracking {
-        Section {
+        GroupedSection {
             SettingRow(title: "Quick reactions", detail: "Click one to change it.") {
                 HStack(spacing: 3) {
                     ForEach(Array(reactions.emoji.enumerated()), id: \.offset) { index, emoji in WithPerceptionTracking {
@@ -748,7 +747,7 @@ private struct ComposingSettingsTab: View {
                 SectionNote(text: several ? "Each account has its own, as Element keeps them. /plain sends one message as typed."
                                           : "/plain sends one message as typed, Markdown on or off.")
             } more: { account in
-                Section {
+                GroupedSection {
                     ElementSettingRow(account: account, title: "Show line numbers",
                                       detail: "Down the side of each block of code in messages.",
                                       isOn: { $0.codeBlockPreferences.numbersLines },
@@ -773,7 +772,7 @@ private struct ComposingSettingsTab: View {
 private struct AudioSettingsTab: View {
     var body: some View { WithPerceptionTracking {
         SettingsForm {
-            Section {
+            GroupedSection {
                 AudioDevicePicker(kind: .microphone) {
                     Text("Microphone")
                     Text("For calls and voice messages.")
@@ -809,7 +808,7 @@ private struct PrivacySettingsTab: View {
 
     var body: some View { WithPerceptionTracking {
         SettingsForm {
-            Section {
+            GroupedSection {
                 Toggle(isOn: $sharesPresence) {
                     Text("Show when I’m online")
                     Text("Lets people in your rooms see when you’re online.")
@@ -825,7 +824,7 @@ private struct PrivacySettingsTab: View {
                 SectionNote(text: "Turning it off also hides when others are typing."
                             + (several ? " Each account has its own, as Element keeps it." : ""))
             }
-            Section {
+            GroupedSection {
                 Toggle(isOn: $previewsLinks) {
                     Text("Show link previews")
                     Text("Shows a card under a message with a link: the page’s title and picture, and its video to play.")
@@ -838,7 +837,7 @@ private struct PrivacySettingsTab: View {
             } footer: {
                 SectionNote(text: "Your server fetches each page to preview it. Some servers don’t make previews.")
             }
-            Section {
+            GroupedSection {
                 Toggle(isOn: $indexesFullHistory) {
                     Text("Search all history in encrypted rooms")
                     Text("Downloads each room’s history once to index it.")
@@ -853,7 +852,7 @@ private struct PrivacySettingsTab: View {
             } footer: {
                 SectionNote(text: "The index is encrypted and stays on this Mac.")
             }
-            Section {
+            GroupedSection {
                 Toggle(isOn: $excludesInsecureDevices) {
                     Text("Exclude unverified devices")
                     Text("Messages to and from unverified devices are blocked.")
@@ -867,7 +866,7 @@ private struct PrivacySettingsTab: View {
             } footer: {
                 SectionNote(text: "When on, this Mac must be verified to send encrypted messages.")
             }
-            Section {
+            GroupedSection {
                 Toggle(isOn: $usesMatrixOrgFallback) {
                     Text("Use matrix.org to help calls connect")
                     Text("Used when your server can’t relay a call. matrix.org sees your IP address.")
@@ -899,8 +898,7 @@ private struct IgnoredSettingsTab: View {
         if count <= Self.mostUnscrolled {
             SettingsForm { IgnoredPeopleSection(accounts: store.accounts) }
         } else {
-            Form { IgnoredPeopleSection(accounts: store.accounts) }
-                .compatFormStyleGrouped()
+            GroupedForm(scrolls: true) { IgnoredPeopleSection(accounts: store.accounts) }
                 .frame(width: SettingsForm<EmptyView>.width, height: Self.scrollingHeight)
                 .compatOnGeometryChange(for: CGFloat.self, of: \.size.height) { reportHeight($0) }
         }
@@ -924,7 +922,7 @@ private struct IgnoredPeopleSection: View {
     }
 
     var body: some View { WithPerceptionTracking {
-        Section {
+        GroupedSection {
             if entries.isEmpty {
                 Text("You’re not ignoring anyone.")
                     .foregroundStyle(.secondary)
@@ -1027,7 +1025,7 @@ private struct AccountSettingsSection<Rows: View, Footer: View, More: View>: Vie
     var body: some View { WithPerceptionTracking {
         if let account {
             Group {
-                Section {
+                GroupedSection {
                     if store.accounts.count > 1 {
                         AccountPicker(accounts: store.accounts,
                                       selection: Binding(get: { account.id }, set: { chosenID = $0 }))
@@ -1175,7 +1173,7 @@ private struct AccountsSettingsTab: View {
 
     var body: some View { WithPerceptionTracking {
         SettingsForm {
-            Section {
+            GroupedSection {
                 ForEach(store.accounts) { account in WithPerceptionTracking {
                     AccountSettingsRow(account: account,
                                        editProfile: { accountToEdit = account },
@@ -1377,7 +1375,7 @@ private struct UpdateSettingsTab: View {
 
     var body: some View { WithPerceptionTracking {
         SettingsForm {
-            Section {
+            GroupedSection {
                 SettingRow(title: "Huddle \(AppUpdater.version)", detail: lastChecked) {
                     Button("Check Now") { updater.checkForUpdates() }
                         .disabled(!updater.canCheck)
@@ -1387,7 +1385,7 @@ private struct UpdateSettingsTab: View {
                     SectionNote(text: "The Dev build doesn’t update itself.")
                 }
             }
-            Section {
+            GroupedSection {
                 Toggle(isOn: $updater.checksAutomatically) {
                     Text("Check for updates automatically")
                     Text("Checks once a day.")

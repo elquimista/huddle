@@ -40,12 +40,12 @@ struct DevicesSheet: View {
             .padding(.top, 20)
             .padding(.bottom, 10)
             Divider()
-            Form {
+            GroupedForm(scrolls: true) {
                 if isLoading {
                     ProgressView()
                         .frame(maxWidth: .infinity)
                 } else if let loadFailure {
-                    Section {
+                    GroupedSection {
                         VStack(spacing: 10) {
                             Label("Couldn’t Get Your Devices", systemImage: "exclamationmark.triangle")
                                 .font(.headline)
@@ -60,11 +60,11 @@ struct DevicesSheet: View {
                     }
                 } else {
                     if let thisMac {
-                        Section("This Mac") {
+                        GroupedSection("This Mac") {
                             DeviceRow(device: thisMac, isThisMac: true, rename: { startRenaming(thisMac) }, signOut: nil)
                         }
                     }
-                    Section {
+                    GroupedSection {
                         if others.isEmpty {
                             Text("No other devices are signed in.")
                                 .foregroundStyle(.secondary)
@@ -101,7 +101,6 @@ struct DevicesSheet: View {
                     }
                 }
             }
-            .compatFormStyleGrouped()
             // Scrolled, its rows would show through under the title.
             .clipped()
             HStack {
@@ -114,14 +113,10 @@ struct DevicesSheet: View {
         }
         .frame(width: 540, height: 560)
         .task { await load() }
-        .alert("Rename Device", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
-               presenting: renaming) { device in WithPerceptionTracking {
-            TextField("Name", text: $newName)
-            Button("Rename") { rename(device) }
-                .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
-            Button("Cancel", role: .cancel) {}
-        } } message: { _ in
-            Text("Only you see your devices’ names.")
+        .textPrompt("Rename Device", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
+                    text: $newName, placeholder: "Name", message: "Only you see your devices’ names.",
+                    action: "Rename", needsText: true) {
+            if let renaming { rename(renaming) }
         }
         .alert("Couldn’t Rename the Device", isPresented: Binding(get: { renameFailure != nil },
                                                                   set: { if !$0 { renameFailure = nil } })) { WithPerceptionTracking {

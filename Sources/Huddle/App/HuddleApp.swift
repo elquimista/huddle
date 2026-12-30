@@ -211,11 +211,27 @@ struct MainView: View {
     }
 
     @ViewBuilder private var splitDetail: some View {
-        detailColumns
-            // The open room's buttons: one set, following the room (`RoomToolbar`).
-            .toolbar {
-                RoomToolbar(account: account, roomID: account.roomShowingConversation)
-            }
+        if #available(macOS 13.0, *) {
+            detailColumns
+                // The open room's buttons: one set, following the room (`RoomToolbar`).
+                .toolbar {
+                    RoomToolbar(account: account, roomID: account.roomShowingConversation)
+                }
+        } else {
+            detailColumns
+                .toolbar {
+                    // A split view on macOS 13 brings its own.
+                    ToolbarItem(placement: .navigation) {
+                        Button {
+                            NSApp.sendAction(#selector(NSSplitViewController.toggleSidebar(_:)), to: nil, from: nil)
+                        } label: {
+                            Label("Hide or Show the Sidebar", systemImage: "sidebar.leading")
+                        }
+                        .help("Hide or show the sidebar (⌃⌘S)")
+                    }
+                    RoomToolbar(account: account, roomID: account.roomShowingConversation)
+                }
+        }
     }
 
     var body: some View { WithPerceptionTracking {

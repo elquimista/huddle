@@ -95,6 +95,8 @@ struct ForwardSheet: View {
             .animation(.easeOut(duration: 0.2), value: sentCount)
         }
         .frame(width: 420, height: 520)
+        // From the search field too: on macOS 12 Done isn't told of an Escape typed there.
+        .onExitCommand { dismiss() }
         .onAppear {
             order = Dictionary(account.rooms.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
             isSearching = true

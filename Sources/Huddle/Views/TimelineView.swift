@@ -1306,9 +1306,13 @@ struct TimelineView: View {
     /// takes room of its own, from the moment the timeline is given it.
     private var messagesWidth: CGFloat? {
         guard timelineWidth > 0 else { return nil }
-        let scroller = NSScroller.preferredScrollerStyle == .legacy
+        return max(0, timelineWidth - Self.scrollerWidth)
+    }
+
+    /// What a scroll bar that's always there takes of the timeline's width.
+    static var scrollerWidth: CGFloat {
+        NSScroller.preferredScrollerStyle == .legacy
             ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
-        return max(0, timelineWidth - scroller)
     }
 
     /// Makes sure the end is in view once things have settled, while following the newest
@@ -3399,17 +3403,18 @@ private struct MessageView: View {
     @Environment(\.timelineWidth) private var timelineWidth
     @Environment(\.bubblesOnContentBackground) private var onContentBackground
 
-    /// What is left for the message itself once the margins, the read-receipt gutter and the
-    /// avatar (or, in the IRC layout, the time and name columns) have taken theirs.
+    /// What is left for the message itself once a scroll bar, the margins, the read-receipt gutter
+    /// and the avatar (or, in the IRC layout, the time and name columns) have taken theirs, and the
+    /// gap after it, before the gutter: a picture as wide as this pushed its receipts out of view.
     private var contentWidth: CGFloat {
         guard timelineWidth > 0 else { return .infinity }
         // Bubbles keep their read receipts beside them, not in a gutter.
-        let available = timelineWidth - 32 - (layout == .bubbles ? 0 : ReceiptView.gutter)
+        let available = timelineWidth - TimelineView.scrollerWidth - 32 - (layout == .bubbles ? 0 : ReceiptView.gutter)
         switch layout {
         case .modern:
-            return max(120, available - 32 - 10)
+            return max(120, available - 32 - 10 - 10)
         case .irc:
-            return max(120, available - IRCNameColumn.leading - nameWidth - 8)
+            return max(120, available - IRCNameColumn.leading - nameWidth - 8 - 8)
         case .bubbles:
             // A bubble takes at most four fifths of the width, and no more than reads well.
             let avatar = bubbleShowsSender ? Bubble.avatarSize + Bubble.avatarGap : 0
@@ -3896,7 +3901,7 @@ private struct MessageView: View {
                     .padding(.leading, Bubble.avatarSize + Bubble.avatarGap + Bubble.tailWidth + Bubble.textInset.leading)
             }
             HStack(alignment: .bubbleFoot, spacing: Bubble.avatarGap) {
-                if message.isOwn { Spacer(minLength: 56) }
+                if message.isOwn { Spacer(minLength: besideBubble) }
                 if bubbleShowsSender {
                     if message.endsRun {
                         senderButton {
@@ -3938,12 +3943,27 @@ private struct MessageView: View {
                     underneath
                         .padding(bubbleSide, Bubble.tailWidth)
                 }
-                .widthCap(contentWidth + Bubble.tailWidth + Bubble.textInset.leading + Bubble.textInset.trailing)
-                if !message.isOwn { Spacer(minLength: 56) }
+                .widthCap(widestBubble)
+                if !message.isOwn { Spacer(minLength: besideBubble) }
             }
             .coordinateSpace(name: Self.bubbleRowSpace)
             .compatOnGeometryChange(for: CGFloat.self, of: \.size.width) { bubbleSizes.rowWidth = $0 }
         }
+    }
+
+    /// The widest a bubble gets, with its tail.
+    private var widestBubble: CGFloat {
+        contentWidth + Bubble.tailWidth + Bubble.textInset.leading + Bubble.textInset.trailing
+    }
+
+    /// The least room kept free beside a bubble. On macOS 12, whose bubbles have no cap of their
+    /// own (`widthCap`), as much as leaves the bubble no more than its widest.
+    private var besideBubble: CGFloat {
+        let least: CGFloat = 56
+        if #available(macOS 13.0, *) { return least }
+        guard timelineWidth > 0 else { return least }
+        let avatar = bubbleShowsSender ? Bubble.avatarSize + Bubble.avatarGap : 0
+        return max(least, timelineWidth - TimelineView.scrollerWidth - 32 - avatar - Bubble.avatarGap - widestBubble)
     }
 
     /// The hover actions of the bubble layout: react, reply and more, small and round, beside

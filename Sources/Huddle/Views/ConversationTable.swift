@@ -373,7 +373,9 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         table.enumerateAvailableRowViews { view, _ in
             guard let view = view as? ConversationRowView, let id = view.itemID else { return }
             view.placeHost()
-            view.laidOut.measured = nil
+            // Kept on macOS 12, whose stand-in for `onGeometryChange` works the size out again
+            // only where it changes.
+            if #available(macOS 13.0, *) { view.laidOut.measured = nil }
             view.host.needsLayout = true
             view.host.layoutSubtreeIfNeeded()
             // Inside SwiftUI's update of the conversation (as the table's always is), the row's
@@ -863,6 +865,7 @@ struct ConversationCell: View {
                 .environment(\.receiptPlacement, receiptPlacement)
                 .id(id)
                 .fixedSize(horizontal: false, vertical: true)
+                .modifier(MeasuredWhole())
                 .coordinateSpace(name: Self.space)
                 // With the item's ID: a cell reused for another item of the same height tells it all
                 // the same. And with its width: a row the same height at a new width (a line that
@@ -884,6 +887,20 @@ struct ConversationCell: View {
                 .padding(.top, ConversationTableController.overhang)
         }
     } }
+}
+
+/// macOS 12: a stack around what's made anew for each item, for its size to be taken of the
+/// stack. Made anew with its item, what takes the size (`compatOnGeometryChange`) was there twice
+/// for a moment, as a row was used again: the item before's told its size after the item's own,
+/// as the item's, and it was that of nothing at all. Rows were then drawn over one another.
+private struct MeasuredWhole: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 13.0, *) {
+            content
+        } else {
+            ZStack(alignment: .topLeading) { content }
+        }
+    }
 }
 
 /// What a cell of the table shows: its view is made once and watches this, as a view given anew

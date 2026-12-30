@@ -75,6 +75,20 @@ enum MessageSegments {
         var rows: [[AttributedString]]
         var headerRows: Set<Int>
         var columns: Int
+
+        /// Each column's widest cell, by its text, with a header's as heavy as it's drawn.
+        var widestCells: [AttributedString] {
+            let regular = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+            let bold = NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)
+            return (0..<columns).map { column in
+                let cells = rows.enumerated().compactMap { row, cells -> (AttributedString, CGFloat)? in
+                    guard cells.indices.contains(column) else { return nil }
+                    let text = String(cells[column].characters) as NSString
+                    return (cells[column], text.size(withAttributes: [.font: headerRows.contains(row) ? bold : regular]).width)
+                }
+                return cells.max { $0.1 < $1.1 }?.0 ?? AttributedString()
+            }
+        }
     }
 
     /// A table bigger than this reads as text, as it does in plain text: laid out, a message
@@ -199,17 +213,31 @@ struct MessageTableView: View {
                     }
                 }
             } else {
-                VStack(alignment: .leading, spacing: 6) {
+                // With no grid on macOS 12, each cell has the widest of its column in it too,
+                // unseen and with no height, so that every row's are as wide.
+                let widest = table.widestCells
+                VStack(alignment: .leading, spacing: 13) {
                     ForEach(table.rows.indices, id: \.self) { row in
-                        if row > 0 {
-                            Divider()
-                                .opacity(table.headerRows.contains(row - 1) ? 1 : 0.5)
-                        }
                         HStack(alignment: .top, spacing: 16) {
                             ForEach(0..<table.columns, id: \.self) { column in
-                                MessageText.text(table.rows[row][column])
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                ZStack(alignment: .topLeading) {
+                                    MessageText.text(widest[column])
+                                        .lineLimit(1)
+                                        .frame(height: 0)
+                                        .hidden()
+                                    if table.rows[row].indices.contains(column) {
+                                        MessageText.text(table.rows[row][column])
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                            }
+                        }
+                        // As wide as the table, not as all the room there is.
+                        .overlay(alignment: .top) {
+                            if row > 0 {
+                                Divider()
+                                    .opacity(table.headerRows.contains(row - 1) ? 1 : 0.5)
+                                    .offset(y: -7)
                             }
                         }
                     }

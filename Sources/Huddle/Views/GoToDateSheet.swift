@@ -24,6 +24,7 @@ struct GoToDateSheet: View {
             DatePicker("Day", selection: $day, in: ...Date(), displayedComponents: .date)
                 .datePickerStyle(.graphical)
                 .labelsHidden()
+                .compatCalendarSize()
                 .frame(maxWidth: .infinity)
             HStack(alignment: .firstTextBaseline) {
                 Text(problem ?? DateJump.describe(day))

@@ -292,10 +292,14 @@ private struct ThreadListView: View {
                         LazyVStack(spacing: 0) { WithPerceptionTracking {
                             let new = Set(account.openTimeline(for: roomID)?.newThreads.map(\.id) ?? [])
                             ForEach(list.entries) { entry in WithPerceptionTracking {
-                                ThreadListRow(entry: entry, isNew: new.contains(entry.id), media: account.media) {
-                                    open(entry.id)
+                                // In a stack of its own: in the lazy one, on macOS 12, a line
+                                // inside `WithPerceptionTracking` is an upright one.
+                                VStack(spacing: 0) {
+                                    ThreadListRow(entry: entry, isNew: new.contains(entry.id), media: account.media) {
+                                        open(entry.id)
+                                    }
+                                    Divider().padding(.leading, 50)
                                 }
-                                Divider().padding(.leading, 50)
                             } }
                             if list.hasMore {
                                 ProgressView()

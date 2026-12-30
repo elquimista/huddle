@@ -68,15 +68,15 @@ struct RecoveryKeySetup: View {
     @ViewBuilder private var intro: some View {
         switch purpose {
         case .setUp:
-            SheetHeader(symbol: "key.horizontal",
+            SheetHeader(symbol: Symbols.recoveryKey,
                         title: "Set Up a Recovery Key",
                         message: "If you lose all your devices, your recovery key is how you read your encrypted messages again. Huddle makes one for you to keep somewhere safe.")
         case .change:
-            SheetHeader(symbol: "key.horizontal",
+            SheetHeader(symbol: Symbols.recoveryKey,
                         title: "Change Your Recovery Key",
                         message: "You’ll get a new key to save, and your current one will stop working.")
         case .changeWithCurrentKey:
-            SheetHeader(symbol: "key.horizontal",
+            SheetHeader(symbol: Symbols.recoveryKey,
                         title: "Change Your Recovery Key",
                         message: "Enter your current recovery key first. You’ll get a new one to save, and the current one will stop working.")
             SecureField("Current recovery key", text: $currentKey)
@@ -122,7 +122,7 @@ struct RecoveryKeySetup: View {
     }
 
     @ViewBuilder private func keyToKeep(_ key: String) -> some View {
-        SheetHeader(symbol: "key.horizontal",
+        SheetHeader(symbol: Symbols.recoveryKey,
                     title: "Save Your Recovery Key",
                     message: "Keep it somewhere safe, like a password manager. Anyone who has it can read your encrypted messages.")
         VStack(spacing: 8) {

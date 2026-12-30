@@ -113,16 +113,13 @@ private struct AccountLabelPrompt: ViewModifier {
                 text = account.label ?? ""
                 shown = account
             }
-            .alert("Label for \(shown?.displayName ?? shown?.userID ?? "")",
-                   isPresented: Binding(get: { shown != nil }, set: { if !$0 { shown = nil; account = nil } })) { WithPerceptionTracking {
-                TextField("Work, Personal", text: $text)
-                Button("Save") { save(text) }
-                if shown?.label != nil {
-                    Button("Remove Label", role: .destructive) { save(nil) }
-                }
-                Button("Cancel", role: .cancel) {}
-            } } message: {
-                Text("Notifications say which account they arrived on by its label. It’s kept with your account, so Huddle on your other Macs has it too.")
+            .textPrompt("Label for \(shown?.displayName ?? shown?.userID ?? "")",
+                        isPresented: Binding(get: { shown != nil }, set: { if !$0 { shown = nil; account = nil } }),
+                        text: $text, placeholder: "Work, Personal",
+                        message: "Notifications say which account they arrived on by its label. It’s kept with your account, so Huddle on your other Macs has it too.",
+                        action: "Save",
+                        other: shown?.label == nil ? nil : TextPromptButton(title: "Remove Label") { save(nil) }) {
+                save(text)
             }
             .alert("Couldn’t Save the Label", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) { WithPerceptionTracking {
                 Button("OK", role: .cancel) {}

@@ -42,7 +42,7 @@ struct VerificationSheet: View {
             }
         case .requesting:
             if case .person(let id, let name) = flow.subject {
-                waiting(symbol: "person.badge.shield.checkmark",
+                waiting(symbol: Symbols.verifyPerson,
                         title: "Waiting for \(name ?? id)",
                         message: "Ask \(name ?? id) to accept your request in Huddle, Element or another Matrix app. Then you’ll each check the same emoji on your screens, in person or on a call you trust.",
                         status: "Waiting for \(name ?? id) to accept…")
@@ -104,7 +104,7 @@ struct VerificationSheet: View {
                         : "Compare emoji with one of your other devices.",
                       isEnabled: otherVerifiedDevices != 0,
                       action: flow.verifyThisMac)
-            ChoiceRow(symbol: "key.horizontal",
+            ChoiceRow(symbol: Symbols.recoveryKey,
                       title: "Use Recovery Key",
                       detail: "Enter the recovery key you saved.",
                       action: { usesRecoveryKey = true })
@@ -153,7 +153,7 @@ struct VerificationSheet: View {
                             message: "Accept only if you just signed in on it. If you didn’t, someone else may know your password.")
                 DeviceDetails(request: request)
             case .person(let id, let name):
-                SheetHeader(symbol: "person.badge.shield.checkmark",
+                SheetHeader(symbol: Symbols.verifyPerson,
                             title: "Verify \(name ?? id)?",
                             message: "\(name ?? id) asked to verify with you. You’ll each check the same emoji on your screens, in person or on a call you trust.")
                 PersonDetails(request: request, media: account.media)
@@ -255,7 +255,7 @@ struct VerificationSheet: View {
     }
 
     private var subjectSymbol: String {
-        if case .person = flow.subject { "person.badge.shield.checkmark" } else { "laptopcomputer.and.iphone" }
+        if case .person = flow.subject { Symbols.verifyPerson } else { "laptopcomputer.and.iphone" }
     }
 
     /// Stops what is under way; the other side is told.
@@ -541,7 +541,7 @@ private struct RecoveryKeyForm: View {
     @FocusState private var isFocused: Bool
 
     var body: some View { WithPerceptionTracking {
-        SheetHeader(symbol: "key.horizontal",
+        SheetHeader(symbol: Symbols.recoveryKey,
                     title: "Enter Your Recovery Key",
                     message: "You were given it when you set up encryption, on this Mac or another device.")
         VStack(alignment: .leading, spacing: 8) {
