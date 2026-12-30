@@ -66,6 +66,12 @@ struct TimelineView: View {
         let since: Date
         let until: Date
     }
+    /// Looking for the start of the history (Home), while the server is asked, and whether it has
+    /// taken long enough to say so.
+    @State private var startTask: Task<Void, Never>?
+    @State private var isGoingToStart = false
+    /// When the start was gone to.
+    @State private var startShown: Date?
     /// The message being looked for after clicking a quote, while older history loads.
     @State private var searchingFor: String?
     /// Images waiting in the composer to be sent.
@@ -180,6 +186,10 @@ struct TimelineView: View {
 
     /// Whether the newest message is on screen.
     @State private var isAtBottom = true
+    /// Where the "New" line is, from what's in view.
+    @State private var newLinePlace = NewLinePlace.notDrawn
+    /// Older messages are loading, to go to where the new ones start.
+    @State private var isLoadingToNew = false
     /// Whether any of the window shows: not behind other windows, on another Space, on a
     /// display that's asleep or a Mac that's locked.
     @State private var isWindowVisible = true
@@ -255,18 +265,25 @@ struct TimelineView: View {
     @State private var firstShownID: String?
     private static let rowsAtFirst = 30
 
-    /// The IRC layout's names column: as dragged just now, or as saved for the room.
-    private var nameWidth: CGFloat {
-        draggedNameWidth ?? IRCNameWidths.shared.width(for: timeline.roomID)
+    /// The names column (IRC's): as dragged just now, or as the room has it.
+    private var nameWidth: CGFloat { draggedNameWidth ?? Self.nameWidth(in: timeline) }
+
+    /// As it was dragged to in the room, or as wide as the names in the conversation need.
+    private static func nameWidth(in timeline: RoomTimeline) -> CGFloat {
+        IRCNameWidths.shared.width(for: timeline.roomID) ?? timeline.nameColumn.width(hasYours: timeline.putsOwnAtLeft)
     }
 
-    /// Wide enough for the longest name in the conversation, for a double-click on the edge.
-    private func fittedNameWidth() -> CGFloat {
-        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-        let widest = timeline.rows.compactMap(\.message).map(\.senderName).reduce(CGFloat(0)) { widest, name in
-            max(widest, (name as NSString).size(withAttributes: [.font: font]).width)
-        }
-        return IRCNameColumn.clamped(widest > 0 ? ceil(widest) + 2 : IRCNameColumn.defaultWidth)
+    /// Your own name's, at the right.
+    private var ownNameWidth: CGFloat { timeline.nameColumn.ownWidth }
+
+    /// A double-click on the edge: back to as wide as the names need, after a drag. The longest
+    /// name may need more than the column takes by itself: then as wide as that, and back again.
+    private func fitNames() {
+        let hasYours = timeline.putsOwnAtLeft
+        let all = timeline.nameColumn.width(atMost: IRCNameColumn.widths.upperBound, hasYours: hasYours)
+        let isCutOff = all > timeline.nameColumn.width(hasYours: hasYours)
+        let widths = IRCNameWidths.shared
+        widths.setWidth(isCutOff && widths.width(for: timeline.roomID) != all ? all : nil, for: timeline.roomID)
     }
 
     /// The rows drawn: from `firstShownID` on, or all of them.
@@ -309,6 +326,10 @@ struct TimelineView: View {
         .task(id: ReadTrigger(lastRow: timeline.rows.last?.id, isAtBottom: isAtBottom, isInFrontOfUser: isInFrontOfUser)) {
             readSoon()
         }
+        // What arrives while it's watched isn't "New".
+        .onChanged(of: isInFrontOfUser && followsNewest, initial: true) { _, watched in
+            timeline.setWatched(watched)
+        }
         .onAppear {
             restoreDraft()
             // Ready to type in. Not when the room was reached with the arrow keys or a click in the
@@ -328,9 +349,9 @@ struct TimelineView: View {
                 typeToCompose.pasteText = { pasteFormatted(into: $0) }
                 typeToCompose.start()
             }
-            input.onInput = { [tableBox, usesTable] in
+            input.onInput = { [weak input, tableBox, usesTable] in
                 viewWillMove(for: 0.15)
-                if usesTable { tableBox.controller.readerMoved() }
+                if usesTable { tableBox.controller.readerMoved(paging: input?.lastKind == "key") }
             }
             timeline.willAddAbove = olderRowsWillArrive()
             input.start()
@@ -397,9 +418,10 @@ struct TimelineView: View {
             // The room's own conversation opens here again, if it was up its history.
             if room != nil { account?.keepReadingSpot(readingSpot, for: timeline.roomID) }
             searchTask?.cancel()
-            input.stop()
-            pasteInterceptor.stop()
-            typeToCompose.stop()
+            stopGoingToStart()
+            input.letGo()
+            pasteInterceptor.letGo()
+            typeToCompose.letGo()
             AudioPlayback.shared.stop(owner: timeline)
             VideoPlayback.shared.stop(owner: timeline)
             PlayingLinkVideo.shared.stop(owner: timeline)
@@ -412,6 +434,8 @@ struct TimelineView: View {
                 account?.voiceRecordingChanged(forDraftKey: key)
             }
             timeline.setTyping(false)
+            timeline.setWatched(false)
+            timeline.wentOutOfSight()
             let timeline = timeline
             Task { await timeline.leave() }
         }
@@ -420,6 +444,7 @@ struct TimelineView: View {
         // again, the composer taking the keyboard as on opening a room.
         .onChanged(of: isShown) { _, shown in
             if shown { cameBackIntoSight() } else { wentOutOfSight() }
+            if shown { timeline.cameIntoSight() } else { timeline.wentOutOfSight() }
         }
     } }
 
@@ -431,8 +456,23 @@ struct TimelineView: View {
             // Under the banners, over the part of the conversation in view: with a panel beside
             // it, the conversation runs on under the panel.
             .overlay(alignment: .topLeading) {
-                newThreadReplies.frame(width: messagesWidth)
+                VStack(spacing: 0) {
+                    if isGoingToStart { GoingToStartPill() }
+                    newMessagesAbove(proxy)
+                    newThreadReplies
             }
+                .frame(width: messagesWidth)
+            }
+            .modifier(NewMessagesWatch(live: room?.live, isLive: timeline.isLive, isShown: isShown, place: newLinePlace,
+                                       isInFront: isInFrontOfUser) {
+                // Around an older message: back to the room as it is now, whose view goes there.
+                guard timeline.isLive else { return room?.returnToLive() ?? () }
+                room?.live.isAskedForNew = false
+                // After the view has settled on its newest message.
+                DispatchQueue.main.async { goToNew(proxy) }
+            })
+            .modifier(ConversationKeysWatch(timeline: room?.live ?? timeline, isThread: room == nil, field: composerField,
+                                       isShown: isShown, page: page) { go(to: $0, proxy) })
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
                     if let room, room.isMarkedUnread {
@@ -522,6 +562,12 @@ struct TimelineView: View {
             }
             // A view around an older message opens on that message, lit up.
             .onChanged(of: timeline.rows.count, initial: true) {
+                // Or at the room's very start, whatever is there, nothing lit up.
+                if timeline.isAtStart, !hasShownFocus, !timeline.rows.isEmpty {
+                    hasShownFocus = true
+                    DispatchQueue.main.async { showStart(proxy) }
+                    return
+                }
                 guard let focus = timeline.focusedEvent, !hasShownFocus,
                       let row = timeline.rows.first(where: { $0.eventID == focus }) else { return }
                 hasShownFocus = true
@@ -540,14 +586,21 @@ struct TimelineView: View {
                 if error != nil, returnSpot != nil, timeline.focusedEvent != nil, timeline.rows.isEmpty {
                     room?.returnToLive()
                 }
+                // Nor the room's start: as far back as is loaded, then.
+                if error != nil, timeline.isAtStart, timeline.rows.isEmpty, let room {
+                    room.live.requestedEnd = .startOfLoaded
+                    room.returnToLive()
+                }
             }
             .task {
                 try? await Task.sleep(seconds: 1)
                 bannerAnimates = true
             }
             .onAppear {
+                if isShown { timeline.cameIntoSight() }
                 // Opened again after being marked unread: read as usual from here.
                 if timeline.isLive { timeline.holdsUnread = false }
+                if room?.hasUnread == true { timeline.openedUnread() }
                 if timeline.threadRoot == nil { PerfLog.markDrawn("room on screen, \(shownRows.count) of \(timeline.rows.count) rows drawn") }
                 TimelineLog.log.notice("Opened a \(timeline.threadRoot == nil ? "room" : "thread", privacy: .public) with \(timeline.rows.count) rows loaded")
                 timeline.returnSpot = nil
@@ -589,6 +642,9 @@ struct TimelineView: View {
                 // being read, wherever it is in the view.
                 if followsNewest {
                     scrollToBottom(proxy)
+                } else if let start = startShown, Date() < start.addingTimeInterval(3), !input.hasInput(since: start) {
+                    // Gone to the start, and there was more before it: on to that.
+                    DispatchQueue.main.async { showStart(proxy) }
                 } else if let until = centersFocusUntil, Date() < until, !input.isRecent,
                           let focus = timeline.focusedEvent,
                           let row = timeline.rows.first(where: { $0.eventID == focus }) {
@@ -738,6 +794,7 @@ struct TimelineView: View {
     /// Out of sight, kept drawn: what leaving the room does (`onDisappear`), but for what only
     /// its view going for good needs.
     private func wentOutOfSight() {
+        stopGoingToStart()
         composerFocused = false
         ComposerFormat.shared.composer(draftKey, isFocused: false)
         // The room list says what was being written.
@@ -757,6 +814,7 @@ struct TimelineView: View {
             account?.voiceRecordingChanged(forDraftKey: key)
         }
         timeline.setTyping(false)
+        timeline.setWatched(false)
         // Read to the end, the "New" line moves to the end.
         let timeline = timeline
         Task { await timeline.leave() }
@@ -764,6 +822,7 @@ struct TimelineView: View {
 
     /// Back in sight, as it was left.
     private func cameBackIntoSight() {
+        if room?.hasUnread == true { timeline.openedUnread() }
         restoreDraft()
         input.start()
         pasteInterceptor.start()
@@ -797,19 +856,7 @@ struct TimelineView: View {
                         .compatOnGeometryChange(for: Bool.self, of: { Self.isInView($0, viewport: viewport) }) { historyEdgeInView = $0 }
                 }
                 ForEach(shownRows) { row in WithPerceptionTracking {
-                    TimelineRowView(row: row, timeline: timeline, media: media,
-                                    actions: MessageActions(openThread: onOpenThread,
-                                                            reply: { startReply(to: $0) },
-                                                            showOriginal: { showOriginal($0, proxy) },
-                                                            openImage: { image, shown, hide in
-                                                                ImageViewerState.shared.open(image, media: media, placeholder: shown, hide: hide)
-                                                            },
-                                                            edit: { startEdit($0) },
-                                                            delete: { askToDelete($0) },
-                                                            forward: { startForward($0) },
-                                                            ignore: { pendingIgnore = IgnoreRequest(userID: $0.sender, name: $0.senderName) },
-                                                            remind: { setReminder(for: $0, at: $1) },
-                                                            remindAtTime: { askReminderTime(for: $0) }),
+                    TimelineRowView(row: row, timeline: timeline, media: media, actions: messageActions(proxy),
                                     isHighlighted: row.id == highlightedRow,
                                     editingItem: editTarget?.itemID,
                                     searchingFor: searchingFor,
@@ -852,20 +899,23 @@ struct TimelineView: View {
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .overlay(alignment: .topLeading) {
-                if forcedLayout ?? chosenLayout == .irc {
-                    NameColumnHandle(width: nameWidth, dragged: $draggedNameWidth,
-                                     fitted: fittedNameWidth) { width in
-                        IRCNameWidths.shared.setWidth(width, for: timeline.roomID)
+                if layout == .irc {
                         // The messages re-wrap for the new width: keep the one being read in place.
+                    NameColumnHandle(width: nameWidth, dragged: $draggedNameWidth, fit: {
+                        fitNames()
+                        messagesWillRewrap(proxy)
+                    }) { width in
+                        IRCNameWidths.shared.setWidth(width, for: timeline.roomID)
                         messagesWillRewrap(proxy)
                     }
-                    .offset(x: 16 + IRCNameColumn.leading + nameWidth + 4 - NameColumnHandle.width / 2)
+                    .offset(x: nameColumnEdge)
                 }
             }
-            .environment(\.messageLayout, forcedLayout ?? chosenLayout)
+            .environment(\.messageLayout, layout)
             .environment(\.emojiSize, emojiSize)
             .environment(\.mediaLoader, media)
             .environment(\.ircNameWidth, nameWidth)
+            .environment(\.ircOwnNameWidth, ownNameWidth)
             .environment(\.messageHover, hoverState)
             .environment(\.messageOpenings, timeline.openings)
             .environment(\.showsLinkPreviews, showsLinkPreviews)
@@ -909,11 +959,11 @@ struct TimelineView: View {
     /// (`ConversationTableController`) rather than by scrolling SwiftUI's view after each change.
     private func tableConversation(_ proxy: ScrollViewProxy) -> some View {
         let controller = tableBox.controller
-        return ConversationTableHost(controller: controller, items: { conversationItems },
+        return ConversationTableHost(box: tableBox, controller: controller, items: { conversationItems },
                                      itemsRevision: conversationItemsRevision, width: messagesWidth ?? 0,
                                      insets: NSEdgeInsets(top: tableInsets.top + 8, left: 0,
                                                           bottom: tableInsets.bottom + 8, right: 0),
-                                     nameColumnEdge: forcedLayout ?? chosenLayout == .irc
+                                     nameColumnEdge: layout == .irc
                                          ? nameColumnEdge...(nameColumnEdge + NameColumnHandle.width) : nil,
                                      configuration: rowConfiguration, followsNewest: followsNewest,
                                      alignsToBottom: timeline.threadRoot == nil && timeline.focusedEvent == nil) { item in
@@ -924,8 +974,8 @@ struct TimelineView: View {
         .ignoresSafeArea(.container, edges: .vertical)
         .compatOnGeometryChange(for: EdgeInsets.self, of: { $0.safeAreaInsets }) { tableInsets = $0 }
         .overlay(alignment: .topLeading) {
-            if forcedLayout ?? chosenLayout == .irc {
-                NameColumnHandle(width: nameWidth, dragged: $draggedNameWidth, fitted: fittedNameWidth) { width in
+            if layout == .irc {
+                NameColumnHandle(width: nameWidth, dragged: $draggedNameWidth, fit: fitNames) { width in
                     IRCNameWidths.shared.setWidth(width, for: timeline.roomID)
                 }
                 .offset(x: nameColumnEdge)
@@ -937,32 +987,31 @@ struct TimelineView: View {
         }
         .onAppear {
             controller.onEndChange = { end in endChanged(end.place, proxy) }
+            controller.onNewLineChange = { newLinePlace = $0 }
             controller.onHistoryEdgeChange = { onScreen, inView in
                 historyEdgeChanged(onScreen: onScreen)
                 historyEdgeInView = inView
             }
-            controller.showsHoverBar = { [hoverState, timeline] id in
-                hoverState.row(id).isActive
-                    || (DevHooks.hoverText != nil && Self.isDevHovered(timeline.rows.first { $0.id == id }))
-            }
+            controller.hasMoreNewer = { [weak timeline] in timeline.map { $0.focusedEvent != nil && $0.hasMoreNewer } ?? false }
+            controller.onPageGoingOn = { [weak input] in input?.paged(towardNewest: $0) }
+            controller.rowOpening.willChange = { id, opens in rowWillOpen(id, opens) }
+            controller.comesIn = { [timeline] item in item.rowIDs.contains { timeline.justSent.contains($0) } }
+            controller.hoverBars = { [hoverState] in hoverState.bars }
             controller.onPointerOrRowsMoved = { [hoverState] in hoverState.resolveSoon() }
             hoverState.locate = { [weak controller] in controller?.messagePointedAt(active: $0, bars: $1) }
-            controller.estimate = Self.estimatedHeight
+            controller.estimate = { [timeline] item, width in
+                Self.estimatedHeight(of: item, width: width, in: timeline)
+            }
             controller.receiptsContent = { [media] layout in AnyView(ReceiptsLayer(layout: layout, media: media)) }
             place.scrollView = controller.scrollView
             if AppEnvironment.isDev { DevHooks.conversationScrollView = controller.scrollView }
         }
     }
 
-    /// Where the IRC layout's handle for the names' width starts, across the rows.
+    /// Where the handle for the names' width starts, across the rows, in the IRC layout: between
+    /// the names and the words.
     private var nameColumnEdge: CGFloat {
-        ConversationTableController.margin + IRCNameColumn.leading + nameWidth + 4 - NameColumnHandle.width / 2
-    }
-
-    /// The message HUDDLE_DEV_HOVER shows the hover actions on, as `MessageView` finds it.
-    private static func isDevHovered(_ row: TimelineRow?) -> Bool {
-        guard let wanted = DevHooks.hoverText, case .text(let text)? = row?.message?.body else { return false }
-        return text == wanted.trimmingCharacters(in: ["!"])
+        ConversationTableController.margin + IRCColumns.words(names: nameWidth) - (IRCColumns.gap + NameColumnHandle.width) / 2
     }
 
     /// Cheap token summarizing every input to `conversationItems`, while touching `timeline.rows`
@@ -979,7 +1028,16 @@ struct TimelineView: View {
             AnyHashable(account != nil && room?.live === timeline),
             AnyHashable(account?.sharesTyping ?? true),
             AnyHashable(timeline.typistsRevision),
+            AnyHashable(layout),
+            layout == .irc ? linesRevision : 0,
         ]
+    }
+
+    /// The same, for which messages share a row in the IRC layout (`IRCLineFit`).
+    private var linesRevision: AnyHashable {
+        [AnyHashable(messagesWidth ?? 0), AnyHashable(nameWidth), AnyHashable(ownNameWidth), AnyHashable(emojiSize),
+         AnyHashable(timeline.isOneToOne), AnyHashable(timeline.putsOwnAtLeft),
+         AnyHashable(showsLinkPreviews), AnyHashable(timeline.hiddenMedia), AnyHashable(timeline.hiddenPreviews)]
     }
 
     /// What the table shows, top to bottom.
@@ -987,9 +1045,27 @@ struct TimelineView: View {
         var items: [ConversationItem] = []
         if timeline.hasMoreHistory || hasUndrawnRows, !timeline.isLoading { items.append(.historyEdge) }
         let rootID = threadRootRowID
-        for row in shownRows {
-            items.append(.row(row))
-            if row.id == rootID { items.append(.repliesDivider(count: replyCount)) }
+        let shown = PictureBurst.items(for: timeline.rows, from: shownRows.startIndex, alone: rootID)
+        if layout == .irc {
+            // Not where the messages aren't one after another (the pinned ones).
+            let fit = IRCLineFit(timeline: timeline, width: timeline.isPinnedList || rootID != nil ? 0 : messagesWidth ?? 0,
+                                 names: nameWidth, ownName: ownNameWidth, emojiSize: emojiSize,
+                                 showsLinkPreviews: showsLinkPreviews)
+            for item in fit.lines(shown) {
+                switch item {
+                case .line(let line): items.append(.line(line))
+                case .row(let row, let isRuled): items.append(.row(row, isRuled: isRuled))
+                }
+                if let rootID, items.last?.id == rootID { items.append(.repliesDivider(count: replyCount)) }
+            }
+        } else {
+            for item in shown {
+                switch item {
+                case .burst(let burst): items.append(.pictures(burst, in: layout))
+                case .row(let row): items.append(.row(row))
+                }
+                if let rootID, items.last?.id == rootID { items.append(.repliesDivider(count: replyCount)) }
+            }
         }
         if account != nil, room?.live === timeline { items.append(.reminders) }
         if account?.sharesTyping ?? true, !timeline.typists.isEmpty { items.append(.typing(timeline.typists)) }
@@ -998,10 +1074,14 @@ struct TimelineView: View {
 
     /// What changes how every row in view is drawn.
     private var rowConfiguration: AnyHashable {
-        [highlightedRow ?? "", editTarget.map { String(describing: $0.itemID) } ?? "", searchingFor ?? "",
-         String(describing: forcedLayout ?? chosenLayout), String(describing: emojiSize), "\(nameWidth)",
-         "\(showsLinkPreviews)"]
+        let editing = editTarget.map { String(describing: $0.itemID) } ?? ""
+        var parts = [highlightedRow ?? "", editing, searchingFor ?? "", "\(layout)", "\(emojiSize)", "\(showsLinkPreviews)"]
+        if layout == .irc { parts += ["\(nameWidth)", "\(ownNameWidth)", "\(timeline.isOneToOne)", "\(timeline.putsOwnAtLeft)"] }
+        return parts
     }
+
+    /// The layout messages are drawn in here.
+    private var layout: MessageLayout { forcedLayout ?? chosenLayout }
 
     /// Whether messages' links get previews here: as Settings has it for a room that's
     /// encrypted, or one that isn't (`LinkPreviewSettings`).
@@ -1012,30 +1092,70 @@ struct TimelineView: View {
                                          inEncryptedRoom: encrypted)
     }
 
+    /// Opens a message's picture in the viewer, which goes on to those sent with it, one after
+    /// another; but not to any hidden on this Mac.
+    private func openImage(_ image: ImageAttachment, of message: MessageRow, placeholder: NSImage?) {
+        guard let eventID = message.eventID, message.sendState == nil else {
+            return ImageViewerState.shared.open(image, media: media, placeholder: placeholder)
+        }
+        ImageViewerState.shared.open(image, media: media, placeholder: placeholder, id: eventID,
+                                     hide: { [timeline] in timeline.setMediaHidden(true, eventID) }) { [timeline] in
+            PictureBurst.messages(around: eventID, in: timeline.rows).compactMap { message in
+                guard let id = message.eventID, message.sendState == nil, case .image(let image) = message.body,
+                      id == eventID || !timeline.hiddenMedia.contains(id) else { return nil }
+                return .init(id: id, image: image, hide: { timeline.setMediaHidden(true, id) })
+            }
+        }
+    }
+
+    /// What a message's menu and buttons do here.
+    private func messageActions(_ proxy: ScrollViewProxy) -> MessageActions {
+        MessageActions(openThread: onOpenThread,
+                       reply: { startReply(to: $0) },
+                       showOriginal: { showOriginal($0, proxy) },
+                       openImage: { openImage($1, of: $0, placeholder: $2) },
+                       edit: { startEdit($0) },
+                       delete: { askToDelete($0) },
+                       forward: { startForward($0) },
+                       ignore: { pendingIgnore = IgnoreRequest(userID: $0.sender, name: $0.senderName) },
+                       remind: { setReminder(for: $0, at: $1) },
+                       remindAtTime: { askReminderTime(for: $0) })
+    }
+
+    /// The message lit up, if it's one of these; and the one being edited.
+    private func highlighted(in rows: [TimelineRow]) -> String? {
+        highlightedRow.flatMap { id in rows.contains { $0.id == id } ? id : nil }
+    }
+
+    private func edited(in rows: [TimelineRow]) -> String? {
+        editTarget.flatMap { target in rows.first { $0.message?.itemID == target.itemID }?.id }
+    }
+
     /// One item's view, in its cell of the table.
     private func conversationItemView(_ item: ConversationItem, _ proxy: ScrollViewProxy) -> AnyView {
         let view: AnyView
         switch item {
         case .historyEdge:
             view = AnyView(ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(12))
-        case .row(let row):
-            view = AnyView(TimelineRowView(row: row, timeline: timeline, media: media,
-                                           actions: MessageActions(openThread: onOpenThread,
-                                                                   reply: { startReply(to: $0) },
-                                                                   showOriginal: { showOriginal($0, proxy) },
-                                                                   openImage: { image, shown, hide in
-                                                                       ImageViewerState.shared.open(image, media: media, placeholder: shown, hide: hide)
-                                                                   },
-                                                                   edit: { startEdit($0) },
-                                                                   delete: { askToDelete($0) },
-                                                                   forward: { startForward($0) },
-                                                                   ignore: { pendingIgnore = IgnoreRequest(userID: $0.sender, name: $0.senderName) },
-                                                                   remind: { setReminder(for: $0, at: $1) },
-                                                                   remindAtTime: { askReminderTime(for: $0) }),
+        case .row(let row, _):
+            view = AnyView(TimelineRowView(row: row, timeline: timeline, media: media, actions: messageActions(proxy),
                                            isHighlighted: row.id == highlightedRow,
                                            editingItem: editTarget?.itemID,
                                            searchingFor: searchingFor,
                                            receipts: receipts)
+                .equatable())
+        case .pictures(let burst, _):
+            view = AnyView(PicturesRow(burst: burst, timeline: timeline, media: media, actions: messageActions(proxy),
+                                       highlightedRow: highlighted(in: burst.rows), editingRow: edited(in: burst.rows),
+                                       searchingFor: searchingFor,
+                                       receipts: receipts)
+                .equatable())
+        case .line(let line):
+            let rows = line.first.rows + line.answers
+            view = AnyView(IRCLineView(line: line, timeline: timeline, media: media, actions: messageActions(proxy),
+                                       highlightedRow: highlighted(in: rows), editingRow: edited(in: rows),
+                                       searchingFor: searchingFor,
+                                       receipts: receipts)
                 .equatable())
         case .repliesDivider(let count):
             view = AnyView(RepliesDivider(count: count))
@@ -1045,13 +1165,16 @@ struct TimelineView: View {
             view = AnyView(TypingRow(typists: typists, isOneToOne: timeline.isOneToOne).padding(.top, 6))
         }
         return AnyView(view
+            .background(alignment: .top) { if item.isRuled { IRCRule() } }
             .padding(.horizontal, ConversationTableController.margin)
-            .environment(\.messageLayout, forcedLayout ?? chosenLayout)
+            .environment(\.messageLayout, layout)
             .environment(\.emojiSize, emojiSize)
             .environment(\.mediaLoader, media)
             .environment(\.ircNameWidth, nameWidth)
+            .environment(\.ircOwnNameWidth, ownNameWidth)
             .environment(\.messageHover, hoverState)
             .environment(\.messageOpenings, timeline.openings)
+            .environment(\.rowOpening, tableBox.controller.rowOpening)
             .environment(\.showsLinkPreviews, showsLinkPreviews)
             // The table keeps the place itself as pictures take their size.
             .environment(\.readingPlace, nil))
@@ -1060,15 +1183,21 @@ struct TimelineView: View {
     /// A guess at an item's height before it has been drawn, close enough that the scroll bar
     /// and a jump far back are about right; the row being read is put back in place as each
     /// row tells its own.
-    private static func estimatedHeight(of item: ConversationItem, width: CGFloat) -> CGFloat {
+    private static func estimatedHeight(of item: ConversationItem, width: CGFloat, in timeline: RoomTimeline) -> CGFloat {
         switch item {
         case .historyEdge: return 40
         case .repliesDivider: return 32
         case .reminders: return 1
         case .typing: return 30
-        case .row(let row):
+        case .pictures(let burst, let layout):
+            return PicturesRow.estimatedHeight(of: burst, layout: layout, width: width,
+                                               names: nameWidth(in: timeline), ownNames: timeline.nameColumn.ownWidth, in: timeline)
+        case .line(let line):
+            return IRCLineView.estimatedHeight(of: line, width: width, names: nameWidth(in: timeline),
+                                               ownName: timeline.nameColumn.ownWidth, in: timeline)
+        case .row(let row, _):
             switch row.kind {
-            case .dateDivider: return 36
+            case .dateDivider: return 20
             case .notice: return 30
             case .readMarker: return 20
             case .message(let message):
@@ -1076,7 +1205,7 @@ struct TimelineView: View {
                 switch message.body {
                 case .text(let text), .emote(let text):
                     let perLine = max(20, (max(width, 300) - 90) / 7.5)
-                    height += (ceil(CGFloat(text.count) / perLine) - 1) * 18
+                    height += (LongText.shown(of: ceil(CGFloat(text.count) / perLine)) - 1) * 18
                 case .image: height += 220
                 case .audio: height += 36
                 case .file: height += 40
@@ -1203,6 +1332,18 @@ struct TimelineView: View {
         }
     }
 
+    /// A message is about to be shown in full, or cut short again: it stays where it is, even at
+    /// the newest message, whose end would go to the foot of the view otherwise, and its start out
+    /// of it. One cut short comes into view, if it was read further down.
+    private func rowWillOpen(_ rowID: String, _ opens: Bool) {
+        followsNewest = false
+        tableBox.controller.hold(rowID, inView: !opens, for: 0.6)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            // The newest message in view still: follow it again.
+            if isAtBottom, timeline.focusedEvent == nil { followsNewest = true }
+        }
+    }
+
     /// Where the conversation is being read, unless it's at the newest message: the message
     /// nearest the middle of the view, and where its top is.
     private var readingSpot: ReadingSpot? {
@@ -1234,6 +1375,8 @@ struct TimelineView: View {
         DispatchQueue.main.async {
             readCheck.isPending = false
             guard isAtBottom, isInFrontNow, !timeline.rows.isEmpty else { return }
+            // SwiftUI may have dropped this change too.
+            if followsNewest { timeline.setWatched(true) }
             Task { await timeline.markAsRead() }
         }
     }
@@ -1244,6 +1387,7 @@ struct TimelineView: View {
     /// come in one frame, as they can while the window comes forward and lays out what arrived;
     /// and the view can be short of the end for that moment, there in a frame or two.
     private func cameToFront(_ proxy: ScrollViewProxy) {
+        if room?.hasUnread == true { timeline.openedUnread() }
         guard timeline.focusedEvent == nil, followsNewest || isAtBottom else {
             if isInFrontNow { TimelineLog.log.notice("Came to the front away from the newest message: left unread") }
             return
@@ -1305,8 +1449,11 @@ struct TimelineView: View {
     /// The width messages are laid out at: the timeline's whole width, less a scroll bar that
     /// takes room of its own, from the moment the timeline is given it.
     private var messagesWidth: CGFloat? {
-        guard timelineWidth > 0 else { return nil }
-        return max(0, timelineWidth - Self.scrollerWidth)
+        timelineWidth > 0 ? Self.messagesWidth(in: timelineWidth) : nil
+    }
+
+    static func messagesWidth(in timelineWidth: CGFloat) -> CGFloat {
+        timelineWidth > 0 ? max(0, timelineWidth - scrollerWidth) : 0
     }
 
     /// What a scroll bar that's always there takes of the timeline's width.
@@ -1609,7 +1756,7 @@ struct TimelineView: View {
                     .modifier(ComposerField())
                     .modifier(VoiceKeys(focus: $voiceFocused, send: { sendVoice(proxy) }, escape: escapeVoice))
                 } else {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .level, spacing: 6) {
                     // Whether what's typed here will be encrypted, at a glance, where it's typed.
                     EncryptionGlyph(encryption: timeline.encryption, showInfo: room?.showInfo)
                     CompatMultilineField(
@@ -1625,11 +1772,24 @@ struct TimelineView: View {
                             composerField.field = view
                             ComposerFormat.shared.register(view)
                             ComposerFormat.shared.composer(draftKey, isFocused: true)
+                            // Its text is what it's to have by now, the cursor at its end.
+                            if let cursor = composerField.cursor, Date() < cursor.until {
+                                composerField.cursor = nil
+                                Self.placeCursor(cursor.range, in: view)
+                            }
                             followSelection(in: view)
                         }
                     )
+                        .level()
+                        .background(MenuAnchorView(anchor: composerField.place))
                         .accessibilityHint(composerKeysHint)
                         .onSubmit { send(proxy) }
+                        .onReceive(NotificationCenter.default.publisher(for: DevHooks.sendText)) { note in
+                            guard AppEnvironment.isDev, isShown, let text = note.object as? String,
+                                  text.hasPrefix("thread:") == (timeline.threadRoot != nil) else { return }
+                            draft = String(text.dropFirst(timeline.threadRoot == nil ? 0 : 7))
+                            DispatchQueue.main.async { send(proxy) }
+                        }
                         // While suggestions (people, rooms or emoji) are showing, the arrows move through
                         // them and Return or Tab picks one instead of sending. Shift-Return starts a new line, as
                         // in Element and most chat apps (Option-Return does too, as in any field).
@@ -1683,7 +1843,12 @@ struct TimelineView: View {
                                         sendSticker: { sendSticker($0, proxy) },
                                         addStickers: { account?.sheet = .emojiSet },
                                         refresh: timeline.refreshEmoticons)
+                        // Within a line of text wherever it's centred on it, for the field to be no taller.
+                        .frame(height: ComposerField.line - 2)
                 }
+                // Text stands a little low on its line: level with the buttons either side.
+                .padding(.top, -0.5)
+                .padding(.bottom, 0.5)
                 .modifier(ComposerField())
                 }
                 sendButton(proxy)
@@ -2051,7 +2216,7 @@ struct TimelineView: View {
                     imageNotice = (error as? ImagePreparationError)?.message ?? "That image couldn’t be read."
                 }
             }
-            composerFocused = true
+            focusComposer()
         }
     }
 
@@ -2095,7 +2260,7 @@ struct TimelineView: View {
                     imageNotice = (error as? FilePreparationError)?.message ?? "“\(url.lastPathComponent)” couldn’t be read."
                 }
             }
-            composerFocused = true
+            focusComposer()
         }
     }
 
@@ -2105,12 +2270,19 @@ struct TimelineView: View {
         guard let target = ReplyPreview(replyingTo: message, contactName: timeline.contactName) else { return }
         if editTarget != nil { finishEdit() }
         replyTarget = target
-        composerFocused = true
+        focusComposer()
     }
 
-    /// Goes to the message a reply answers and lights it up, loading older history if it isn't
-    /// on screen yet.
+    /// Goes to the message a reply answers and lights it up, loading older history if it has to.
+    /// One already in view, all of it, only lights up: moving the conversation would lose the
+    /// reader's place for nothing.
     private func showOriginal(_ reply: ReplyPreview, _ proxy: ScrollViewProxy) {
+        if let row = timeline.rows.first(where: { $0.eventID == reply.eventID }),
+           usesTable ? tableBox.controller.isFullyVisible(row.id) : place.isFullyVisible(row.id) {
+            withAnimation(.easeOut(duration: 0.2)) { highlightedRow = row.id }
+            fadeHighlight(of: row.id)
+            return
+        }
         jump(to: reply.eventID, proxy)
     }
 
@@ -2119,6 +2291,7 @@ struct TimelineView: View {
     /// slow, and leave every later moment in the room slow too. A thread is short enough to
     /// page back through.
     private func jump(to eventID: String, _ proxy: ScrollViewProxy) {
+        stopGoingToStart()
         if let row = timeline.rows.first(where: { $0.eventID == eventID }) {
             if drawRow(row.id) {
                 DispatchQueue.main.async { show(row.id, proxy) }
@@ -2181,6 +2354,11 @@ struct TimelineView: View {
             jump(proxy, to: rowID, anchor: .center)
             withAnimation(.easeOut(duration: 0.2)) { highlightedRow = rowID }
         }
+        fadeHighlight(of: rowID)
+    }
+
+    /// A row just lit up goes back to how it was, after a moment.
+    private func fadeHighlight(of rowID: String) {
         Task {
             try? await Task.sleep(seconds: 1.8)
             if highlightedRow == rowID {
@@ -2225,7 +2403,7 @@ struct TimelineView: View {
         imageNotice = nil
         dismissedQuery = nil
         editTarget = EditTarget(itemID: message.itemID, kind: kind, text: restored.text, original: original)
-        composerFocused = true
+        focusComposer(at: NSRange(location: (restored.text as NSString).length, length: 0))
     }
 
     private func saveEdit(_ edit: EditTarget) {
@@ -2343,7 +2521,8 @@ struct TimelineView: View {
             // macOS 12's field, known since it took the keyboard (`onEditing`).
             guard editor === composerField.field else { return }
         } else {
-            guard editor.isFieldEditor, let field = editor.delegate as? NSTextField else { return }
+            guard editor.isFieldEditor, let field = editor.delegate as? NSTextField,
+                  field === composerField.field || composerField.isComposers(field) else { return }
             ComposerWrapWidth.keep(editor)
             // Told apart by its text the first time it's seen, as it takes the keyboard (all of it
             // selected); by the field after that, as its text runs a moment ahead of `draft`.
@@ -2358,7 +2537,21 @@ struct TimelineView: View {
         // Not everything selected as the field took the keyboard: that's not where the cursor was.
         if range.length == 0 || range.length < (editor.string as NSString).length {
             account?.composerSelections[draftKey] = range
+        } else if let cursor = composerField.cursor, Date() < cursor.until {
+            // Once the field has finished taking it (`focusComposer`).
+            DispatchQueue.main.async {
+                guard editor.selectedRange() == range, composerEditor === editor else { return }
+                Self.placeCursor(cursor.range, in: editor)
+            }
         }
+    }
+
+    /// Gives the composer the keyboard, the cursor at `cursor`, or else where it was left. A field
+    /// that takes the keyboard selects all it holds, and the next letter typed, or emoji picked,
+    /// would take the place of the whole message.
+    private func focusComposer(at cursor: NSRange? = nil) {
+        composerField.cursor = (cursor ?? account?.composerSelections[draftKey], Date().addingTimeInterval(1))
+        composerFocused = true
     }
 
     /// Keeps what is being written here (while editing, what was set aside for it).
@@ -2441,6 +2634,172 @@ struct TimelineView: View {
             .animation(.snappy(duration: 0.25), value: threads.isEmpty)
         }
     }
+
+    // MARK: What's new
+
+    /// What's new and starts above what's in view, if the user hasn't been there yet.
+    private var newAbove: NewLine.Messages? {
+        guard room != nil, timeline.isLive, let new = timeline.unseenNew else { return nil }
+        return switch newLinePlace {
+        case .inView, .below: nil
+        // Not drawn: not loaded yet, or further up than what's drawn; or about to be, when it's
+        // told to be in view before the pill is due.
+        case .above, .notDrawn: new
+        }
+    }
+
+    /// A room opens at its newest message, however much is new: this says how much, and goes to
+    /// where it starts.
+    @ViewBuilder private func newMessagesAbove(_ proxy: ScrollViewProxy) -> some View {
+        if room != nil, timeline.isLive {
+            NewMessagesPillPlace(new: newAbove, isLooking: timeline.isLookingForNew, isLoading: isLoadingToNew,
+                                 go: { goToNew(proxy) }, dismiss: timeline.markNewSeen)
+        }
+    }
+
+    /// To where what's new starts, its "New" line near the top of the view with the end of what
+    /// was read before it; loading up to there first if need be.
+    private func goToNew(_ proxy: ScrollViewProxy) {
+        guard timeline.isLive, let new = timeline.newMessages, !isLoadingToNew else { return }
+        guard new.first == nil else { return showNewLine(proxy) }
+        isLoadingToNew = true
+        Task {
+            let isLoaded = await timeline.loadToNew()
+            isLoadingToNew = false
+            guard isShown else { return }
+            if isLoaded {
+                showNewLine(proxy)
+            } else if let eventID = timeline.fullyReadEventID {
+                // Further back than is worth loading: around the last message read, on its own.
+                timeline.markNewSeen()
+                room?.focus(eventID)
+            }
+        }
+    }
+
+    private func showNewLine(_ proxy: ScrollViewProxy) {
+        timeline.markNewSeen()
+        // Leaving the newest message on purpose, as for any message gone to (`show`): from now, not
+        // to be taken back to it by what has only just loaded.
+        followsNewest = false
+        place.heldRow = nil
+        showingRowUntil = Date().addingTimeInterval(0.6)
+        viewWillMove(for: 0.7)
+        _ = drawRow(NewLine.id)
+        if usesTable {
+            // Now, or as soon as the table has it.
+            tableBox.controller.show(NewLine.id, at: .top(Self.readAboveNew), holdFor: 3, animated: !reduceMotion)
+        } else {
+            DispatchQueue.main.async { proxy.scrollTo(NewLine.id, anchor: .top) }
+        }
+    }
+
+    // MARK: Paging (Page Up, Page Down)
+
+    /// A screenful back, or on. Not the view itself, only what it moves: held while it's on screen.
+    private var page: (_ towardNewest: Bool) -> Void {
+        { [weak input, weak tableBox, weak place, usesTable] towardNewest in
+            input?.paged(towardNewest: towardNewest)
+            if usesTable {
+                tableBox?.controller.page(towardNewest: towardNewest,
+                                          animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            } else if towardNewest {
+                place?.scrollView?.scrollPageDown(nil)
+            } else {
+                place?.scrollView?.scrollPageUp(nil)
+            }
+        }
+    }
+
+    // MARK: The two ends (Home, End)
+
+    private func go(to end: HistoryEnd, _ proxy: ScrollViewProxy) {
+        switch end {
+        case .start: goToStart(proxy)
+        case .startOfLoaded: showStart(proxy)
+        case .newest:
+            stopGoingToStart()
+            if timeline.focusedEvent != nil { room?.returnToLive() } else { scrollToBottom(proxy) }
+        }
+    }
+
+    /// To the very start of the room, or thread. Paging back through all of a room would take
+    /// minutes, and leave it slow: unless it's nearly all loaded, the server says what its first
+    /// event is, and the history opens there, in a view of its own (as for a message far back). A
+    /// thread is short enough to page through.
+    private func goToStart(_ proxy: ScrollViewProxy) {
+        guard startTask == nil else { return }
+        guard timeline.hasMoreHistory, !timeline.isAtStart else { return showStart(proxy) }
+        if timeline.focusedEvent != nil, let room, !room.live.hasMoreHistory {
+            // All of it is loaded in the room as it is now: back there, to its start.
+            room.live.requestedEnd = .start
+            room.returnToLive()
+            return
+        }
+        let asked = Date()
+        // Gone on reading instead, the server taking its time: they stay where they are. (Not for
+        // what's left of the scroll the key came in the middle of.)
+        let isWanted = { [input] in !input.hasInput(since: asked.addingTimeInterval(1)) }
+        startTask = Task {
+            let said = Task {
+                try? await Task.sleep(seconds: 0.4)
+                if !Task.isCancelled { withAnimation(.snappy(duration: 0.25)) { isGoingToStart = true } }
+            }
+            defer {
+                said.cancel()
+                // Stopped, another may have begun.
+                if !Task.isCancelled { stopGoingToStart() }
+            }
+            var first: String?
+            if let room, let account {
+                async let found = try? account.firstEvent(inRoom: timeline.roomID)
+                // A short room's start may be this near.
+                if timeline.isLive, await timeline.loadOlder(quietly: true) {
+                    try? await Task.sleep(milliseconds: 120)
+                }
+                first = await found
+                guard !Task.isCancelled, isWanted() else { return }
+                if timeline.hasMoreHistory, let first { return room.focusStart(first) }
+            } else {
+                _ = await timeline.loadToStart(while: isWanted)
+                guard !Task.isCancelled, isWanted() else { return }
+            }
+            showStart(proxy)
+        }
+    }
+
+    private func stopGoingToStart() {
+        startTask?.cancel()
+        startTask = nil
+        if isGoingToStart { withAnimation(.snappy(duration: 0.25)) { isGoingToStart = false } }
+    }
+
+    /// The first there is, at the top of the view.
+    private func showStart(_ proxy: ScrollViewProxy) {
+        guard let first = timeline.rows.first else { return }
+        // Leaving the newest message on purpose, as for any message gone to (`show`).
+        followsNewest = false
+        place.heldRow = nil
+        settling = nil
+        centersFocusUntil = nil
+        showingRowUntil = Date().addingTimeInterval(0.6)
+        viewWillMove(for: 0.7)
+        startShown = Date()
+        _ = drawRow(first.id)
+        if usesTable {
+            // Now, or as soon as the table has it; and there still as what's under it loads.
+            tableBox.controller.show(first.id, at: .top(0), holdFor: 3)
+        } else {
+            DispatchQueue.main.async { proxy.scrollTo(first.id, anchor: .top) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            // All of it fits in the view, the newest message too: that's followed still.
+            if isAtBottom, timeline.focusedEvent == nil { followsNewest = true }
+        }
+    }
+
+    /// How much of what was read shows above the "New" line gone to, in points.
+    private static let readAboveNew: CGFloat = 64
 
     // MARK: Pinned messages
 
@@ -3238,7 +3597,7 @@ struct TimelineView: View {
         let length = (draft as NSString).length
         var range = composerEditor.flatMap { $0.string == draft ? $0.selectedRange() : nil }
             ?? composerSelection ?? account?.composerSelections[draftKey] ?? NSRange(location: length, length: 0)
-        if NSMaxRange(range) > length { range = NSRange(location: length, length: 0) }
+        if Range(range, in: draft) == nil { range = NSRange(location: length, length: 0) }
         var text = key
         if key.hasPrefix("mxc://") {
             guard let emoticon = timeline.emoticons().emoticon(forURL: key) else { return }
@@ -3249,7 +3608,7 @@ struct TimelineView: View {
             }
         }
         replaceInDraft(range, with: text)
-        composerFocused = true
+        focusComposer(at: NSRange(location: range.location + (text as NSString).length, length: 0))
     }
 
     /// Sends a sticker picked from the emoji button: as a reply, if one is being written.
@@ -3259,7 +3618,7 @@ struct TimelineView: View {
         scrollToBottom(proxy)
         Task { await timeline.sendSticker(sticker, replyTo: replyTo) }
         if timeline.focusedEvent != nil { room?.returnToLive() }
-        composerFocused = true
+        focusComposer()
     }
 
     private func replaceInDraft(_ range: NSRange, with replacement: String) {
@@ -3275,10 +3634,11 @@ private struct RepliesDivider: View {
     let count: Int
 
     var body: some View { WithPerceptionTracking {
-        HStack(spacing: 8) {
+        HStack(alignment: .level, spacing: 8) {
             Text(count == 0 ? "No replies yet" : count == 1 ? "1 reply" : "\(count) replies")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .level(.caption1)
             VStack { Divider() }
         }
         .padding(.top, 10)
@@ -3315,31 +3675,85 @@ private struct TimelineRowView: View, Equatable {
                         isHighlighted: isHighlighted, isBeingEdited: editingItem == message.itemID,
                         searchingFor: searchingFor, receipts: receipts)
         case .notice(let text):
-            Text(text)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
+            NoticeRow(text: text)
         case .dateDivider(let date):
-            Text(date.dayLabel)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 14)
-                .padding(.bottom, 6)
-        case .readMarker:
-            HStack(spacing: 8) {
+            DayRow(date: date)
+        case .readMarker(let day):
+            HStack(alignment: .level, spacing: 10) {
+                if let day {
+                    VStack { Divider() }.frame(maxWidth: .infinity)
+                    DayText(date: day)
+                }
+                // As wide as the line before the day, so that's in the middle as others are.
+                HStack(alignment: .level, spacing: 8) {
                 VStack { Divider() }
                 Text("New")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.accentColor)
+                        .level(.caption1)
+                }
+                .frame(maxWidth: .infinity)
             }
             .padding(.vertical, 4)
         }
     } }
 }
 
-private struct MessageView: View {
+/// The day what's under it was said: no more to the eye than a message's time, as in a quiet room
+/// there's one over every message. In the IRC layout it's on the thin line between two rows
+/// (`IRCRule`).
+private struct DayRow: View {
+    let date: Date
+    @Environment(\.messageLayout) private var layout
+
+    var body: some View { WithPerceptionTracking {
+        let isOnLine = layout == .irc
+        HStack(alignment: .level, spacing: 10) {
+            if isOnLine { IRCRule() }
+            DayText(date: date)
+            if isOnLine { IRCRule() }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, isOnLine ? 2 : 8)
+        .padding(.bottom, 2)
+    } }
+}
+
+/// A day's name, and all of it when pointed at.
+private struct DayText: View {
+    let date: Date
+
+    var body: some View { WithPerceptionTracking {
+        Text(DayLabel.short(date))
+            .font(.caption)
+            .foregroundStyle(.tertiary)
+            .fixedSize()
+            .level(.caption1)
+            .help(DayLabel.full(date))
+            .accessibilityLabel(DayLabel.full(date))
+    } }
+}
+
+/// Something that happened in the room: centred, or, in the IRC layout, a line like any other,
+/// where the messages are.
+private struct NoticeRow: View {
+    let text: String
+    @Environment(\.messageLayout) private var layout
+    @Environment(\.ircNameWidth) private var nameWidth
+
+    var body: some View { WithPerceptionTracking {
+        let isLine = layout == .irc
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: isLine ? .leading : .center)
+            .padding(.leading, isLine ? IRCColumns.words(names: nameWidth) : 0)
+            .padding(.trailing, isLine ? ReceiptView.gutter : 0)
+            .padding(.vertical, isLine ? 3 : 6)
+    } }
+}
+
+struct MessageView: View {
     /// The timeline row it is, which names it to the conversation's hover state.
     let rowID: String
     let message: MessageRow
@@ -3352,6 +3766,25 @@ private struct MessageView: View {
     let isBeingEdited: Bool
     let searchingFor: String?
     let receipts: Namespace.ID
+    /// The part of the message this draws, where its picture is side by side with others
+    /// (`PictureStripView`); nil for all of it, in a row of its own.
+    var piece: StripPiece?
+    /// Told when its picture turns out to be of another shape than its sender said.
+    var pictureReshaped: () -> Void = {}
+
+    /// How much of its row it has, in the IRC layout (`IRCLine`).
+    enum Share {
+        case whole
+        /// All up to yours, beside it.
+        case first
+        /// Yours, beside another's.
+        case answer
+    }
+    var share = Share.whole
+    /// The read receipts of the row, where it's the last of several on it.
+    var rowReceipts: RowReceipts?
+    /// Whether it shows what it answers: not where that's right beside it.
+    var showsReply = true
 
     /// Opens this message's thread, when it can have one from here.
     private var openThread: (() -> Void)? {
@@ -3382,56 +3815,77 @@ private struct MessageView: View {
     @State private var showsReactionPicker = false
     /// True while the "More" menu is open, which keeps the actions up under it.
     @State private var isMenuOpen = false
+    /// Its spoilers shown, sections opened or shut, code blocks shown in full: kept with the
+    /// conversation (`MessageOpenings`), so they stay as they are when this view is made again.
+    @Environment(\.messageOpenings) private var openings
+    /// In the conversation's table, which draws the read receipts over its rows (`ReceiptPlacement`).
+    @Environment(\.receiptPlacement) private var receiptPlacement
+    private var opened: MessageOpenings.Row { openings.row(rowID) }
     /// Its spoilers clicked to show, by number.
     private var shownSpoilers: Set<Int> { opened.spoilers }
     /// The collapsible sections clicked open, or shut (CollapsibleSection).
     private var toggledSections: Set<Int> { opened.sections }
-    /// Its spoilers shown, sections opened or shut, code blocks shown in full: kept with the
-    /// conversation (`MessageOpenings`), so they stay as they are when this view is made again.
-    @Environment(\.messageOpenings) private var openings
-    private var opened: MessageOpenings.Row { openings.row(rowID) }
-    /// In the conversation's table, which draws the read receipts over its rows (`ReceiptPlacement`).
-    @Environment(\.receiptPlacement) private var receiptPlacement
-    /// The layout the row was last drawn in, for its receipts to check before they say where they are.
-    @State private var drawnLayout = DrawnLayout()
     /// The bubble layout's measurements, to put the hover actions beside the bubble.
     @State private var bubbleSizes = BubbleSizes()
+    /// Beside other pictures: how far the row goes on from this one's start, for its hover actions.
+    @State private var roomForActions = RoomForActions()
     private static let bubbleRowSpace = "bubbleRow"
     @Environment(\.messageLayout) private var layout
     @Environment(\.emojiSize) private var emojiSize
     @Environment(\.ircNameWidth) private var nameWidth
+    @Environment(\.ircOwnNameWidth) private var ownNameWidth
     @Environment(\.timelineWidth) private var timelineWidth
     @Environment(\.bubblesOnContentBackground) private var onContentBackground
+    @Environment(\.rowOffer) private var rowOffer
+    /// All of it, for what's measured before it's laid out (macOS 12).
+    @Environment(\.self) private var environment
 
-    /// What is left for the message itself once a scroll bar, the margins, the read-receipt gutter
-    /// and the avatar (or, in the IRC layout, the time and name columns) have taken theirs, and the
-    /// gap after it, before the gutter: a picture as wide as this pushed its receipts out of view.
+    /// The conversation's width, but for a scroll bar that's always there.
+    private var messagesWidth: CGFloat { TimelineView.messagesWidth(in: timelineWidth) }
+
+    /// What is left for the message itself.
     private var contentWidth: CGFloat {
-        guard timelineWidth > 0 else { return .infinity }
-        // Bubbles keep their read receipts beside them, not in a gutter.
-        let available = timelineWidth - TimelineView.scrollerWidth - 32 - (layout == .bubbles ? 0 : ReceiptView.gutter)
-        switch layout {
-        case .modern:
-            return max(120, available - 32 - 10 - 10)
-        case .irc:
-            return max(120, available - IRCNameColumn.leading - nameWidth - 8 - 8)
-        case .bubbles:
-            // A bubble takes at most four fifths of the width, and no more than reads well.
-            let avatar = bubbleShowsSender ? Bubble.avatarSize + Bubble.avatarGap : 0
-            let bubble = min((available - avatar) * 0.8, 620)
-            return max(120, bubble - Bubble.tailWidth - Bubble.textInset.leading - Bubble.textInset.trailing)
-        }
+        layout == .irc ? side.widest(in: room) : room
     }
 
+    /// The same for its words, which in the IRC layout stop shorter still if they're yours.
+    private var textWidth: CGFloat {
+        layout == .irc ? side.widestWords(in: room) : room
+    }
+
+    /// Where it is in the IRC layout.
+    private var side: IRCSide { timeline.ircSide(of: message, names: nameWidth, ownNames: ownNameWidth) }
+
+    /// From one side to the other, whoever's it is.
+    private var room: CGFloat {
+        MessageLayoutWidths.content(in: messagesWidth, layout: layout, names: side.names,
+                                    showsSender: bubbleShowsSender, isOneToOne: timeline.isOneToOne)
+    }
+
+    /// The read receipts' room at the row's end.
+    private var gutter: CGFloat { MessageLayoutWidths.gutter(layout, isOneToOne: timeline.isOneToOne) }
+
+    /// Yours in the IRC layout, which end at the row's right (`IRCColumns`), in most rooms.
+    private var isAtRight: Bool { layout == .irc && timeline.isAtRight(message) }
+
     /// The bubble layout: others' messages carry their avatar and name, in rooms of more than two.
-    private var bubbleShowsSender: Bool { !message.isOwn && !timeline.isOneToOne }
+    static func bubbleShowsSender(_ message: MessageRow, in timeline: RoomTimeline) -> Bool {
+        !message.isOwn && !timeline.isOneToOne
+    }
+
+    private var bubbleShowsSender: Bool { Self.bubbleShowsSender(message, in: timeline) }
+
+    /// What it goes by to the conversation's hover state: its row, or the words of one.
+    private var hoverID: String {
+        piece == .caption ? MessageHoverState.wordsID(of: rowID) : rowID
+    }
 
     /// The action bar stays up while an emoji picker of this message's is open, even with the
     /// pointer elsewhere.
     private var showsActions: Bool {
         // Not under the image viewer: the pointer that opened it is still over this message,
         // and no "left" arrives once the viewer is in the way.
-        (hover.row(rowID).isActive || showsPicker || showsReactionPicker || isMenuOpen || isDevHovered)
+        (hover.row(hoverID).isActive || showsPicker || showsReactionPicker || isMenuOpen || isDevHovered)
             && message.sendState == nil
             && ImageViewerState.shared.item == nil
     }
@@ -3455,9 +3909,9 @@ private struct MessageView: View {
                 // only while the row is drawn in the layout these were laid out in. Switched from
                 // Bubbles to Modern, say, the Bubbles ones can be worked out once more after the
                 // Modern ones, and would put them back beside the bubble.
-                .compatOnGeometryChange(for: CGRect.self, of: { [rowID, layout, drawnLayout] proxy in
+                .compatOnGeometryChange(for: CGRect.self, of: { [rowID, layout] proxy in
                     let frame = proxy.frame(in: .named(ConversationCell.space))
-                    if drawnLayout.layout == layout { receiptPlacement.note(rowID, frame) }
+                    receiptPlacement.note(rowID, frame, of: rowID, in: layout)
                     return frame
                 }) { _ in }
         } else {
@@ -3466,75 +3920,19 @@ private struct MessageView: View {
     }
 
     var body: some View { WithPerceptionTracking {
-        let _ = drawnLayout.layout = layout
+        let _ = receiptPlacement?.layout = layout
+        // A picture among others isn't the one with the row's: they're those of all (`PicturesRow`).
+        let _ = share == .whole && piece == nil ? receiptPlacement?.message = rowID : nil
         // Not asked for while it's hidden.
         let link = shownPreviewLink
         Group {
-            switch layout {
-            case .modern: modernRow
-            case .bubbles: bubbleRow
-            case .irc: ircRow
-            }
-        }
-        .environment(\.messageContentWidth, contentWidth)
-        .environment(\.messageIsHovered, hover.row(rowID).isActive || isDevHovered)
-        .environment(\.messageOpenRow, opened)
-        // A gutter on the right for read receipts, so they never sit on top of the text. Bubbles
-        // keep theirs beside each bubble instead, so yours reach the margin as others' do.
-        .padding(.trailing, layout == .bubbles ? 0 : ReceiptView.gutter)
-        .padding(.top, topPadding)
-        .padding(.bottom, layout == .bubbles ? 1 : 3)
-        .opacity(message.sendState != nil && message.sendState != .failed && !isImage ? 0.55 : 1)
-        // The whole row is the message, gaps and all. Set here, before the action bar goes on,
-        // so the half of the bar that sits over the message above is this message's too: there
-        // the pointer is still on this message, and the bar's buttons take clicks.
-        .contentShape(Rectangle())
-        .background {
-            if isBeingEdited {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.1))
-                    .padding(.horizontal, -8)
-                    .padding(.top, layout == .modern && message.showsHeader ? 4 : 0)
-                    .transition(.fade)
-            }
-            if isHighlighted {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.2))
-                    .padding(.horizontal, -8)
-                    .padding(.top, layout == .modern && message.showsHeader ? 4 : 0)
-                    .transition(.fade)
-            }
-            // Ties the floating actions to the message they act on. Not in the bubble layout,
-            // where they sit beside the bubble itself.
-            if showsActions, layout != .bubbles {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.primary.opacity(0.045))
-                    .padding(.horizontal, -8)
-                    // The row's own padding is the breathing room around the text. A row that
-                    // starts a group has extra space above its avatar, so trim that side.
-                    .padding(.top, layout == .modern && message.showsHeader ? 4 : 0)
-            }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            if layout != .bubbles {
-                receiptMarks()
-                    .padding(.bottom, 3)
-            }
-        }
-        .overlay(alignment: .topTrailing) {
-            // Bubbles have theirs beside the bubble.
-            if showsActions, layout != .bubbles {
-                actionBar
-                    // Rides the top edge of the row, to the left of the receipts column so it
-                    // covers neither this message's read receipts nor the previous one's.
-                    .offset(x: -ReceiptView.gutter, y: actionBarOffset)
-            }
+            if let piece { inStrip(piece) } else { row }
         }
         .onAppear {
             if isDevHovered, DevHooks.hoverText?.hasSuffix("!") == true { showsPicker = true }
         }
-        .onDisappear { hover.forget(rowID) }
-        .onHover { hover.pointer(isOver: $0, message: rowID) }
+        .onDisappear { hover.forget(hoverID) }
+        .onHover { hover.pointer(isOver: $0, message: hoverID) }
         .modifier(MessageActionsMenus(sections: { menuSections(includingReplies: true) }))
         .animation(.easeOut(duration: 0.15), value: isBeingEdited)
         // Asks the server what its link leads to, once for each link while Huddle runs.
@@ -3543,6 +3941,87 @@ private struct MessageView: View {
             await account.linkPreviews.load(link, sentAt: message.date, from: account)
         }
     } }
+
+    /// The message as a row of its own.
+    private var row: some View {
+        Group {
+            switch layout {
+            case .modern: modernRow
+            case .bubbles: bubbleRow
+            case .irc: ircRow
+            }
+        }
+        .environment(\.messageContentWidth, contentWidth)
+        .environment(\.messageIsHovered, hover.row(hoverID).isActive || isDevHovered)
+        .environment(\.messageOpenRow, opened)
+        // Gone to, a very long one is shown whole: what was looked for may be past its first lines.
+        .onChanged(of: isHighlighted, initial: true) { if isHighlighted { opened.showsAllText = true } }
+        .modifier(MessageRowSpace(layout: layout, startsRun: message.showsHeader, gutter: share == .first ? 0 : gutter))
+        .modifier(arrival)
+        // The whole row is the message, gaps and all. Set here, before the action bar goes on,
+        // so the half of the bar that sits over the message above is this message's too: there
+        // the pointer is still on this message, and the bar's buttons take clicks.
+        .contentShape(Rectangle())
+        .background {
+            if isBeingEdited {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.1))
+                    .padding(shadeInsets)
+                    .padding(.top, layout == .modern && message.showsHeader ? 4 : 0)
+                    .transition(.fade)
+            }
+            if isHighlighted {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.2))
+                    .padding(shadeInsets)
+                    .padding(.top, layout == .modern && message.showsHeader ? 4 : 0)
+                    .transition(.fade)
+            }
+            // Ties the floating actions to the message they act on. Not in the bubble layout,
+            // where they sit beside the bubble itself.
+            if showsActions, layout != .bubbles {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(0.045))
+                    .padding(shadeInsets)
+                    // The row's own padding is the breathing room around the text. A row that
+                    // starts a group has extra space above its avatar, so trim that side.
+                    .padding(.top, layout == .modern && message.showsHeader ? 4 : 0)
+            }
+        }
+        .overlay(alignment: Alignment(horizontal: .trailing, vertical: layout == .irc ? .rowMiddle : .receiptLine)) {
+            if layout != .bubbles {
+                Group {
+                    switch share {
+                    case .whole: receiptMarks()
+                    case .answer: rowReceipts
+                    case .first: EmptyView()
+                    }
+                }
+                .levelWithLastLine()
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            // Bubbles have theirs beside the bubble.
+            if showsActions, layout != .bubbles, share != .first {
+                actionBar
+                    // Rides the top edge of the row, to the left of the receipts column so it
+                    // covers neither this message's read receipts nor the previous one's.
+                    .offset(x: -gutter - clearOfReactions, y: actionBarOffset)
+            }
+        }
+        .overlay {
+            // Before yours, or from the row's start on where it's wider than there's room for.
+            if showsActions, share == .first {
+                ActionsAbove(room: .infinity, foot: topPadding + 1) { actionBar.fixedSize() }
+            }
+        }
+    }
+
+    /// How far what's lit up behind the row reaches past it: up to where yours beside it would be,
+    /// so that the two meet.
+    private var shadeInsets: EdgeInsets {
+        EdgeInsets(top: 0, leading: -8, bottom: 0, trailing: share == .first ? 8 - IRCLine.gap : -8)
+    }
 
     /// How tall the hover bar is: its buttons and the padding around them.
     private static let actionBarHeight: CGFloat = 32
@@ -3553,14 +4032,17 @@ private struct MessageView: View {
     /// one to the other.
     private var actionBarOffset: CGFloat { topPadding + 1 - Self.actionBarHeight }
 
-    /// Space above the message: more where a run of one person's messages starts.
-    private var topPadding: CGFloat {
-        switch layout {
-        case .modern: message.showsHeader ? 9 : 3
-        case .bubbles: message.showsHeader ? 8 : 1
-        case .irc: 3
-        }
+    /// How much further left the hover bar is where reactions are at the rows' right end: it would
+    /// be over those of the message above, and in the way of clicking them coming from below. By the
+    /// widest there are, for it to be in the same place from one message to the next.
+    private var clearOfReactions: CGFloat {
+        guard layout == .irc, timeline.putsOwnAtLeft, timeline.widestReactions > 0 else { return 0 }
+        let bar = CGFloat(barReactions.count) * 29 + 105
+        return max(0, min(timeline.widestReactions + 6, contentWidth / 2, contentWidth - bar))
     }
+
+    /// Space above the message.
+    private var topPadding: CGFloat { MessageRowSpace.top(layout, startsRun: message.showsHeader) }
 
     // MARK: Menus
 
@@ -3597,7 +4079,7 @@ private struct MessageView: View {
         case .text(let text), .emote(let text):
             share.append(.init("Copy Text") { MessageClipboard.copy(text: text, html: message.html) })
         case .image(let image) where message.sendState == nil:
-            share.append(.init("Open") { actions.openImage(image, nil, hideFromViewer) })
+            share.append(.init("Open") { actions.openImage(message, image, nil) })
             share.append(.init("Copy Image") {
                 Task {
                     if let data = try? await media.imageFile(source: image.media.source) { ImagePasteboard.copy(data) }
@@ -3655,12 +4137,6 @@ private struct MessageView: View {
         timeline.setMediaHidden(isHidden, eventID)
     }
 
-    /// For the image viewer: hides the picture it shows, for a message that's been sent.
-    private var hideFromViewer: (() -> Void)? {
-        guard let eventID = message.eventID, message.sendState == nil else { return nil }
-        return { [timeline] in timeline.setMediaHidden(true, eventID) }
-    }
-
     /// When this account is to be reminded of the message, if it is, and whether that's now.
     private var reminderDue: Date? { message.eventID.flatMap { timeline.reminders[$0] } }
     private var reminderIsDue: Bool { message.eventID.map { timeline.dueReminders.contains($0) } ?? false }
@@ -3677,100 +4153,157 @@ private struct MessageView: View {
     }
 
     private var modernRow: some View {
-        HStack(alignment: .top, spacing: 10) {
-            if message.showsHeader {
-                senderButton {
-                    AvatarView(media: media,
-                               url: message.senderAvatarURL,
-                               name: message.senderName,
-                               seed: message.sender,
-                               size: 32)
-                }
-            } else {
-                Color.clear.frame(width: 32, height: 1)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                if message.showsHeader {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        senderButton {
-                            Text(message.senderName)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(NameColors.shared.color(for: message.sender, inRoom: timeline.roomID))
-                        }
-                        Text(message.date.formatted(date: .omitted, time: .shortened))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        if hasMarks { MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue) }
-                    }
-                }
-                content
-            }
-            Spacer(minLength: 0)
+        ModernRow(message: message, timeline: timeline, media: media,
+                  marks: hasMarks ? MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue) : nil) {
+            content
         }
     }
 
-    /// Time, sender, text on one line, with the names in a column so the text lines up.
     private var ircRow: some View {
-        // Time and name share a baseline with each other, and sit at the top of the message. The
-        // name is set in the body's own size, so against text its baseline matches the first
-        // line; against a picture or an audio player, which have no baseline, it marks the top.
-        // A message of large emoji is one line of text all the same: time and name sit on its
-        // baseline, as they would beside ordinary text, rather than up at the top of the tall line.
-        HStack(alignment: isLargeEmoji && message.replyTo == nil ? .firstTextBaseline : .top, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(message.date.formatted(date: .omitted, time: .shortened))
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 54, alignment: .trailing)
-                senderButton { ircName }
-                    .frame(width: nameWidth, alignment: .trailing)
-                    .help(message.sender)
-            }
-            VStack(alignment: .leading, spacing: 3) { content }
-            Spacer(minLength: 0)
+        IRCRow(message: message, date: message.date, timeline: timeline, media: media) {
+            BesideWords(rules: BesideWordsLayout(isWords: isWords, chipsAtEnd: timeline.putsOwnAtLeft, endsAtRight: isAtRight,
+                                                 isShared: share != .whole, widestWords: widestWords,
+                                                 widest: share == .whole ? contentWidth : .infinity),
+                        width: rowRoom, showing: shown,
+                        tallest: isOpenedLongText ? LongText.shortHeight : BesideWordsLayout.tallest,
+                        extra: message.reactions.isEmpty ? 0 : AddReactionChip.smallWidth + ChipRows.spacing,
+                        words: bodyView,
+                        chips: hasMarks || !message.reactions.isEmpty || threadToOpen != nil ? chips : nil,
+                        quote: showsReply && message.replyTo != nil ? replyAside : nil)
+            linkPreview(maxWidth: contentWidth)
+            problems
         }
     }
 
-    /// The sender, in the IRC layout's narrow column. A name someone else here goes by too comes
-    /// with the sender's Matrix ID (ShownName.person): here on a line of its own under the name,
-    /// shortened in the middle if it must be, so that both what tells two people on one server
-    /// apart ("@alice", "@alice_") and the server ("…:example.org", "…:evil.org") stay in view.
-    /// Cut short on one line, one or the other would go.
-    @ViewBuilder private var ircName: some View {
-        let color = NameColors.shared.color(for: message.sender, inRoom: timeline.roomID)
-        let idSuffix = " (\(message.sender))"
-        if message.senderName.hasSuffix(idSuffix) {
-            VStack(alignment: .trailing, spacing: 0) {
-                Text(message.senderName.dropLast(idSuffix.count))
-                    .fontWeight(.semibold)
-                    .foregroundStyle(color)
-                    .lineLimit(1)
-                Text(message.sender)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-        } else {
-            Text(message.senderName)
-                .fontWeight(.semibold)
-                .foregroundStyle(color)
-                .lineLimit(1)
-                .truncationMode(.tail)
+    /// The room there is for it on its row, from its name to the other end (`BesideWords.width`).
+    private var rowRoom: CGFloat? {
+        switch rowOffer {
+        case .whole: room
+        case .ideal: nil
+        case .least: 0
+        case .part(let width): max(0, width - IRCColumns.words(names: side.names) - (share == .first ? 0 : gutter))
         }
     }
 
-    /// The message itself with what hangs under it; for the modern and IRC layouts.
+    /// What decides how wide it is and what's beside it, for the rows measured before they're laid
+    /// out (`MeasureCache`).
+    private var shown: AnyHashable {
+        [AnyHashable(Shown(message)), AnyHashable(shownSpoilers), AnyHashable(toggledSections), AnyHashable(opened.showsAllText),
+         AnyHashable(opened.codeBlocks), AnyHashable(isMediaHidden), AnyHashable(emojiSize), AnyHashable(textWidth),
+         AnyHashable(searchingFor), AnyHashable(hasMarks), AnyHashable(isAtRight), AnyHashable(timeline.nameVersion),
+         AnyHashable(message.replyTo.map { timeline.hiddenMedia.contains($0.eventID) } ?? false)]
+    }
+
+    /// Yours keep to the right however long they are, tables and blocks of code less so. Two on one
+    /// row fit on one line (`IRCLineFit`), and take it.
+    private var widestWords: CGFloat {
+        guard share == .whole else { return .infinity }
+        switch message.body {
+        case .text(let text):
+            let segments = rendered(text).segments
+            if segments.count == 1, case .text = segments[0] { return textWidth }
+            return contentWidth
+        case .emote: return textWidth
+        default: return contentWidth
+        }
+    }
+
+    /// How wide its words are beside its reactions, near enough, for cutting it short: about 47
+    /// points for each.
+    private var textWidthBesideChips: CGFloat {
+        guard layout == .irc, !message.reactions.isEmpty || threadToOpen != nil else { return textWidth }
+        let chips = CGFloat(message.reactions.count) * 47 + (threadToOpen == nil ? 0 : 60) + AddReactionChip.smallWidth + BesideWordsLayout.gap
+        let left = contentWidth - chips
+        return left >= max(BesideWordsLayout.leastWords, contentWidth / 2) ? min(left, textWidth) : textWidth
+    }
+
+    /// Whether it's one that's cut short otherwise.
+    private var isOpenedLongText: Bool {
+        guard opened.showsAllText, case .text(let text) = message.body, !isLargeEmoji else { return false }
+        return LongText.short(rendered(text), width: textWidth) != nil
+    }
+
+    /// Whether it's words, which have what's beside them on their line, rather than a picture, a file or a player.
+    private var isWords: Bool {
+        switch message.body {
+        case .image, .file, .audio, .attachment: false
+        default: true
+        }
+    }
+
+    /// The IRC layout: what goes beside a message's words. Whether it's pinned or has a reminder,
+    /// its reactions, and its thread.
+    private var chips: some View {
+        let size: ChipSize = timeline.putsOwnAtLeft ? .quiet : .small
+        var chips: [ChipRows.Chip] = []
+        if hasMarks {
+            chips.append(.init("marks", width: "marks \(message.isPinned) \(reminderDue != nil)") {
+                MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue, isCompact: true)
+                    .frame(height: ChipRows.rowHeight)
+                    .padding(.trailing, 2)
+            })
+        }
+        let thread = threadToOpen.map { thread, open in
+            ChipRows.Chip("thread", width: "thread \(thread.replyCount) \(thread.hasNewReplies)") { ThreadLink(thread: thread, action: open) }
+        }
+        // At the rows' end, the reactions line up from one row to the next, a thread before them.
+        if timeline.putsOwnAtLeft, let thread { chips.append(thread) }
+        chips += message.reactions.map { chip($0, size: size) }
+        if !timeline.putsOwnAtLeft, let thread { chips.append(thread) }
+        // The chip that adds a reaction, after those there are; its room is kept for it.
+        if !message.reactions.isEmpty {
+            chips.append(.init("add", width: "add", isExtra: true) {
+                if showsActions { addReactionChip(size: size) } else { Color.clear.frame(width: AddReactionChip.smallWidth, height: 1) }
+            })
+        }
+        return ChipRows(endsAtRight: isAtRight || timeline.putsOwnAtLeft, chips)
+        .compatOnGeometryChange(for: CGFloat.self, of: \.size.width) { [timeline, extra = message.reactions.isEmpty ? 0 : AddReactionChip.smallWidth] width in
+            timeline.widestReactions = max(timeline.widestReactions, width - extra)
+        }
+    }
+
+    /// Its thread, where that can be opened from here.
+    private var threadToOpen: (ThreadInfo, () -> Void)? {
+        guard let thread = message.thread, let openThread else { return nil }
+        return (thread, openThread)
+    }
+
+    /// The IRC layout: what it answers, after its words and its reactions.
+    @ViewBuilder private var replyAside: some View {
+        if let reply = message.replyTo {
+            ReplyAside(reply: reply, media: media, isPictureHidden: timeline.hiddenMedia.contains(reply.eventID),
+                       isSearching: searchingFor == reply.eventID) {
+                actions.showOriginal(reply)
+            }
+        }
+    }
+
+    /// The message itself with what hangs under it, in the modern layout.
     @ViewBuilder private var content: some View {
-        // In the modern layout a message that starts a group says so beside its time.
-        if hasMarks, !(layout == .modern && message.showsHeader) {
+        // A message that starts a group says so beside its time.
+        if hasMarks, !message.showsHeader {
             MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue)
         }
         replyQuote
         bodyView
+            .alignmentGuide(.receiptLine, computeValue: receiptLine)
         linkPreview(maxWidth: contentWidth)
+            .alignmentGuide(.receiptLine) { $0[.bottom] - 8 }
         underneath
+    }
+
+    /// Where its read receipts are centred, in the modern layout, with nothing under it: on the last
+    /// line of its words, a few large emoji, or at the foot of a picture, a file or a player.
+    private func receiptLine(_ laid: ViewDimensions) -> CGFloat {
+        let caption: String?? = switch message.body {
+        case .image(let image): .some(image.caption)
+        case .file(let file): .some(file.caption)
+        case .audio(let audio): .some(audio.caption)
+        case .attachment: .some(nil)
+        default: nil
+        }
+        if case .some(nil) = caption { return laid[.bottom] - ReceiptView.face / 2 }
+        return isLargeEmoji || isLargeCustomEmoji ? laid[VerticalAlignment.center] : laid[.lastTextBaseline] - Capitals.half
     }
 
     /// The link a preview is shown for: the message's first to a web page, as Slack has it. Not
@@ -3825,9 +4358,7 @@ private struct MessageView: View {
     /// What hangs under a message: a doubt about its sender, reactions, its thread, and why it
     /// wasn't sent.
     @ViewBuilder private var underneath: some View {
-        if let shield = message.shield {
-            ShieldNote(shield: shield)
-        }
+        shieldNote.levelWithLastLine()
         if !message.reactions.isEmpty {
             // Another reaction, from right where the others are, as Slack has it: shown while
             // the message is hovered, so quiet messages stay uncluttered. On the open side of
@@ -3835,20 +4366,29 @@ private struct MessageView: View {
             // bubble of yours, whose reactions line up on the right.
             let addsFirst = layout == .bubbles && message.isOwn
             HStack(spacing: 4) {
-                if addsFirst, showsActions { addReactionChip }
-                ForEach(message.reactions) { reaction in WithPerceptionTracking {
-                    ReactionChipView(reaction: reaction, names: reactorNames(reaction),
-                                     emoticon: reaction.key.hasPrefix("mxc://")
-                                        ? timeline.emoticons().emoticon(forURL: reaction.key) : nil) {
-                        Task { await timeline.toggleReaction(reaction.key, on: message.itemID) }
-                    }
-                } }
-                if !addsFirst, showsActions { addReactionChip }
+                if addsFirst, showsActions { addReactionChip() }
+                ForEach(message.reactions) { reaction in WithPerceptionTracking { reactionChip(reaction) } }
+                if !addsFirst, showsActions { addReactionChip() }
             }
+            .levelWithLastLine()
         }
         if let thread = message.thread, let openThread {
-            ThreadChip(thread: thread, media: media, action: openThread)
+            ThreadChip(thread: thread, media: media, action: openThread).levelWithLastLine()
         }
+        failureNote.levelWithLastLine()
+    }
+
+    /// A doubt about its sender, and why it wasn't sent.
+    @ViewBuilder private var problems: some View {
+        shieldNote
+        failureNote
+    }
+
+    @ViewBuilder private var shieldNote: some View {
+        if let shield = message.shield { ShieldNote(shield: shield) }
+    }
+
+    @ViewBuilder private var failureNote: some View {
         if message.sendState == .failed {
             HStack(spacing: 8) {
                 Label(message.sendFailure.map { "Not sent: \($0)" } ?? "Not sent", systemImage: "exclamationmark.circle.fill")
@@ -3862,11 +4402,27 @@ private struct MessageView: View {
         }
     }
 
+    /// The same among others in rows (`ChipRows`).
+    private func chip(_ reaction: MessageRow.ReactionChip, size: ChipSize) -> ChipRows.Chip {
+        let isCustom = reaction.key.hasPrefix("mxc://")
+        return .init(reaction.id, width: "\(isCustom ? "custom" : reaction.key) \(reaction.count) \(reaction.isOwn) \(size)") {
+            reactionChip(reaction, size: size)
+        }
+    }
+
+    private func reactionChip(_ reaction: MessageRow.ReactionChip, size: ChipSize = .regular) -> some View {
+        ReactionChipView(reaction: reaction, names: reactorNames(reaction),
+                         emoticon: reaction.key.hasPrefix("mxc://")
+                            ? timeline.emoticons().emoticon(forURL: reaction.key) : nil, size: size) {
+            Task { await timeline.toggleReaction(reaction.key, on: message.itemID) }
+        }
+    }
+
     /// The reactions you've made to this message.
     private var ownReactions: [String] { message.reactions.filter(\.isOwn).map(\.key) }
 
-    private var addReactionChip: some View {
-        AddReactionChip { showsReactionPicker = true }
+    private func addReactionChip(size: ChipSize = .regular) -> some View {
+        AddReactionChip(size: size) { showsReactionPicker = true }
             .popover(isPresented: $showsReactionPicker, arrowEdge: .bottom) { WithPerceptionTracking {
                 // The same picker as the hover actions' add-reaction button.
                 QuickReactionPicker(reacted: ownReactions, custom: timeline.emoticons(), media: media) { emoji in
@@ -3877,42 +4433,186 @@ private struct MessageView: View {
             } }
     }
 
-    // MARK: Bubbles
+    // MARK: Side by side
 
-    /// Yours on the right, others' on the left, each person's run of messages hugging together,
-    /// the time said over the first after a pause.
-    private var bubbleRow: some View {
-        let side: HorizontalAlignment = message.isOwn ? .trailing : .leading
-        return VStack(alignment: side, spacing: 3) {
-            if message.startsAfterPause {
-                Text(message.date.formatted(date: .omitted, time: .shortened))
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 8)
-                    .padding(.bottom, 5)
+    /// A part of the message, its picture being side by side with others (`PictureStripView`): lit
+    /// up, and with its hover actions, on its own.
+    private func inStrip(_ piece: StripPiece) -> some View {
+        stripContent(piece)
+            .environment(\.messageContentWidth, contentWidth)
+            .environment(\.messageIsHovered, hover.row(hoverID).isActive || isDevHovered)
+            .environment(\.messageOpenRow, opened)
+            .modifier(arrival)
+    }
+
+    /// If it's being sent from here.
+    private var arrival: SentArrival {
+        SentArrival(rowID: rowID, message: message, timeline: timeline, layout: layout,
+                    isSending: message.sendState != nil && message.sendState != .failed && !isImage)
+    }
+
+    @ViewBuilder private func stripContent(_ piece: StripPiece) -> some View {
+        switch piece {
+        case .quote(isBeside: true):
+            replyAside
+        case .quote(isBeside: false):
+            besideStrip {
+                if layout == .irc { replyAside } else { replyQuote.padding(layout == .bubbles ? bubbleSide : [], Bubble.tailWidth) }
             }
-            if message.showsHeader, bubbleShowsSender {
-                senderButton {
-                    Text(message.senderName)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(NameColors.shared.color(for: message.sender, inRoom: timeline.roomID))
-                }
-                    .padding(.leading, Bubble.avatarSize + Bubble.avatarGap + Bubble.tailWidth + Bubble.textInset.leading)
-            }
-            HStack(alignment: .bubbleFoot, spacing: Bubble.avatarGap) {
-                if message.isOwn { Spacer(minLength: besideBubble) }
-                if bubbleShowsSender {
-                    if message.endsRun {
-                        senderButton {
-                            AvatarView(media: media, url: message.senderAvatarURL, name: message.senderName,
-                                       seed: message.sender, size: Bubble.avatarSize)
-                        }
+        case .caption:
+            if case .image(let image) = message.body, let caption = image.caption {
+                besideStrip {
+                    if layout == .bubbles {
+                        opensLinks(bubbled { captionText(caption).lastLineOfText() })
                     } else {
-                        Color.clear.frame(width: Bubble.avatarSize, height: 1)
+                        opensLinks(captionText(caption)).lastLineOfText()
                     }
                 }
-                VStack(alignment: side, spacing: 3) {
+            }
+        case .picture(let size, let hasActions):
+            if case .image(let image) = message.body {
+                let isLit = isHighlighted || isBeingEdited
+                picture(image, frame: size)
+                    .overlay(alignment: .bottomLeading) { reactionsOnPicture(of: size) }
+                    .overlay(alignment: .topLeading) {
+                        if hasMarks {
+                            MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue, isCompact: true)
+                                .modifier(OnPicture())
+                                .padding(5)
+                        }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if let thread = message.thread, let openThread { threadOnPicture(thread, open: openThread).padding(5) }
+                    }
+                    .overlay {
+                        if isLit || showsActions {
+                            RoundedRectangle(cornerRadius: min(10, min(size.width, size.height) * 0.18), style: .continuous)
+                                .strokeBorder(Color.accentColor.opacity(isLit ? 1 : 0.7), lineWidth: isLit ? 3 : 1.5)
+                                .allowsHitTesting(false)
+                                .transition(.fade)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    // After the picture's shape for clicks, which would leave them out, above it.
+                    .overlay { if hasActions { actionsAbove } }
+                    .modifier(RoomFromHere(room: roomForActions, end: rowEnd))
+            }
+        }
+    }
+
+    /// What's above a strip of pictures or under it, of its first one's message, lit up behind the
+    /// words alone, with the hover actions.
+    @ViewBuilder private func besideStrip(@ViewBuilder content: () -> some View) -> some View {
+        if layout == .bubbles {
+            content()
+                .contentShape(Rectangle())
+                // Over the bubble, not its tail.
+                .overlay { actionsAbove.padding(bubbleSide, Bubble.tailWidth) }
+                .modifier(RoomFromHere(room: roomForActions, end: rowEnd))
+        } else {
+            let inset: CGFloat = 6
+            content()
+                .padding(.horizontal, inset)
+                .padding(.vertical, 1.5)
+                .background {
+                    let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    if isBeingEdited { shape.fill(Color.accentColor.opacity(0.1)).transition(.fade) }
+                    if isHighlighted { shape.fill(Color.accentColor.opacity(0.2)).transition(.fade) }
+                    if showsActions { shape.fill(Color.primary.opacity(0.06)) }
+                }
+                .overlay { actionsAbove }
+                .modifier(RoomFromHere(room: roomForActions, end: rowEnd))
+                .frame(maxWidth: .infinity, alignment: isAtRight ? .trailing : .leading)
+                // The rest of the row is the message's, to click as to point at. Behind the words,
+                // as a shape for clicks of its own would leave out the actions above them.
+                .background { Color.clear.contentShape(Rectangle()) }
+                // Its highlight reaches past the words, which are in line with the pictures.
+                .padding(isAtRight ? .trailing : .leading, -inset)
+        }
+    }
+
+    /// Where the row ends that this is a part of: its hover actions stay within it.
+    private var rowEnd: CGFloat {
+        (timelineWidth > 0 ? messagesWidth : 700) - ConversationTableController.margin - gutter
+    }
+
+    @ViewBuilder private var actionsAbove: some View {
+        if showsActions, roomForActions.width > 0 {
+            ActionsAbove(room: roomForActions.width) {
+                if layout == .bubbles {
+                    roundActions.modifier(HoverBarPlace(hover: hover, rowID: hoverID)).fixedSize()
+                } else {
+                    actionBar.fixedSize()
+                }
+            }
+        }
+    }
+
+    /// On a picture's lower left corner, in as many rows as they need, up to half its height;
+    /// past that, how many others there are.
+    @ViewBuilder private func reactionsOnPicture(of size: CGSize) -> some View {
+        let reactions = message.reactions
+        if !reactions.isEmpty {
+            let rows = max(1, ((size.height / 2 + ChipRows.spacing) / (ChipRows.rowHeight + ChipRows.spacing)).rounded(.down))
+            let width = max(20, size.width - 10)
+            let height = rows * ChipRows.rowHeight + (rows - 1) * ChipRows.spacing
+            Group {
+                if #available(macOS 13.0, *), !MeasuredLayout.isNeeded {
+                    ViewThatFits(in: .vertical) {
+                        reactionRows(reactions.count)
+                        ForEach((1..<max(2, reactions.count)).reversed(), id: \.self) { reactionRows($0) }
+                    }
+                } else {
+                    let shown = (1...reactions.count).last { reactionRows($0).size(in: width, environment).height <= height }
+                    reactionRows(shown ?? 1).environment(\.offeredWidth, width)
+                }
+            }
+            .frame(width: width, height: height, alignment: .bottomLeading)
+            .padding(5)
+        }
+    }
+
+    /// This many of its reactions, and how many others there are.
+    private func reactionRows(_ count: Int) -> ChipRows {
+        var chips = message.reactions.prefix(count).map { chip($0, size: .onPicture) }
+        let others = message.reactions.count - chips.count
+        if others > 0 {
+            chips.append(.init("others", width: "others \(others)") {
+                Text("+\(others)")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .modifier(OnPicture())
+            })
+        }
+        if showsActions {
+            chips.append(.init("add", width: "add", isExtra: true) { addReactionChip(size: .onPicture) })
+        }
+        return ChipRows(chips)
+    }
+
+    private func threadOnPicture(_ thread: ThreadInfo, open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            HStack(spacing: 3) {
+                Image(systemName: "bubble.left.and.text.bubble.right")
+                    .font(.system(size: 10, weight: .medium))
+                Text("\(thread.replyCount)")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(thread.hasNewReplies ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+            .modifier(OnPicture())
+        }
+        .buttonStyle(.plain)
+        .help(thread.replyCount == 1 ? "Open thread, 1 reply" : "Open thread, \(thread.replyCount) replies")
+        .accessibilityLabel(thread.replyCount == 1 ? "Open thread, 1 reply" : "Open thread, \(thread.replyCount) replies")
+    }
+
+    // MARK: Bubbles
+
+    private var bubbleRow: some View {
+        BubbleRow(first: message, last: message, showsSender: bubbleShowsSender, timeline: timeline, media: media) {
+                VStack(alignment: message.isOwn ? .trailing : .leading, spacing: 3) {
                     if hasMarks {
                         MessageMarks(isPinned: message.isPinned, reminder: reminderDue, reminderIsDue: reminderIsDue)
                             .padding(bubbleSide, Bubble.tailWidth + Bubble.textInset.leading)
@@ -3926,14 +4626,7 @@ private struct MessageView: View {
                         // shifting anything.
                         .overlay(alignment: Alignment(horizontal: message.isOwn ? .lastBubbleLeading : .lastBubbleTrailing,
                                                       vertical: .receiptLine)) {
-                            receiptMarks()
-                                .fixedSize()
-                                .compatOnGeometryChange(for: CGFloat.self, of: \.size.width) { bubbleSizes.receiptsWidth = $0 }
-                                // Just outside the bubble's edge, either side. (From the
-                                // width: a guide set first would move the other.)
-                                .alignmentGuide(.lastBubbleLeading) { $0.width + 6 }
-                                .alignmentGuide(.lastBubbleTrailing) { _ in -6 }
-                                .alignmentGuide(.receiptLine) { $0[VerticalAlignment.center] }
+                            receiptMarks().modifier(BesideBubble { bubbleSizes.receiptsWidth = $0 })
                         }
                         .overlay(alignment: message.isOwn ? .leading : .trailing) {
                             if showsActions { bubbleActions }
@@ -3944,26 +4637,14 @@ private struct MessageView: View {
                         .padding(bubbleSide, Bubble.tailWidth)
                 }
                 .widthCap(widestBubble)
-                if !message.isOwn { Spacer(minLength: besideBubble) }
-            }
-            .coordinateSpace(name: Self.bubbleRowSpace)
-            .compatOnGeometryChange(for: CGFloat.self, of: \.size.width) { bubbleSizes.rowWidth = $0 }
         }
+        .coordinateSpace(name: Self.bubbleRowSpace)
+        .compatOnGeometryChange(for: CGFloat.self, of: \.size.width) { bubbleSizes.rowWidth = $0 }
     }
 
     /// The widest a bubble gets, with its tail.
     private var widestBubble: CGFloat {
-        contentWidth + Bubble.tailWidth + Bubble.textInset.leading + Bubble.textInset.trailing
-    }
-
-    /// The least room kept free beside a bubble. On macOS 12, whose bubbles have no cap of their
-    /// own (`widthCap`), as much as leaves the bubble no more than its widest.
-    private var besideBubble: CGFloat {
-        let least: CGFloat = 56
-        if #available(macOS 13.0, *) { return least }
-        guard timelineWidth > 0 else { return least }
-        let avatar = bubbleShowsSender ? Bubble.avatarSize + Bubble.avatarGap : 0
-        return max(least, timelineWidth - TimelineView.scrollerWidth - 32 - avatar - Bubble.avatarGap - widestBubble)
+        MessageLayoutWidths.bubble(in: messagesWidth, showsSender: bubbleShowsSender)
     }
 
     /// The hover actions of the bubble layout: react, reply and more, small and round, beside
@@ -3977,7 +4658,18 @@ private struct MessageView: View {
         let room = message.isOwn ? bubbleSizes.frame.minX : bubbleSizes.rowWidth - bubbleSizes.frame.maxX
         let fits = room >= beyondReceipts + gap + bubbleSizes.actionsWidth
         let outwards = fits ? beyondReceipts + gap + bubbleSizes.actionsWidth : room
-        return HStack(spacing: 4) {
+        return roundActions
+            .compatOnGeometryChange(for: CGFloat.self, of: \.size.width) { bubbleSizes.actionsWidth = $0 }
+            .offset(x: message.isOwn ? -outwards : outwards,
+                    y: fits ? 0 : -(bubbleSizes.frame.height / 2 + 13 - Bubble.textInset.top + 1))
+            // Nothing until the row has been measured, rather than a moment on top of the bubble.
+            .opacity(bubbleSizes.rowWidth > 0 ? 1 : 0)
+            .modifier(HoverBarPlace(hover: hover, rowID: hoverID))
+    }
+
+    /// React, reply and more: the first nearest the bubble.
+    private var roundActions: some View {
+        HStack(spacing: 4) {
             if message.isOwn {
                 moreButton
                 replyButton
@@ -3988,12 +4680,6 @@ private struct MessageView: View {
                 moreButton
             }
         }
-        .compatOnGeometryChange(for: CGFloat.self, of: \.size.width) { bubbleSizes.actionsWidth = $0 }
-        .offset(x: message.isOwn ? -outwards : outwards,
-                y: fits ? 0 : -(bubbleSizes.frame.height / 2 + 13 - Bubble.textInset.top + 1))
-        // Nothing until the row has been measured, rather than a moment on top of the bubble.
-        .opacity(bubbleSizes.rowWidth > 0 ? 1 : 0)
-        .modifier(HoverBarPlace(hover: hover, rowID: rowID))
     }
 
     private var reactButton: some View {
@@ -4032,27 +4718,17 @@ private struct MessageView: View {
         case .text where isLargeEmoji:
             VStack(alignment: side, spacing: 3) {
                 replyQuote
-                bodyView
+                bodyView.levelWithLastLine()
             }
             .padding(bubbleSide, Bubble.tailWidth)
             .help(message.date.formatted(date: .abbreviated, time: .shortened))
         case .image(let image):
             VStack(alignment: side, spacing: 3) {
                 replyQuote.padding(bubbleSide, Bubble.tailWidth)
-                ImageMessageView(image: image, media: media, sendState: message.sendState,
-                                 uploadProgress: message.uploadProgress,
-                                 localPreview: message.localPreview,
-                                 open: { actions.openImage(image, $0, hideFromViewer) },
-                                 cancelUpload: message.sendState == nil ? nil : {
-                                     Task { await timeline.discard(message.itemID) }
-                                 },
-                                 isHidden: isMediaHidden,
-                                 show: { setMediaHidden(false) })
+                picture(image)
                     .padding(bubbleSide, Bubble.tailWidth)
                     .help(message.date.formatted(date: .abbreviated, time: .shortened))
-                if let caption = image.caption {
-                    bubbled { RichMessageText(rendered: rendered(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled) }
-                }
+                if let caption = image.caption { bubbled { captionText(caption).lastLineOfText() } }
             }
         case .file(let file):
             VStack(alignment: side, spacing: 3) {
@@ -4060,9 +4736,7 @@ private struct MessageView: View {
                 attachedFile(file)
                     .padding(bubbleSide, Bubble.tailWidth)
                     .help(message.date.formatted(date: .abbreviated, time: .shortened))
-                if let caption = file.caption {
-                    bubbled { RichMessageText(rendered: rendered(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled) }
-                }
+                if let caption = file.caption { bubbled { captionText(caption).lastLineOfText() } }
             }
         case .audio(let audio):
             VStack(alignment: side, spacing: 3) {
@@ -4071,7 +4745,7 @@ private struct MessageView: View {
                     AudioMessageView(id: message.eventID ?? audio.media.url, audio: audio,
                                      media: media, owner: timeline)
                     if let caption = audio.caption {
-                        (Text(caption.linkified) + editedLabel).textSelection(.enabled)
+                        (Text(caption.linkified) + editedLabel).textSelection(.enabled).lastLineOfText()
                     }
                 }
             }
@@ -4085,7 +4759,7 @@ private struct MessageView: View {
         default:
             bubbled {
                 replyQuote
-                bodyView
+                if isLargeCustomEmoji { bodyView.levelWithLastLine() } else { bodyView.lastLineOfText() }
             }
         }
     }
@@ -4161,7 +4835,7 @@ private struct MessageView: View {
         .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
         // On the bar, the pointer stays with this message, even over the message above.
         .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .modifier(HoverBarPlace(hover: hover, rowID: rowID))
+        .modifier(HoverBarPlace(hover: hover, rowID: hoverID))
     }
 
     /// The people behind a reaction, by name, with "You" for this account and first.
@@ -4173,12 +4847,7 @@ private struct MessageView: View {
 
     /// The message with its formatting, links, mention pills, segments, and custom-emoji sources.
     private func rendered(_ text: String) -> RenderedMessage {
-        let names = !message.mentionedNames.isEmpty || text.contains("@")
-            || message.html?.contains("@") == true || message.html?.contains("%40") == true ? timeline.nameVersion : 0
-        return MessageFormatter.renderMessageCached(text: text, html: message.html, mentionsRoom: message.mentionsRoom,
-                                                    ownUserID: timeline.ownUserID, names: names,
-                                                    shownSpoilers: shownSpoilers, toggledSections: toggledSections,
-                                                    name: timeline.knownName(for:), roomName: timeline.roomName)
+        message.rendered(text, in: timeline, shownSpoilers: shownSpoilers, toggledSections: toggledSections)
     }
 
     /// Whether this is a message of nothing but a few emoji, drawn large.
@@ -4202,8 +4871,10 @@ private struct MessageView: View {
     /// The message's content. A click on a spoiler shows it; on a room's link, opens the room
     /// (or asks to join it); other links open as LinkPolicy says. For VoiceOver, whose press on
     /// a link doesn't come as a click, Show Spoilers shows them all.
-    private var bodyView: some View {
-        bodyContent
+    private var bodyView: some View { opensLinks(bodyContent) }
+
+    private func opensLinks(_ content: some View) -> some View {
+        content
             // Where its links go, for a click on one before macOS 15 (LinkClicks).
             .linkClickHandler()
             // A mention shows the person's card (PersonCard).
@@ -4228,16 +4899,30 @@ private struct MessageView: View {
             }
     }
 
-    /// The sender's name or picture, which shows their card on a click.
-    private func senderButton(@ViewBuilder label: () -> some View) -> some View {
-        PersonCardButton(userID: message.sender, timeline: timeline, media: media,
-                         avatarURL: message.senderAvatarURL, label: label)
-    }
-
     /// How many spoilers the message has: at most, as many as its HTML names.
     private var spoilerCount: Int {
         guard let html = message.html, html.contains("data-mx-spoiler") else { return 0 }
         return html.components(separatedBy: "data-mx-spoiler").count - 1
+    }
+
+    private func picture(_ image: ImageAttachment, frame: CGSize? = nil) -> some View {
+        ImageMessageView(image: image, media: media, sendState: message.sendState,
+                         uploadProgress: message.uploadProgress,
+                         localPreview: message.localPreview,
+                         open: { actions.openImage(message, image, $0) },
+                         cancelUpload: message.sendState == nil ? nil : {
+                             Task { await timeline.discard(message.itemID) }
+                         },
+                         isHidden: isMediaHidden,
+                         show: { setMediaHidden(false) },
+                         frame: frame,
+                         reshaped: pictureReshaped)
+    }
+
+    private func captionText(_ caption: String) -> some View {
+        LongMessageText(rendered: rendered(caption), trailing: message.isEdited ? editedLabel : nil, width: textWidth)
+            // The widest there is but in the IRC layout, whose words stop shorter if they're yours.
+            .widthCap(textWidth < contentWidth ? textWidth : .infinity, showing: shown)
     }
 
     @ViewBuilder private var bodyContent: some View {
@@ -4256,9 +4941,8 @@ private struct MessageView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 1)
         case .text(let text):
-            RichMessageText(rendered: rendered(text), trailing: message.isEdited ? editedLabel : nil)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            LongMessageText(rendered: rendered(text), trailing: message.isEdited ? editedLabel : nil, width: textWidth,
+                            besideChips: textWidthBesideChips)
         case .emote(let text):
             let r = rendered(text)
             CustomEmojiText(sources: r.allEmojiSources) { drawnOver in
@@ -4269,31 +4953,19 @@ private struct MessageView: View {
                 .loadsCustomEmoji(sources: r.allEmojiSources)
                 .textSelection(.enabled)
         case .image(let image):
-            VStack(alignment: .leading, spacing: 4) {
-                ImageMessageView(image: image, media: media, sendState: message.sendState,
-                                 uploadProgress: message.uploadProgress,
-                                 localPreview: message.localPreview,
-                                 open: { actions.openImage(image, $0, hideFromViewer) },
-                                 cancelUpload: message.sendState == nil ? nil : {
-                                     Task { await timeline.discard(message.itemID) }
-                                 },
-                                 isHidden: isMediaHidden,
-                                 show: { setMediaHidden(false) })
+            VStack(alignment: isAtRight ? .trailing : .leading, spacing: 4) {
+                picture(image)
                     .padding(.vertical, 3)
-                if let caption = image.caption {
-                    RichMessageText(rendered: rendered(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled)
-                }
+                if let caption = image.caption { captionText(caption) }
             }
         case .file(let file):
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: isAtRight ? .trailing : .leading, spacing: 4) {
                 attachedFile(file)
-                if let caption = file.caption {
-                    RichMessageText(rendered: rendered(caption), trailing: message.isEdited ? editedLabel : nil).textSelection(.enabled)
-                }
+                if let caption = file.caption { captionText(caption) }
             }
             .padding(.vertical, 3)
         case .audio(let audio):
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: isAtRight ? .trailing : .leading, spacing: 4) {
                 AudioMessageView(id: message.eventID ?? audio.media.url, audio: audio,
                                  media: media, owner: timeline)
                 if let caption = audio.caption {
@@ -4318,6 +4990,80 @@ private struct MessageView: View {
                 .foregroundStyle(.secondary)
         }
     }
+}
+
+extension MessageRow {
+    /// A text of the message's (its words, or a caption) with its formatting, links and mentions.
+    @MainActor func rendered(_ text: String, in timeline: RoomTimeline, shownSpoilers: Set<Int> = [],
+                             toggledSections: Set<Int> = []) -> RenderedMessage {
+        let names = !mentionedNames.isEmpty || text.contains("@")
+            || html?.contains("@") == true || html?.contains("%40") == true ? timeline.nameVersion : 0
+        return MessageFormatter.renderMessageCached(text: text, html: html, mentionsRoom: mentionsRoom,
+                                                    ownUserID: timeline.ownUserID, names: names,
+                                                    shownSpoilers: shownSpoilers, toggledSections: toggledSections,
+                                                    name: timeline.knownName(for:), roomName: timeline.roomName)
+    }
+}
+
+/// The sender, in a narrow column (the IRC layout's). A name someone else here goes by
+/// too comes with the sender's Matrix ID (ShownName.person): here on a line of its own under the
+/// name, shortened in the middle if it must be, so that both what tells two people on one server
+/// apart ("@alice", "@alice_") and the server ("…:example.org", "…:evil.org") stay in view.
+/// Cut short on one line, one or the other would go.
+struct SenderColumnName: View {
+    let message: MessageRow
+    let roomID: String
+
+    var body: some View { WithPerceptionTracking {
+        let idSuffix = " (\(message.sender))"
+        if message.senderName.hasSuffix(idSuffix) {
+            VStack(alignment: message.isOwn ? .leading : .trailing, spacing: 0) {
+                name(message.senderName.dropLast(idSuffix.count))
+                Text(message.sender)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        } else {
+            name(message.senderName[...])
+        }
+    } }
+
+    private func name(_ name: Substring) -> some View {
+        Text(name)
+            .fontWeight(.medium)
+            .foregroundStyle(NameColors.shared.color(for: message.sender, inRoom: roomID))
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+}
+
+/// Behind what sits on a picture (its reactions, a thread's count), to read on any picture.
+private struct OnPicture: ViewModifier {
+    func body(content: Content) -> some View { WithPerceptionTracking {
+        content
+            .padding(.horizontal, 7)
+            // As tall as the reactions there.
+            .frame(height: 20)
+            .background(.background.opacity(0.92), in: Capsule())
+            .overlay { Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5) }
+            .contentShape(Capsule())
+    } }
+}
+
+/// How far a row of pictures goes on from where one of them starts, for its hover actions to stay
+/// within the row (`ActionsAboveLayout`).
+private struct RoomFromHere: ViewModifier {
+    let room: RoomForActions
+    /// Where the row ends.
+    let end: CGFloat
+
+    func body(content: Content) -> some View { WithPerceptionTracking {
+        content.compatOnGeometryChange(for: CGFloat.self, of: { proxy in
+            max(1, end - proxy.frame(in: .named(ConversationCell.space)).minX)
+        }) { room.width = $0 }
+    } }
 }
 
 /// People matching the "@…" being typed, listed above the composer.
@@ -4550,12 +5296,20 @@ private struct MentionSuggestions: View {
 /// One reaction under a message: the emoji and how many chose it. Yours are drawn in the accent
 /// colour, filled and outlined, so they stand apart from other people's at a glance. Clicking
 /// adds or takes back your own.
+/// How large a message's chips are: under it, beside its words, or on its picture.
+enum ChipSize {
+    /// `quiet`: small, with nothing around it until it's pointed at; yours tinted all the same.
+    case regular, small, onPicture, quiet
+}
+
 private struct ReactionChipView: View {
     let reaction: MessageRow.ReactionChip
     /// Who reacted, "You" first if you did.
     let names: [String]
     /// The custom emoji it is, where it's one to write with here: its name.
     var emoticon: Emoticon?
+    /// Smaller, the emoji are as large, the chip closer around them.
+    var size = ChipSize.regular
     let toggle: () -> Void
     @State private var isHovering = false
 
@@ -4570,22 +5324,24 @@ private struct ReactionChipView: View {
 
     var body: some View { WithPerceptionTracking {
         Button(action: toggle) {
-            HStack(spacing: 4) {
+            let isSmall = size != .regular
+            HStack(spacing: isSmall ? 3 : 4) {
                 if isCustom {
-                    EmoticonImage(url: reaction.key, size: 18)
+                    EmoticonImage(url: reaction.key, size: isSmall ? 16 : 18)
                 } else {
                     Text(reaction.key)
                         .font(.system(size: 14))
                 }
                 Text("\(reaction.count)")
-                    .font(.system(size: 12, weight: reaction.isOwn ? .bold : .medium))
+                    .font(.system(size: isSmall ? 11.5 : 12, weight: reaction.isOwn ? .bold : .medium))
                     .monospacedDigit()
                     .foregroundStyle(reaction.isOwn ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
             }
-            .padding(.leading, 7)
-            .padding(.trailing, 8)
-            .frame(height: 24)
+            .padding(.leading, size == .quiet ? 5 : isSmall ? 6 : 7)
+            .padding(.trailing, size == .quiet ? 5 : isSmall ? 7 : 8)
+            .frame(height: isSmall ? ChipRows.rowHeight : 24)
             .background(fill, in: Capsule())
+            .background { if size == .onPicture { Capsule().fill(.background.opacity(0.92)) } }
             .overlay {
                 Capsule().strokeBorder(stroke, lineWidth: reaction.isOwn ? 1.2 : 0.5)
             }
@@ -4601,13 +5357,15 @@ private struct ReactionChipView: View {
     } }
 
     private var fill: Color {
-        reaction.isOwn
+        if size == .quiet, !isHovering, !reaction.isOwn { return .clear }
+        return reaction.isOwn
             ? Color.accentColor.opacity(isHovering ? 0.26 : 0.17)
             : Color.primary.opacity(isHovering ? 0.11 : 0.06)
     }
 
     private var stroke: Color {
-        reaction.isOwn ? Color.accentColor.opacity(0.85) : Color.primary.opacity(isHovering ? 0.18 : 0.1)
+        if size == .quiet, !isHovering { return .clear }
+        return reaction.isOwn ? Color.accentColor.opacity(0.85) : Color.primary.opacity(isHovering ? 0.18 : 0.1)
     }
 
     /// "You and Bob reacted with 👍", "Bob, Carol and 3 others reacted with 🎉".
@@ -4620,8 +5378,10 @@ private struct ReactionChipView: View {
 
 /// After a message's reactions, while it is hovered: a chip like theirs that adds another.
 private struct AddReactionChip: View {
+    var size = ChipSize.regular
     let action: () -> Void
     @State private var isHovering = false
+    static let smallWidth: CGFloat = 30
 
     var body: some View { WithPerceptionTracking {
         Button(action: action) {
@@ -4629,10 +5389,11 @@ private struct AddReactionChip: View {
                 .foregroundStyle(.secondary)
                 // Centred by eye: the plus stands out past the face's top right.
                 .offset(x: -1, y: 1)
-                .frame(width: 36, height: 24)
-                .background(Color.primary.opacity(isHovering ? 0.11 : 0.06), in: Capsule())
+                .frame(width: size == .regular ? 36 : Self.smallWidth, height: size == .regular ? 24 : ChipRows.rowHeight)
+                .background(Color.primary.opacity(isHovering ? 0.11 : size == .quiet ? 0 : 0.06), in: Capsule())
+                .background { if size == .onPicture { Capsule().fill(.background.opacity(0.92)) } }
                 .overlay {
-                    Capsule().strokeBorder(Color.primary.opacity(isHovering ? 0.18 : 0.1), lineWidth: 0.5)
+                    Capsule().strokeBorder(Color.primary.opacity(isHovering ? 0.18 : size == .quiet ? 0 : 0.1), lineWidth: 0.5)
                 }
                 .contentShape(Capsule())
         }
@@ -4715,8 +5476,11 @@ struct ActionButton<Label: View>: View {
 
 /// What sits at the right of a message: who has read up to it (group rooms), or how far your
 /// own message has got (one grey tick while sending, two grey when sent, two coloured when read).
-private struct ReceiptView: View {
+struct ReceiptView: View {
     static let gutter: CGFloat = 64
+    /// How large a face is.
+    static let face: CGFloat = 16
+    /// The most faces shown, the rest counted.
     private static let maxAvatars = 3
 
     let message: MessageRow
@@ -4738,7 +5502,7 @@ private struct ReceiptView: View {
             Button {
                 showsReaders = true
             } label: {
-                HStack(spacing: 3) {
+                HStack(alignment: .level, spacing: 3) {
                     if message.readers.count > Self.maxAvatars {
                         Text("+\(message.readers.count - Self.maxAvatars)")
                             .font(.system(size: 10, weight: .medium))
@@ -4746,10 +5510,11 @@ private struct ReceiptView: View {
                             .foregroundStyle(.secondary)
                             .compatContentTransitionNumeric()
                             .transition(.fade)
+                            .level(10)
                     }
                     HStack(spacing: -4) {
                         ForEach(message.readers.prefix(Self.maxAvatars).reversed()) { reader in WithPerceptionTracking {
-                            AvatarView(media: media, url: reader.avatarURL, name: reader.name, seed: reader.id, size: 16)
+                            AvatarView(media: media, url: reader.avatarURL, name: reader.name, seed: reader.id, size: Self.face)
                                 .overlay { Circle().strokeBorder(.background, lineWidth: 1.5) }
                                 .matchedGeometryEffect(id: reader.id, in: space, isSource: true)
                                 .transition(reduceMotion ? .fade : .scale(scale: 0.3).combined(with: .fade))
@@ -4840,14 +5605,12 @@ private final class ReadCheck {
     var receiptsWidth: CGFloat = 0
 }
 
-/// The layout a message's row was last drawn in (`MessageView.drawnLayout`): noted as it's drawn,
-/// not watched, so noting it draws nothing again. Written as the row is drawn and read in its
-/// layout, both on the main thread.
-private final class DrawnLayout: @unchecked Sendable {
-    var layout: MessageLayout?
+/// The same for a picture beside others: how far the row goes on from its start (`RoomFromHere`).
+@Perceptible private final class RoomForActions {
+    var width: CGFloat = 0
 }
 
-/// Notes when the user last scrolled (wheel or trackpad, the scroller, paging keys), to
+/// Notes when the user last scrolled (wheel or trackpad, the scroller, Page Up and Down), to
 /// tell their scrolling apart from the content moving by itself.
 @MainActor
 /// Notices the reader scrolling the conversation: only input aimed at it counts. Scrolling the
@@ -4859,12 +5622,12 @@ private final class ScrollInputTracker {
     private var lastInput = Date.distantPast
     /// What it was, for the log.
     private(set) var lastKind = ""
-    /// Whether it went toward the newest message (scrolling down, Page Down, End): that can't
+    /// Whether it went toward the newest message (scrolling down, Page Down): that can't
     /// take the reader away from the end, so the view keeps following it as rows grow meanwhile.
     private(set) var wentTowardNewest = false
 
     /// The reader moved the view recently, away from the end or not knowing which way: a drag of
-    /// the scroll bar, scrolling up, Page Up, Home.
+    /// the scroll bar, scrolling up, Page Up.
     var leftRecently: Bool { isRecent && !wentTowardNewest }
     /// A view covering the conversation, where input has to be to count.
     weak var area: NSView?
@@ -4880,7 +5643,7 @@ private final class ScrollInputTracker {
         guard monitor == nil else { return }
         // Clicks themselves aren't scrolling: a click on a button (a message's actions, the
         // composer's) counted would take the composer growing under it for the user scrolling away.
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseDown, .leftMouseDragged, .keyDown]) { [weak self] event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseDown, .leftMouseDragged]) { [weak self] event in
             self?.note(event)
             return event
         }
@@ -4899,16 +5662,13 @@ private final class ScrollInputTracker {
             if event.scrollingDeltaY != 0, isInside(event) {
                 counts("scroll", towardNewest: event.scrollingDeltaY < 0)
             }
-        case .keyDown:
-            // Page Up, Page Down, Home, End, with the conversation (or its composer) focused.
-            // Other keys are typing; in the room list these scroll the list.
-            if [116, 121, 115, 119].contains(event.keyCode), focusIsInside(event.window) {
-                counts("key", towardNewest: [121, 119].contains(event.keyCode))
-            }
         default:
             break
         }
     }
+
+    /// Page Up or Page Down, about to move the conversation (`ConversationKeys`).
+    func paged(towardNewest: Bool) { counts("key", towardNewest: towardNewest) }
 
     private func counts(_ kind: String, towardNewest: Bool = false) {
         lastInput = Date()
@@ -4933,16 +5693,16 @@ private final class ScrollInputTracker {
         return area.bounds.contains(area.convert(location, from: nil))
     }
 
-    private func focusIsInside(_ window: NSWindow?) -> Bool {
-        guard let area, let window, window === area.window, let responder = window.firstResponder as? NSView else {
-            return false
-        }
-        return area.bounds.intersects(area.convert(responder.bounds, from: responder))
-    }
-
     func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+    }
+
+    /// Stopped for good, the conversation closed: what it tells holds the conversation's view,
+    /// whose state holds this, and neither would ever go.
+    func letGo() {
+        stop()
+        onInput = nil
     }
 }
 
@@ -4955,7 +5715,7 @@ private struct NameColumnHandle: View {
 
     let width: CGFloat
     @Binding var dragged: CGFloat?
-    let fitted: () -> CGFloat
+    let fit: () -> Void
     let commit: (CGFloat) -> Void
     @State private var isHovering = false
     @State private var dragStart: CGFloat?
@@ -4969,8 +5729,8 @@ private struct NameColumnHandle: View {
             .frame(maxHeight: .infinity)
             .overlay {
                 Rectangle()
-                    .fill(Color.accentColor.opacity(dragStart != nil ? 0.8 : 0.5))
-                    .frame(width: 1)
+                    .fill(Color.accentColor)
+                    .frame(width: 2)
                     .opacity(isActive ? 1 : 0)
             }
             .contentShape(Rectangle())
@@ -4994,7 +5754,7 @@ private struct NameColumnHandle: View {
                         updateCursor()
                     }
             )
-            .onTapGesture(count: 2) { commit(fitted()) }
+            .onTapGesture(count: 2, perform: fit)
             .onDisappear {
                 if cursorShown { NSCursor.pop() }
                 cursorShown = false
@@ -5008,7 +5768,7 @@ private struct NameColumnHandle: View {
                     Text("Names column width")
                 }
                 .accessibilityValue("\(Int(width)) points")
-                .accessibilityAction(named: "Fit to Longest Name") { commit(fitted()) }
+                .accessibilityAction(named: "Fit to Longest Name", fit)
             }
     } }
 
@@ -5041,7 +5801,8 @@ private final class JumpCounter {
 
 /// The AppKit table the conversation is in, handed what to show as the
 /// timeline changes.
-private struct ConversationTableHost: NSViewRepresentable {
+struct ConversationTableHost: NSViewRepresentable {
+    let box: ConversationTableBox
     let controller: ConversationTableController
     let items: () -> [ConversationItem]
     let itemsRevision: AnyHashable
@@ -5053,7 +5814,16 @@ private struct ConversationTableHost: NSViewRepresentable {
     let alignsToBottom: Bool
     let content: (ConversationItem) -> AnyView
 
-    func makeNSView(context: Context) -> NSScrollView { controller.scrollView }
+    func makeCoordinator() -> ConversationTableBox { box }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        context.coordinator.shown(controller)
+        return controller.scrollView
+    }
+
+    static func dismantleNSView(_ view: NSScrollView, coordinator: ConversationTableBox) {
+        coordinator.takenDown()
+    }
 
     func updateNSView(_ view: NSScrollView, context: Context) {
         controller.followsNewest = followsNewest
@@ -5188,8 +5958,16 @@ private struct ReadersList: View {
             ForEach(readers) { reader in WithPerceptionTracking {
                 HStack(spacing: 8) {
                     AvatarView(media: media, url: reader.avatarURL, name: reader.name, seed: reader.id, size: 22)
+                    VStack(alignment: .leading, spacing: 0) {
                     Text(reader.name)
                         .lineLimit(1)
+                        if let upTo = reader.upTo {
+                            Text("Up to \(upTo)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
                     Spacer(minLength: 16)
                     if let date = reader.date {
                         Text(date.roomListLabel)
@@ -5205,6 +5983,44 @@ private struct ReadersList: View {
 }
 
 /// "3 replies · Last reply 2 hours ago" under a message, Slack style. Opens the thread.
+/// A message's thread beside its words: how many replies, which opens it.
+private struct ThreadLink: View {
+    let thread: ThreadInfo
+    let action: () -> Void
+    @State private var isHovering = false
+
+    private var count: String { thread.replyCount == 1 ? "1 reply" : "\(thread.replyCount) replies" }
+
+    /// Who replied last, and when.
+    private var last: String {
+        let when = thread.latestDate.map { " \($0.formatted(.relative(presentation: .named, unitsStyle: .wide)))" } ?? ""
+        return thread.latestSenderName.map { "\n\($0) replied last\(when)" } ?? ""
+    }
+
+    var body: some View { WithPerceptionTracking {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if thread.hasNewReplies {
+                    Circle().fill(Color.accentColor).frame(width: 6, height: 6)
+                }
+                Text(thread.hasNewReplies ? "\(count), new" : count)
+                    .font(.system(size: 12, weight: .semibold))
+                    .monospacedDigit()
+                    .underline(isHovering)
+                    .foregroundStyle(Color.accentColor)
+            }
+            .padding(.horizontal, 3)
+            .frame(height: ChipRows.rowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHoverInFrontWindow { isHovering = $0 }
+        .linkPointer()
+        .help("Open thread" + last)
+        .accessibilityLabel("Open thread, \(count)\(thread.hasNewReplies ? ", new replies" : "")")
+    } }
+}
+
 private struct ThreadChip: View {
     let thread: ThreadInfo
     let media: MediaLoader
@@ -5290,16 +6106,6 @@ extension String {
     }
 }
 
-private extension Date {
-    /// "Today", "Yesterday", or the full date.
-    var dayLabel: String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(self) { return "Today" }
-        if calendar.isDateInYesterday(self) { return "Yesterday" }
-        return formatted(date: .complete, time: .omitted)
-    }
-}
-
 /// Timings shared by the timeline's small animations.
 enum Motion {
     /// The Dev build can slow every animation down, to look at one frame by frame.
@@ -5308,6 +6114,10 @@ enum Motion {
 
     /// A reader's avatar moving on: unhurried, settling without a bounce.
     static let receipt = Animation.spring(duration: 0.45, bounce: 0.12).speed(1 / slowdown)
+
+    /// A message rising from the composer into its place, and the ones above making room for it.
+    static let sent = Animation.spring(duration: sentDuration, bounce: 0.16).speed(1 / slowdown)
+    static let sentDuration: TimeInterval = 0.42
 
     /// The thread panel arriving: a soft spring that decelerates into place, no overshoot.
     static let panelIn = Animation.spring(duration: 0.42, bounce: 0.04).speed(1 / slowdown)
@@ -5552,6 +6362,27 @@ private struct ComposerHost<Content: View>: View {
 final class ComposerFieldRef {
     /// A text field; or, on macOS 12, its text view.
     weak var field: NSView?
+    /// Laid out right behind the composer's field.
+    let place = MenuAnchor()
+    /// Where the cursor goes should the field, taking the keyboard before `until`, select all it
+    /// holds; nil for the end.
+    var cursor: (range: NSRange?, until: Date)?
+
+    /// Whether a field is the composer's: the one that's where it is. What it says doesn't tell.
+    /// The emoji picker's search field is as empty as a message not begun yet, and taken for the
+    /// composer's, it was given the emoji picked, which went with the picker as it closed.
+    func isComposers(_ field: NSView) -> Bool {
+        guard let place = place.view, let window = place.window, field.window === window else { return false }
+        return field.convert(field.bounds, to: nil).intersects(place.convert(place.bounds, to: nil))
+    }
+
+    /// How far a field in its place is from being laid out just as it is, to tell one from another
+    /// that overlaps it; nil for a field elsewhere.
+    func distance(to field: NSView) -> CGFloat? {
+        guard isComposers(field), let place = place.view else { return nil }
+        let (laidOut, own) = (field.convert(field.bounds, to: nil), place.convert(place.bounds, to: nil))
+        return abs(laidOut.minX - own.minX) + abs(laidOut.maxX - own.maxX)
+    }
 }
 
 /// What the composer held when an edit began.
@@ -5608,15 +6439,196 @@ struct RoomContext {
     let showPinned: () -> Void
     /// Shows a message that isn't loaded, in a view of its own around it.
     let focus: (String) -> Void
+    /// Shows the room's very start, from its first event on.
+    let focusStart: (String) -> Void
     /// Back to the room as it is now.
     let returnToLive: () -> Void
     /// Whether the room has been marked unread while it is open.
     var isMarkedUnread = false
+    /// Whether it has messages the user hasn't read.
+    var hasUnread = false
     let markRead: () -> Void
     /// Opens the room's details beside it.
     var showInfo: (() -> Void)?
     /// Opens the list of the room's threads beside it.
     var showThreads: (() -> Void)?
+}
+
+/// Marks what's new as seen once its start has been in view for a moment, in front of the user;
+/// and goes there when asked from the menu.
+private struct NewMessagesWatch: ViewModifier {
+    /// The room as it is now, whichever part of it this view shows; nil in a thread.
+    let live: RoomTimeline?
+    let isLive: Bool
+    let isShown: Bool
+    let place: NewLinePlace
+    let isInFront: Bool
+    let goToNew: () -> Void
+    @State private var id = UUID()
+
+    private struct Sight: Equatable {
+        let first: String?
+        let isSeen: Bool
+    }
+
+    func body(content: Content) -> some View { WithPerceptionTracking {
+        content
+            .task(id: Sight(first: live?.newMessages?.first, isSeen: isLive && place == .inView && isInFront)) {
+                guard let live, isLive, place == .inView, isInFront, live.unseenNew?.first != nil else { return }
+                // Not one only passed on the way elsewhere, or before the room has settled as it opens.
+                try? await Task.sleep(seconds: 0.6)
+                guard !Task.isCancelled else { return }
+                live.markNewSeen()
+            }
+            .onChanged(of: live?.isAskedForNew, initial: true) { _, isAsked in
+                if isAsked == true { goToNew() }
+            }
+            .onChanged(of: isShown, initial: true) { _, isShown in
+                if let live { NewLine.OpenRoom.shared.shows(isShown ? live : nil, in: id) }
+            }
+            .onDisappear { NewLine.OpenRoom.shared.shows(nil, in: id) }
+    } }
+}
+
+/// Goes to an end of the conversation when asked, or a page on (`ConversationKeys`), and says it's
+/// here to be asked.
+private struct ConversationKeysWatch: ViewModifier {
+    /// The thread's, or the room's as it is now, whichever part of it this view shows.
+    let timeline: RoomTimeline
+    let isThread: Bool
+    let field: ComposerFieldRef
+    let isShown: Bool
+    let page: (_ towardNewest: Bool) -> Void
+    let go: (HistoryEnd) -> Void
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View { WithPerceptionTracking {
+        content
+            // Also when this view has only just appeared, the room back from an older part of it.
+            .onChanged(of: timeline.requestedEnd, initial: true) { _, end in
+                guard let end else { return }
+                timeline.requestedEnd = nil
+                // After the view has settled on its newest message.
+                DispatchQueue.main.async { go(end) }
+            }
+            .onChanged(of: isShown, initial: true) { _, isShown in
+                let place = ConversationKeys.Place(id: id, isThread: isThread, field: field) { [weak timeline, page] key in
+                    switch key {
+                    case .end(let end): timeline?.requestedEnd = end
+                    case .page(let towardNewest): page(towardNewest)
+                    }
+                }
+                ConversationKeys.shared.shows(isShown ? place : nil, in: id)
+            }
+            .onDisappear { ConversationKeys.shared.shows(nil, in: id) }
+    } }
+}
+
+/// Over the top of the conversation while the start of its history is looked for, once that has
+/// taken a moment. Styled as the pill for new messages is.
+private struct GoingToStartPill: View {
+    var body: some View { WithPerceptionTracking {
+        HStack(spacing: 6) {
+            ProgressView().controlSize(.mini)
+            Text("Going to the beginning…")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .fixedSize()
+        .font(.callout.weight(.medium))
+        .background(.regularMaterial, in: Capsule())
+        .overlay { Capsule().strokeBorder(.separator) }
+        .padding(.top, 10)
+        .padding(.horizontal, 16)
+        .transition(.move(edge: .top).combined(with: .opacity))
+    } }
+}
+
+/// The pill, once what's new has stayed out of view for a moment: a room opening is still
+/// finding its place.
+private struct NewMessagesPillPlace: View {
+    let new: NewLine.Messages?
+    /// Where they start is being looked for, which will say how many there are.
+    let isLooking: Bool
+    let isLoading: Bool
+    let go: () -> Void
+    let dismiss: () -> Void
+    @State private var isDue = false
+
+    private struct Wait: Equatable {
+        let isNew: Bool
+        let isLooking: Bool
+    }
+
+    var body: some View { WithPerceptionTracking {
+        ZStack {
+            if let new, isDue {
+                NewMessagesPill(new: new, isLoading: isLoading, go: go, dismiss: dismiss)
+                    .padding(.top, 10)
+                    .padding(.horizontal, 16)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.25), value: new != nil && isDue)
+        .task(id: Wait(isNew: new != nil, isLooking: isLooking && new?.first == nil)) {
+            guard let new else { return isDue = false }
+            guard !isDue else { return }
+            try? await Task.sleep(seconds: isLooking && new.first == nil ? 1.5 : 0.4)
+            if !Task.isCancelled { isDue = true }
+        }
+    } }
+}
+
+/// Over the top of the conversation while what's new in it starts further up: how much there is,
+/// and the way there. Styled as Jump to Latest is.
+private struct NewMessagesPill: View {
+    let new: NewLine.Messages
+    let isLoading: Bool
+    let go: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View { WithPerceptionTracking {
+        HStack(spacing: 0) {
+            Button(action: go) {
+                HStack(spacing: 6) {
+                    ZStack {
+                        Image(systemName: "arrow.up")
+                            .foregroundStyle(Color.accentColor)
+                            .opacity(isLoading ? 0 : 1)
+                        if isLoading { ProgressView().controlSize(.mini) }
+                    }
+                    Text(title).monospacedDigit()
+                }
+                .padding(.leading, 12)
+                .padding(.trailing, 8)
+                .padding(.vertical, 7)
+                .contentShape(Rectangle())
+            }
+            .help("Go to the first one (⌘J)")
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+            }
+            .padding(.trailing, 4)
+            .help("Dismiss")
+            .accessibilityLabel("Dismiss")
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .font(.callout.weight(.medium))
+        .background(.regularMaterial, in: Capsule())
+        .overlay { Capsule().strokeBorder(.separator) }
+    } }
+
+    private var title: String {
+        // Where they start isn't loaded, nor so how many there are.
+        guard new.first != nil else { return "New messages" }
+        return new.count == 1 ? "1 new message" : "\(new.count.formatted()) new messages"
+    }
 }
 
 /// Over the top of the conversation while threads have replies you haven't seen: who replied
@@ -5714,8 +6726,6 @@ extension MessageView {
     }
 }
 
-/// The message field's rounded box, which the recording bar and the recording waiting to be
-/// sent take over in turn, one line high as the field is with one line in it.
 /// The message field's lines laid out at the field's own width. SwiftUI gives the editor of a
 /// field that grows to more lines (as the message field does) a text container wider than the
 /// editor, by as much as the field is in from the start of its row: here the lock before it and
@@ -5744,6 +6754,8 @@ enum ComposerWrapWidth {
     }
 }
 
+/// The message field's rounded box, which the recording bar and the recording waiting to be
+/// sent take over in turn, one line high as the field is with one line in it.
 private struct ComposerField: ViewModifier {
     /// A line of the field's text.
     static let line = ceil(NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: NSFont.systemFontSize)))

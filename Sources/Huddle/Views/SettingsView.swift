@@ -48,7 +48,7 @@ enum MessageLayout: String, CaseIterable, Identifiable {
     case modern
     /// Chat bubbles: yours on the right, others' on the left.
     case bubbles
-    /// One line per message: time, sender, text. No avatars.
+    /// One line per message: time, sender, text. No avatars. Yours the other way round, at the right.
     case irc
 
     static let key = "messageLayout"
@@ -67,7 +67,7 @@ enum MessageLayout: String, CaseIterable, Identifiable {
         switch self {
         case .modern: "Avatars and names above messages"
         case .bubbles: "Your messages on the right"
-        case .irc: "One line per message"
+        case .irc: "One line per message, yours on the right"
         }
     }
 }
@@ -139,6 +139,8 @@ extension EnvironmentValues {
     @Entry var roomListStyle: RoomListStyle = .standard
     /// How wide the IRC layout's column of names is; read once by the timeline, like the layout.
     @Entry var ircNameWidth: CGFloat = IRCNameColumn.defaultWidth
+    /// And your own name's, at the other end of the row.
+    @Entry var ircOwnNameWidth: CGFloat = IRCNameColumn.widths.lowerBound
     /// How wide a message's content (text, pictures, players) can be where it is shown.
     /// Pictures and players shrink to fit it instead of spilling out of a narrow column.
     @Entry var messageContentWidth: CGFloat = .infinity
@@ -154,45 +156,61 @@ extension EnvironmentValues {
     @Entry var accountSession: AccountSession? = nil
 }
 
-/// The IRC layout's column of names: each room's as wide as it was last dragged to there, and
-/// the standard width in a room where it never was.
+/// The IRC layout's column of names: each room's as wide as it was last dragged to there, and as
+/// its names need in a room where it never was (`NameColumnFit`).
 enum IRCNameColumn {
+    /// Before any name is known.
     static let defaultWidth: CGFloat = 88
     static let widths: ClosedRange<CGFloat> = 40...260
     /// Where the column starts: after the time.
-    static let leading: CGFloat = 54 + 8
+    static let leading = IRCColumns.time + IRCColumns.afterTime
 
     static func clamped(_ width: CGFloat) -> CGFloat {
         min(max(width.rounded(), widths.lowerBound), widths.upperBound)
     }
 }
 
-/// The rooms' names column widths, by room ID, read from the defaults once and kept in memory:
+/// The rooms' names column widths as dragged, by room ID, read from the defaults once and kept in memory:
 /// looking one up as a conversation draws costs nothing, and a room open in two places (the
 /// conversation and a thread beside it) follows a change made in either.
 @MainActor @Perceptible
 final class IRCNameWidths {
     static let shared = IRCNameWidths()
     private static let key = "ircNameColumnWidths"
+    private static let longestNamesKey = "nameColumnNeeds"
 
     private var widths: [String: Double]
+    /// The longest name in each room when it was last open, for its column to start at: what it
+    /// needs, under whose it is.
+    @PerceptionIgnored private var longestNames: [String: [String: Double]]
 
     private init() {
-        widths = (UserDefaults.standard.dictionary(forKey: Self.key) ?? [:]).compactMapValues { ($0 as? NSNumber)?.doubleValue }
+        let defaults = UserDefaults.standard
+        widths = (defaults.dictionary(forKey: Self.key) ?? [:]).compactMapValues { ($0 as? NSNumber)?.doubleValue }
+        longestNames = (defaults.dictionary(forKey: Self.longestNamesKey) ?? [:]).compactMapValues { $0 as? [String: Double] }
     }
 
-    func width(for roomID: String) -> CGFloat {
-        IRCNameColumn.clamped(widths[roomID].map { CGFloat($0) } ?? IRCNameColumn.defaultWidth)
+    /// The width a room's was dragged to; nil where it goes by the names.
+    func width(for roomID: String) -> CGFloat? {
+        widths[roomID].map { IRCNameColumn.clamped(CGFloat($0)) }
     }
 
-    /// Saved only when it changes, and the standard width not at all: a room set back to it is
-    /// one fewer to remember.
-    func setWidth(_ width: CGFloat, for roomID: String) {
-        let width = IRCNameColumn.clamped(width)
-        let saved: Double? = width == IRCNameColumn.defaultWidth ? nil : Double(width)
+    /// Saved only when it changes; nil has it go by the names again.
+    func setWidth(_ width: CGFloat?, for roomID: String) {
+        let saved = width.map { Double(IRCNameColumn.clamped($0)) }
         guard widths[roomID] != saved else { return }
         widths[roomID] = saved
         UserDefaults.standard.set(widths, forKey: Self.key)
+    }
+
+    func longestName(in roomID: String) -> NameColumnFit.Longest? {
+        longestNames[roomID]?.first.map { NameColumnFit.Longest(person: $0.key, width: CGFloat($0.value)) }
+    }
+
+    func setLongestName(_ name: NameColumnFit.Longest, in roomID: String) {
+        guard longestName(in: roomID) != name else { return }
+        longestNames[roomID] = [name.person: Double(name.width)]
+        UserDefaults.standard.set(longestNames, forKey: Self.longestNamesKey)
     }
 }
 
@@ -633,13 +651,13 @@ private struct ConversationPreview: View {
 
     private func messages(in layout: MessageLayout, emojiSize: EmojiSize) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(lines) { line in WithPerceptionTracking {
-                switch layout {
-                case .modern: modernRow(line, emojiSize: emojiSize)
-                case .bubbles: bubbleRow(line, emojiSize: emojiSize)
-                case .irc: ircRow(line, emojiSize: emojiSize)
+            if layout == .irc {
+                ircRow(lines[0], answer: lines[1], emojiSize: emojiSize)
+            } else {
+                ForEach(lines) { line in
+                    if layout == .modern { modernRow(line, emojiSize: emojiSize) } else { bubbleRow(line, emojiSize: emojiSize) }
                 }
-            } }
+            }
         }
     }
 
@@ -659,13 +677,15 @@ private struct ConversationPreview: View {
                         .foregroundStyle(.white)
                 }
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .level, spacing: 6) {
                     Text(line.sender)
                         .fontWeight(.semibold)
                         .foregroundStyle(Decorative.text[line.color])
+                        .level()
                     Text(line.time)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .level(.caption1)
                 }
                 text(line, emojiSize: emojiSize)
             }
@@ -696,20 +716,40 @@ private struct ConversationPreview: View {
         .padding(.top, 8)
     }
 
-    private func ircRow(_ line: Line, emojiSize: EmojiSize) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(line.time)
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(.tertiary)
-                .frame(width: 54, alignment: .trailing)
-            Text(line.sender)
-                .fontWeight(.semibold)
-                .foregroundStyle(Decorative.text[line.color])
-                .frame(width: 44, alignment: .trailing)
+    /// Alice's message stands for yours, beside Bob's, the other way round.
+    private func ircRow(_ line: Line, answer: Line, emojiSize: EmojiSize) -> some View {
+        HStack(alignment: .level, spacing: IRCColumns.gap) {
+            HStack(alignment: .level, spacing: IRCColumns.afterTime) {
+                ircTime(line)
+                ircName(line)
+            }
             text(line, emojiSize: emojiSize)
+            Spacer(minLength: 8)
+            text(answer, emojiSize: emojiSize)
+            HStack(alignment: .level, spacing: IRCColumns.afterTime) {
+                ircName(answer)
+                ircTime(answer)
+            }
         }
-        .padding(.top, 3)
+        .padding(.top, MessageRowSpace.top(.irc, startsRun: true))
+        .padding(.bottom, MessageRowSpace.bottom(.irc))
+    }
+
+    private func ircTime(_ line: Line) -> some View {
+        Text(line.time)
+            .font(.caption)
+            .monospacedDigit()
+            .foregroundStyle(.tertiary)
+            .fixedSize()
+            .level(.caption1)
+    }
+
+    private func ircName(_ line: Line) -> some View {
+        Text(line.sender)
+            .fontWeight(.medium)
+            .foregroundStyle(Decorative.text[line.color])
+            .fixedSize()
+            .level()
     }
 }
 

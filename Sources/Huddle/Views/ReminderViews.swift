@@ -32,23 +32,30 @@ extension MessageMenuItem {
 struct ReminderMark: View {
     let due: Date
     let isDue: Bool
+    /// The clock alone, in a line of messages.
+    var isCompact = false
+
+    private var words: String { isDue ? "Reminder due" : "Reminder · \(ReminderTime.describe(due))" }
 
     var body: some View {
         HStack(spacing: 3) {
             Image(systemName: "alarm.fill")
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(isDue ? Color.orange : Color.secondary)
-            Text(isDue ? "Reminder due" : "Reminder · \(ReminderTime.describe(due))")
+            if !isCompact {
+                Text(words)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 // On one line, beside a name in a narrow thread: shortened rather than wrapped.
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
+        }
         // What it's beside (the sender's name, the time) keeps its room first.
         .layoutPriority(-1)
         .help(isDue ? "Reminder was due \(ReminderTime.describe(due))" : "You'll be reminded of this \(ReminderTime.describe(due))")
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(words)
     }
 }
 
@@ -57,19 +64,22 @@ struct MessageMarks: View {
     let isPinned: Bool
     let reminder: Date?
     let reminderIsDue: Bool
+    /// Their symbols alone, in a line of messages.
+    let isCompact: Bool
 
-    init(isPinned: Bool, reminder: Date?, reminderIsDue: Bool) {
+    init(isPinned: Bool, reminder: Date?, reminderIsDue: Bool, isCompact: Bool = false) {
         self.isPinned = isPinned
         self.reminder = reminder
         self.reminderIsDue = reminderIsDue
+        self.isCompact = isCompact
     }
 
     static func shows(isPinned: Bool, reminder: Date?) -> Bool { isPinned || reminder != nil }
 
     var body: some View {
-        HStack(spacing: 10) {
-            if isPinned { PinnedMark() }
-            if let reminder { ReminderMark(due: reminder, isDue: reminderIsDue) }
+        HStack(spacing: isCompact ? 4 : 10) {
+            if isPinned { PinnedMark(isCompact: isCompact) }
+            if let reminder { ReminderMark(due: reminder, isDue: reminderIsDue, isCompact: isCompact) }
         }
     }
 }
@@ -523,15 +533,16 @@ private struct ReminderRow: View {
                 .frame(width: 18)
                 .padding(.top, 1)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(reminder.senderName).fontWeight(.semibold)
+                HStack(alignment: .level, spacing: 4) {
+                    Text(reminder.senderName).fontWeight(.semibold).level()
                     if !reminder.roomName.isEmpty, reminder.roomName != reminder.senderName {
-                        Text("in \(reminder.roomName)").foregroundStyle(.secondary)
+                        Text("in \(reminder.roomName)").foregroundStyle(.secondary).level()
                     }
                     Spacer(minLength: 8)
                     Text(ReminderTime.describe(reminder.due))
                         .font(.caption)
                         .foregroundStyle(isDue ? Color.orange : Color.secondary)
+                        .level(.caption1)
                 }
                 .lineLimit(1)
                 if !reminder.text.isEmpty {

@@ -13,6 +13,9 @@ struct AvatarView: View {
     var size: CGFloat = 32
     /// A space's: a rounded square rather than a circle.
     var isSquare = false
+    /// The size whose picture is drawn, scaled to `size`: another place's, where it's most likely
+    /// loaded already. This one's own unless said.
+    var loadedSize: Int?
 
     @State private var image: NSImage?
     /// In a room, a person's colour is the room's for them (NameColors). A room's own ID isn't
@@ -24,8 +27,10 @@ struct AvatarView: View {
     /// (another space, another room) showed its letter for a moment first.
     private var shownImage: NSImage? {
         guard let url else { return nil }
-        return media.cached(url: url, size: Int(size)) ?? image
+        return media.cached(url: url, size: pictureSize) ?? image
     }
+
+    private var pictureSize: Int { loadedSize ?? Int(size) }
 
     var body: some View { WithPerceptionTracking {
         ZStack {
@@ -49,9 +54,9 @@ struct AvatarView: View {
                 image = nil
                 return
             }
-            image = media.cached(url: url, size: Int(size))
+            image = media.cached(url: url, size: pictureSize)
             if image == nil {
-                image = await media.thumbnail(url: url, size: Int(size))
+                image = await media.thumbnail(url: url, size: pictureSize)
             }
         }
     } }

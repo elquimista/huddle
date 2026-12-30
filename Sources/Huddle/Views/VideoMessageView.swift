@@ -48,8 +48,10 @@ struct VideoMessageView: View {
     private static let narrowestFrame: CGFloat = 280
 
     /// The film, fitted: as big as it is, or scaled down to fit the box.
-    private var filmSize: CGSize {
-        var size = learntShape ?? video.pixelSize ?? poster?.size ?? video.thumbnailPixelSize
+    private var filmSize: CGSize { Self.filmSize(for: learntShape ?? video.pixelSize ?? poster?.size ?? video.thumbnailPixelSize, in: contentWidth) }
+
+    private static func filmSize(for known: CGSize?, in contentWidth: CGFloat) -> CGSize {
+        var size = known
         if let known = size, max(known.width, known.height) < Self.smallestSide {
             let scale = Self.smallestSide / max(known.width, known.height)
             size = CGSize(width: known.width * scale, height: known.height * scale)
@@ -59,14 +61,19 @@ struct VideoMessageView: View {
     }
 
     /// The frame around the film: the film's own, widened where that's too narrow.
-    private func frameSize(for film: CGSize) -> CGSize {
+    private static func frameSize(for film: CGSize, in contentWidth: CGFloat) -> CGSize {
         let roomy = max(min(contentWidth, ImageAttachment.maximumSize.width), 120)
-        return CGSize(width: max(film.width, min(Self.narrowestFrame, roomy)), height: film.height)
+        return CGSize(width: max(film.width, min(narrowestFrame, roomy)), height: film.height)
+    }
+
+    /// The frame a video gets, by what its sender said of it.
+    static func frameSize(of video: VideoDetails, in contentWidth: CGFloat) -> CGSize {
+        frameSize(for: filmSize(for: video.pixelSize ?? video.thumbnailPixelSize, in: contentWidth), in: contentWidth)
     }
 
     var body: some View { WithPerceptionTracking {
         let film = filmSize
-        let size = frameSize(for: film)
+        let size = Self.frameSize(for: film, in: contentWidth)
         let radius = min(10, min(size.width, size.height) * 0.18)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 

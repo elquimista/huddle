@@ -7,19 +7,22 @@ import SwiftUI
 
 // MARK: - Avatar rims
 
-/// The ring inside a room's picture in the room list (RoomListView's `avatarRing`): a shade of
+/// The ring inside a room's picture in the room list and the title bar: a shade of
 /// the text's colour, white on the open room's row in the accent colour, which macOS 14 tells
 /// (`backgroundProminence`). On macOS 13, the text's tertiary style, which such a row turns
-/// light as it turns its text.
+/// light as it turns its text. The presence dot's cutout cuts it too.
 struct AvatarRing: View {
     let lineWidth: CGFloat
 
     var body: some View {
-        if #available(macOS 14, *) {
-            ProminenceAvatarRing(lineWidth: lineWidth)
-        } else {
-            Circle().strokeBorder(.tertiary, lineWidth: lineWidth)
+        Group {
+            if #available(macOS 14, *) {
+                ProminenceAvatarRing(lineWidth: lineWidth)
+            } else {
+                Circle().strokeBorder(.tertiary, lineWidth: lineWidth)
+            }
         }
+        .accessibilityHidden(true)
     }
 }
 

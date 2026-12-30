@@ -127,24 +127,27 @@ private struct SearchResultRow: View {
                     .environment(\.nameColorRoom, hit.roomID)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    HStack(alignment: .level, spacing: 6) {
                         Text(senderName)
                             .fontWeight(.semibold)
                             .foregroundStyle(NameColors.shared.color(for: hit.sender, inRoom: hit.roomID))
                             .lineLimit(1)
+                            .level()
                         if let roomName {
                             Text(roomName)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
+                                .level(.caption1)
                         }
                         Spacer(minLength: 4)
                         Text(hit.date.roomListLabel)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize()
+                            .level(.caption1)
                     }
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    HStack(alignment: .level, spacing: 4) {
                         if let icon = hit.icon {
                             Image(systemName: icon)
                                 .font(.caption)
@@ -153,6 +156,7 @@ private struct SearchResultRow: View {
                         Text(SearchSnippet.make(hit.text, matching: query, dark: colorScheme == .dark))
                             .lineLimit(3)
                             .multilineTextAlignment(.leading)
+                            .level()
                     }
                 }
             }

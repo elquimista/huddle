@@ -74,6 +74,10 @@ import Foundation
 ///                        And "app.huddle.dev.action" sends a menu item's action ("selectAll:", "delete:")
 ///                        down the sheet's responder chain, or the main window's, as the menu does with Huddle
 ///                        in front ("DEV_ACTION …" in the log).
+///                        "app.huddle.dev.send" sends its object from the main window's message field, as
+///                        if typed there; starting with "thread:", what follows from the open thread's.
+///                        "app.huddle.dev.arrow" presses an arrow key in the main window ("left", "right",
+///                        "up" or "down"), for the image viewer.
 ///   HUDDLE_DEV_POINTER   where the room list takes the pointer to be, when asked from outside: the
 ///                        "app.huddle.dev.pointer" distributed notification, its object "x,y" in points from the
 ///                        main window's top left, or "none" for the real pointer again (which is left alone)
@@ -242,6 +246,9 @@ enum DevHooks {
         ? ProcessInfo.processInfo.environment["HUDDLE_DEV_UPDATE_FEED"].flatMap { $0.isEmpty ? nil : $0 }
         : nil
 
+    /// The pointer is where it's said to be from outside (HUDDLE_DEV_POINTER).
+    static let simulatesPointer = AppEnvironment.isDev && ProcessInfo.processInfo.environment["HUDDLE_DEV_POINTER"] != nil
+
     static let hoverText: String? = AppEnvironment.isDev ? ProcessInfo.processInfo.environment["HUDDLE_DEV_HOVER"] : nil
 
     /// The pasteboard message fields paste from and messages are copied to, in place of the
@@ -337,6 +344,11 @@ enum DevHooks {
     }
 
     private static func listenForClicks() {
+        DistributedNotificationCenter.default().addObserver(forName: .init("app.huddle.dev.arrow"), object: nil,
+                                                            queue: .main) { note in
+            let arrow = note.object as? String ?? ""
+            MainActor.assumeIsolated { press(arrow: arrow) }
+        }
         DistributedNotificationCenter.default().addObserver(forName: .init("app.huddle.dev.click"), object: nil,
                                                             queue: .main) { note in
             let parts = (note.object as? String ?? "").split(separator: ",")
@@ -350,6 +362,23 @@ enum DevHooks {
                 }
             }
         }
+    }
+
+    /// An arrow key pressed in the main window: keys posted from outside go nowhere while Huddle is
+    /// in the background.
+    private static func press(arrow: String) {
+        let keys: [String: (code: UInt16, character: Int)] = [
+            "left": (123, NSLeftArrowFunctionKey), "right": (124, NSRightArrowFunctionKey),
+            "down": (125, NSDownArrowFunctionKey), "up": (126, NSUpArrowFunctionKey)
+        ]
+        guard let window = MainWindow.window, let key = keys[arrow],
+              let character = Unicode.Scalar(key.character).map({ String(Character($0)) }),
+              let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function],
+                                           timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: window.windowNumber, context: nil, characters: character,
+                                           charactersIgnoringModifiers: character, isARepeat: false,
+                                           keyCode: key.code) else { return }
+        NSApp.sendEvent(event)
     }
 
     /// A click at `x`, `y` (points from the main window's top left), sent to the window as the
@@ -462,6 +491,15 @@ enum DevHooks {
         }
     }
 
+    static let sendText = Notification.Name("HuddleDevSendText")
+
+    private static func listenForSending() {
+        DistributedNotificationCenter.default().addObserver(forName: .init("app.huddle.dev.send"), object: nil,
+                                                            queue: .main) { note in
+            NotificationCenter.default.post(name: sendText, object: note.object as? String ?? "")
+        }
+    }
+
     private static func listenForPointer() {
         DistributedNotificationCenter.default().addObserver(forName: .init("app.huddle.dev.pointer"), object: nil,
                                                             queue: .main) { note in
@@ -538,6 +576,7 @@ enum DevHooks {
             listenForClicks()
             listenForReminderAnswers()
             listenForActions()
+            listenForSending()
         }
 
         if let server = env["HUDDLE_DEV_SERVER"], let password = env["HUDDLE_DEV_PASSWORD"] {

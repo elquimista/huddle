@@ -2207,8 +2207,9 @@ final class AccountSession: Identifiable {
 
     /// A fresh timeline around one message, for showing it without loading the whole room's
     /// history up to it. The caller owns it and stops it when done.
-    func focusedTimeline(roomID: String, eventID: String) -> RoomTimeline? {
-        room(id: roomID).map { prepared(RoomTimeline(room: $0, focusedOn: eventID)) }
+    /// - Parameter isStart: the room's first event, for a view that opens at its very start.
+    func focusedTimeline(roomID: String, eventID: String, isStart: Bool = false) -> RoomTimeline? {
+        room(id: roomID).map { prepared(RoomTimeline(room: $0, focusedOn: eventID, isAtStart: isStart)) }
     }
 
     /// A fresh timeline of a room's pinned messages. The caller owns it and stops it when done.

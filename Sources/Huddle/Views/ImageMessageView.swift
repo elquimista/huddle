@@ -21,6 +21,11 @@ struct ImageMessageView: View {
     /// Hidden on this Mac: shown as a tile that shows it again (`show`) when clicked.
     var isHidden = false
     var show: () -> Void = {}
+    /// Its size, where it isn't its own: in a strip of pictures (`PictureStrip`), which has it in
+    /// about its own shape, filled.
+    var frame: CGSize?
+    /// Told when the picture turns out to be of another shape than its sender said (`ImageShapes`).
+    var reshaped: () -> Void = {}
 
     @State private var still: NSImage?
     /// The picture's true size, when the sender reported it wrongly.
@@ -56,7 +61,7 @@ struct ImageMessageView: View {
     @Environment(\.messageContentWidth) private var contentWidth
 
     private var displaySize: CGSize {
-        image.displaySize(for: correctedSize ?? ImageShapes.corrected(for: image) ?? image.pixelSize,
+        frame ?? image.displaySize(for: correctedSize ?? ImageShapes.corrected(for: image) ?? image.pixelSize,
                           maxWidth: contentWidth)
     }
 
@@ -76,7 +81,7 @@ struct ImageMessageView: View {
 
     var body: some View { WithPerceptionTracking {
         if isHidden {
-            HiddenMediaTile(kind: image.isSticker ? .sticker : .image, show: show)
+            HiddenMediaTile(kind: image.isSticker ? .sticker : .image, show: show, frame: frame)
         } else {
             picture
         }
@@ -199,6 +204,7 @@ struct ImageMessageView: View {
                 readingPlace?.changeAbove(by: image.displaySize(for: corrected, maxWidth: contentWidth).height - before)
             }
             correctedSize = corrected
+            reshaped()
         }
         withAnimation(.easeOut(duration: 0.2)) { still = loaded }
         if image.isAnimated, sendState == nil, !Task.isCancelled {
@@ -359,11 +365,35 @@ struct ImageMessageView: View {
 struct HiddenMediaTile: View {
     let kind: HiddenMediaKind
     let show: () -> Void
+    /// In a strip of pictures, the picture's own place there: only the symbol, in its middle.
+    var frame: CGSize?
     @State private var isHovering = false
 
     var body: some View {
+        if let frame { tile(in: frame) } else { tile }
+    }
+
+    private func tile(in frame: CGSize) -> some View {
+        let shape = RoundedRectangle(cornerRadius: min(10, min(frame.width, frame.height) * 0.18), style: .continuous)
+        return Button(action: show) {
+            Image(systemName: "eye.slash")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: frame.width, height: frame.height)
+                .background(Color.primary.opacity(isHovering ? 0.09 : 0.05), in: shape)
+                .overlay { shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5) }
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHoverInFrontWindow { isHovering = $0 }
+        .help("\(kind.noun) hidden: click to show it")
+        .accessibilityLabel("\(kind.noun) hidden")
+        .accessibilityHint("Shows it")
+    }
+
+    private var tile: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        Button(action: show) {
+        return Button(action: show) {
             HStack(spacing: 9) {
                 Image(systemName: "eye.slash")
                     .font(.system(size: 15, weight: .medium))

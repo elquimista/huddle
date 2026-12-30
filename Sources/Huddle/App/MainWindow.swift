@@ -66,7 +66,9 @@ enum MainWindow {
         }
     }
 
-    private static func isMain(_ window: NSWindow) -> Bool {
+    /// Whether it's Huddle's window, not Settings or a panel. macOS 12 gives it a name of its own again
+    /// once it has shown it, so there it goes by the window.
+    static func isMain(_ window: NSWindow) -> Bool {
         window === primaryWindow || window.identifier?.rawValue.hasPrefix(id) == true
     }
 

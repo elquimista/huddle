@@ -50,6 +50,54 @@ final class MessageHoverTests: XCTestCase {
         XCTAssertEqual(table.message(at: NSPoint(x: 450, y: 130), active: nil, bars: ["gone": bars["c"]!]), "b")
     }
 
+    /// A bar over two rows of text above its own takes the clicks on all of it.
+    func testAClickOnAHoverBarGoesToItsRow() {
+        let table = makeTable()
+        table.hoverBars = { ["c": CGRect(x: 400, y: -58, width: 150, height: 62), "gone": CGRect(x: 0, y: 0, width: 600, height: 50)] }
+        XCTAssertEqual(table.rowOfHoverBar(at: NSPoint(x: 450, y: 152)), 3)
+        XCTAssertEqual(table.rowOfHoverBar(at: NSPoint(x: 450, y: 110)), 3)
+        XCTAssertEqual(table.rowOfHoverBar(at: NSPoint(x: 450, y: 95)), 3, "two rows above")
+        XCTAssertNil(table.rowOfHoverBar(at: NSPoint(x: 450, y: 90)))
+        XCTAssertNil(table.rowOfHoverBar(at: NSPoint(x: 300, y: 110)), "beside it")
+    }
+
+    /// The bar waits for the pointer on its way there, over the message above, and for nothing else.
+    func testTheHoverBarWaitsForThePointer() {
+        let bar = CGRect(x: 400, y: 72, width: 200, height: 32)
+        /// How far from the message, at (200, 110), it goes in this direction with the bar still up.
+        func way(_ dx: CGFloat, _ dy: CGFloat, step: CGFloat = 5, every seconds: TimeInterval = 0.016) -> CGFloat {
+            var aim = HoverAim(), now: TimeInterval = 100, gone: CGFloat = 0
+            aim.isOnMessage(at: CGPoint(x: 200, y: 110))
+            while gone < 400 {
+                let next = gone + step, length = hypot(dx, dy)
+                let point = CGPoint(x: 200 + dx / length * next, y: 110 + dy / length * next)
+                now += seconds
+                guard !bar.contains(point) else { return .infinity }
+                guard aim.isHeading(for: bar, at: point, now: now) else { return gone }
+                gone = next
+            }
+            return gone
+        }
+        XCTAssertEqual(way(220, -22), .infinity, "to its first button")
+        XCTAssertEqual(way(380, -28), .infinity, "to its last")
+        XCTAssertEqual(way(220, -8), .infinity)
+        XCTAssertLessThan(way(0, -1), 10, "straight up, to the message above")
+        XCTAssertLessThan(way(-1, 0), 10, "away from it")
+        XCTAssertLessThan(way(0, 1), 10, "down")
+        XCTAssertLessThan(way(1, -1), 80, "past it, to messages higher up")
+
+        // Stopping short of it.
+        var aim = HoverAim()
+        aim.isOnMessage(at: CGPoint(x: 200, y: 110))
+        let short = CGPoint(x: 300, y: 98)
+        XCTAssertTrue(aim.isHeading(for: bar, at: short, now: 100))
+        XCTAssertTrue(aim.isHeading(for: bar, at: short, now: 100.2))
+        XCTAssertFalse(aim.isHeading(for: bar, at: short, now: 100.4))
+
+        var never = HoverAim()
+        XCTAssertFalse(never.isHeading(for: bar, at: short, now: 100), "it was never on the message")
+    }
+
     private func settle() async {
         await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
     }

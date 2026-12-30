@@ -15,6 +15,8 @@ final class MediaLoader: @unchecked Sendable {
     private let emojiBytes = NSCache<NSString, NSData>()
     private let inFlightImages = InFlightTasks<String, SendableImage>()
     private let inFlightDisplay = InFlightTasks<String, DisplayImage>()
+    /// How large each picture's copy for the timeline was last made, by its address.
+    private let displaySides = NSCache<NSString, NSNumber>()
     private let inFlightData = InFlightTasks<String, Data>()
     /// Videos downloaded for playing (VideoPlayback.swift).
     let videoFiles = VideoFiles()
@@ -117,6 +119,7 @@ final class MediaLoader: @unchecked Sendable {
                 }
                 let result = NSImage(cgImage: scaled, size: CGSize(width: scaled.width, height: scaled.height))
                 cache.setObject(result, forKey: key, cost: scaled.width * scaled.height * 4)
+                displaySides.setObject(side as NSNumber, forKey: image.media.url as NSString)
                 return .shown(result)
             } catch Refusal.withheld(let reason) {
                 return .withheld(reason)
@@ -291,6 +294,11 @@ final class MediaLoader: @unchecked Sendable {
     /// first frame its message is drawn in, rather than a frame later.
     func cachedDisplayImage(for image: ImageAttachment, side: Int) -> NSImage? {
         cache.object(forKey: Self.displayKey(for: image, side: side) as NSString)
+    }
+
+    /// A picture's copy as the timeline last had it, of whatever size, if there is one still.
+    func cachedDisplayImage(for image: ImageAttachment) -> NSImage? {
+        displaySides.object(forKey: image.media.url as NSString).flatMap { cachedDisplayImage(for: image, side: $0.intValue) }
     }
 
     private static func displayKey(for image: ImageAttachment, side: Int) -> String {

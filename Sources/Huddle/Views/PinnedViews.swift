@@ -6,16 +6,23 @@ private let pinTint = Color.orange
 
 /// "Pinned", beside a pinned message's time or above its text.
 struct PinnedMark: View {
+    /// The pin alone, in a line of messages.
+    var isCompact = false
+
     var body: some View { WithPerceptionTracking {
         HStack(spacing: 3) {
             Image(systemName: "pin.fill")
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(pinTint)
+            if !isCompact {
             Text("Pinned")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+        }
+        .help(isCompact ? "Pinned" : "")
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("Pinned")
     } }
 }
 

@@ -808,7 +808,7 @@ private struct RoomRow: View {
     /// whether they're around), its name, a room's with its "#", and its badges. No newest
     /// message or time: VoiceOver says the newest message all the same.
     private var compact: some View {
-        HStack(spacing: 7) {
+        HStack(alignment: .level, spacing: 7) {
             AvatarView(media: media, url: room.avatarURL, name: room.name, seed: room.avatarSeed,
                        size: Self.compactIcon)
                 .overlay { avatarRing(lineWidth: 1.5) }
@@ -817,6 +817,7 @@ private struct RoomRow: View {
             name
                 .lineLimit(1)
                 .accessibilityValue(typing ?? preview)
+                .level()
             Spacer(minLength: 4)
             if typing != nil {
                 // Someone writing there: the conversation's dots, small, in the colour the
@@ -886,14 +887,12 @@ private struct RoomRow: View {
 
     private static let compactIcon: CGFloat = 18
 
-    /// A ring at the picture's edge, inside it, on every row: the open room's picture keeps its
-    /// outline on the selection, where a room's colour near the accent's own (Element's blue)
-    /// melted into the row the list draws in it; and on every row alike, so it isn't the open
-    /// one alone that changes. A shade of the text's colour; white on the accent colour, as the
-    /// row's text turns (`AvatarRing`, in Compat.swift). The presence dot's cutout cuts it too.
+    /// A ring on every row: the open room's picture keeps its outline on the selection, where a
+    /// room's colour near the accent's own (Element's blue) melted into the row the list draws in
+    /// it; and on every row alike, so it isn't the open one alone that changes. White on the
+    /// accent colour, as the row's text turns.
     private func avatarRing(lineWidth: CGFloat) -> some View {
         AvatarRing(lineWidth: lineWidth)
-            .accessibilityHidden(true)
     }
 
     /// A reminder come due in the room: the title bar's alarm clock, in its dot's orange. Its
@@ -908,6 +907,41 @@ private struct RoomRow: View {
     /// How strong a room's "#" is beside its name.
     private static let markOpacity = 0.5
 
+    /// What a row's second line says: who's typing, the draft, or the newest message.
+    @ViewBuilder private var secondLineText: some View {
+        if let typing {
+            // In colour, as it's news; on the open room's row, as the row's own text
+            // is, since that row may be in the accent colour itself.
+            Text(typing)
+                .font(.callout)
+                .foregroundStyle(isSelected ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.accentColor))
+                .lineLimit(1)
+        } else if let draftLine {
+            draftLine
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        } else {
+            Text(preview)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    /// The marks at a row's second line's end, before its badge: a reminder come due, muted.
+    @ViewBuilder private var secondLineMarks: some View {
+        if hasDueReminder { reminderMark }
+        if room.isMuted {
+            Image(systemName: "bell.slash.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+                .frame(width: Self.badgeWidth)
+                .help("Muted")
+                .accessibilityLabel("Muted")
+        }
+    }
+
     private var standard: some View {
         HStack(spacing: 10) {
             AvatarView(media: media, url: room.avatarURL, name: room.name, seed: room.avatarSeed, size: 36)
@@ -916,9 +950,10 @@ private struct RoomRow: View {
                 .help(presence?.description ?? "")
                 .accessibilityValue(presence?.description ?? "")
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .level) {
                     name
                         .lineLimit(1)
+                        .level()
                     Spacer(minLength: 4)
                     if room.hasCall {
                         // A call going on in the room.
@@ -932,42 +967,25 @@ private struct RoomRow: View {
                         Text(timestamp.roomListLabel)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .level(.caption1)
                     }
                 }
-                HStack(alignment: .center) {
-                    if let typing {
-                        // In colour, as it's news; on the open room's row, as the row's own text
-                        // is, since that row may be in the accent colour itself.
-                        Text(typing)
-                            .font(.callout)
-                            .foregroundStyle(isSelected ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.accentColor))
-                            .lineLimit(1)
-                    } else if let draftLine {
-                        draftLine
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    } else {
-                        Text(preview)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                    if hasDueReminder { reminderMark }
-                    if room.isMuted {
-                        Image(systemName: "bell.slash.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
-                            .frame(width: Self.badgeWidth)
-                            .help("Muted")
-                            .accessibilityLabel("Muted")
-                    }
-                    if let invitation {
+                if let invitation {
+                    HStack(alignment: .center) {
+                        secondLineText
+                        Spacer(minLength: 4)
+                        secondLineMarks
                         invitationButtons(invitation)
-                    } else {
+                    }
+                } else {
+                    HStack(alignment: .level) {
+                        secondLineText.level(.callout)
+                        Spacer(minLength: 4)
+                        secondLineMarks
                         badge
                     }
+                    // As if there were always a badge, for both lines to be as high from one row to the next.
+                    .frame(height: Self.badgeHeight, alignment: Alignment(horizontal: .center, vertical: .level))
                 }
             }
         }
@@ -1012,6 +1030,7 @@ private struct RoomRow: View {
 
     /// Every badge is at least this wide, so they line up down the list's right edge.
     private static let badgeWidth: CGFloat = 20
+    private static let badgeHeight: CGFloat = 18
 
     private func pill(_ text: Text, color: Color, padding: CGFloat = 4) -> some View {
         text
@@ -1019,7 +1038,7 @@ private struct RoomRow: View {
             .monospacedDigit()
             .foregroundStyle(.white)
             .padding(.horizontal, padding)
-            .frame(minWidth: Self.badgeWidth, minHeight: 18)
+            .frame(minWidth: Self.badgeWidth, minHeight: Self.badgeHeight)
             .background(color, in: Capsule())
     }
 }

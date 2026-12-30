@@ -34,6 +34,9 @@
 # the release tags and the release branches in, and waits for its reviewer to approve each run, so
 # no one who can merely push here (or a token that can) gets a signed release published.
 #
+# The runner: GitHub's macos-15, unless the MACOS_RUNNER repository variable names another by its
+# label: self-hosted, for your own (README, Releases).
+#
 # The app is one for both Apple Silicon and Intel Macs.
 name: Release
 
@@ -51,7 +54,7 @@ concurrency:
 
 jobs:
   release:
-    runs-on: macos-15
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-15' }}
     timeout-minutes: 120
     # Its secrets are the release environment's: a run waits there for approval before it starts.
     environment: release
@@ -112,9 +115,11 @@ jobs:
 
       - name: Use the newest stable Xcode
         run: |
-          xcode="$(ls -d /Applications/Xcode_*.app | grep -vi -e beta -e rc | sort -V | tail -1)"
-          sudo xcode-select -s "$xcode"
-          swift --version
+          # For this job only, leaving the Mac's own choice alone: it may not be GitHub's.
+          xcode="$(ls -d /Applications/Xcode*.app | grep -vi -e beta -e rc | sort -V | tail -1)"
+          [ -n "$xcode" ] || { echo "::error::No Xcode in /Applications."; exit 1; }
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$xcode/Contents/Developer" swift --version
 
       - name: Restore the Matrix SDK
         id: sdk
@@ -129,6 +134,7 @@ jobs:
       - name: Build the Matrix SDK
         if: steps.sdk.outputs.cache-hit != 'true'
         run: |
+          export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"
           rustup default stable
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           Scripts/build-sdk.sh

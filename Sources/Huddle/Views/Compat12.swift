@@ -656,6 +656,34 @@ extension NSView {
     }
 }
 
+// MARK: - Frame by frame
+
+/// Calls back with each frame a view's display draws, until it's told to stop or says false: a
+/// display link, which macOS 14 brought; before that, a timer as often as most displays draw.
+@MainActor
+final class FrameLink: NSObject {
+    private var stop: () -> Void = {}
+    private let step: @MainActor () -> Bool
+
+    init(_ view: NSView, step: @escaping @MainActor () -> Bool) {
+        self.step = step
+        super.init()
+        if #available(macOS 14.0, *) {
+            let link = view.displayLink(target: self, selector: #selector(move))
+            link.add(to: .main, forMode: .common)
+            stop = { link.invalidate() }
+        } else {
+            let timer = Timer(timeInterval: 1 / 60, target: self, selector: #selector(move), userInfo: nil, repeats: true)
+            RunLoop.main.add(timer, forMode: .common)
+            stop = { timer.invalidate() }
+        }
+    }
+
+    func invalidate() { stop() }
+
+    @objc private func move() { if !step() { stop() } }
+}
+
 // MARK: - Menu shortcuts (macOS 12)
 
 /// On macOS 12 SwiftUI brings a menu's items up to date only as the menu opens. Until then their

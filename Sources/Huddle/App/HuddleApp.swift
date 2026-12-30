@@ -127,6 +127,7 @@ struct MainView: View {
     @Environment(AccountStore.self) private var store
     @Perception.Bindable var account: AccountSession
     @State private var sidebar = SidebarWidth()
+    @State private var sidebarState = SidebarState.shown
     /// The accounts shown since launch. Each one's columns stay drawn, out of sight, while
     /// another is shown, so that going back to it shows them as they were, at once, rather than
     /// building its room list and conversation anew, which took a third of a second.
@@ -190,48 +191,12 @@ struct MainView: View {
             // sees the width and opens the sidebar far narrower than its minimum.
             .compatOnGeometryChange(for: CGFloat.self, of: { $0.size.width }) { sidebar.width = $0 }
             .sidebarColumnWidth()
-            .toolbar {
-                ToolbarItem(placement: .automatic) {
-                    AccountBar(sidebar: sidebar)
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    if !account.reminders.isEmpty {
-                        RemindersButton(account: account)
-                    }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        account.sheet = .newMessage
-                    } label: {
-                        Label("New Message", systemImage: "square.and.pencil")
-                    }
-                    .help("New message (⌘N)")
-                }
-            }
+            .modifier(SidebarItems(account: account, sidebar: sidebar, state: sidebarState))
     }
 
-    @ViewBuilder private var splitDetail: some View {
-        if #available(macOS 13.0, *) {
-            detailColumns
-                // The open room's buttons: one set, following the room (`RoomToolbar`).
-                .toolbar {
-                    RoomToolbar(account: account, roomID: account.roomShowingConversation)
-                }
-        } else {
-            detailColumns
-                .toolbar {
-                    // A split view on macOS 13 brings its own.
-                    ToolbarItem(placement: .navigation) {
-                        Button {
-                            NSApp.sendAction(#selector(NSSplitViewController.toggleSidebar(_:)), to: nil, from: nil)
-                        } label: {
-                            Label("Hide or Show the Sidebar", systemImage: "sidebar.leading")
-                        }
-                        .help("Hide or show the sidebar (⌃⌘S)")
-                    }
-                    RoomToolbar(account: account, roomID: account.roomShowingConversation)
-                }
-        }
+    private var splitDetail: some View {
+        detailColumns
+            .modifier(ConversationItems(account: account, sidebar: sidebar, sidebarState: sidebarState))
     }
 
     var body: some View { WithPerceptionTracking {
@@ -280,6 +245,7 @@ struct MainView: View {
             Text("You’ll stop getting its messages, and may need an invitation to come back.")
         }
         .detailTitlebarSeparatorHidden()
+        .sidebarState($sidebarState)
     } }
 }
 
@@ -517,6 +483,18 @@ private struct GoCommands: View {
         // Not for an invitation: its history is the room's, once joined.
         .disabled(account?.selectedRoomID == nil || account?.sheet != nil || paused
                   || account?.allRooms.first { $0.id == account?.selectedRoomID }?.isInvite == true)
+        // Up to the "New" line, as its pill over the conversation does.
+        Button("Jump to New Messages") { NewLine.OpenRoom.shared.goToNew() }
+            .keyboardShortcut("j", modifiers: .command)
+            .disabled(!NewLine.OpenRoom.shared.hasNew || paused)
+        // The open conversation's two ends. The keys come by way of `NavigationKeys`, which knows
+        // when they're another field's.
+        Button("Jump to Beginning") { ConversationKeys.shared.chosen(.start) }
+            .keyboardShortcut(.home, modifiers: [])
+            .disabled(!ConversationKeys.shared.hasConversation || paused)
+        Button("Jump to Latest") { ConversationKeys.shared.chosen(.newest) }
+            .keyboardShortcut(.end, modifiers: [])
+            .disabled(!ConversationKeys.shared.hasConversation || paused)
         Divider()
         Button("Back") { history.go(-1) }
             .keyboardShortcut("[", modifiers: .command)
