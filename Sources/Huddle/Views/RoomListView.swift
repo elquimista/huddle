@@ -46,14 +46,19 @@ struct RoomListView: View {
                     .keptDrawn(shown: key == account.shownSpaceKey, tellsContent: false)
             } }
         }
-        // Its search field is the window's, for the account shown (`MainView`).
+        // Its search field is the window's, for the account shown (`MainView`), except on macOS 13.
         .overlay { RoomListEmptyState(account: account, filter: $filter) }
-        .safeAreaInset(edge: .top, spacing: 0) {
+        .modifier(ListInset(edge: .top) {
             if let space = account.selectedSpaceID {
                 SpaceListHeader(account: account, spaceID: space)
             }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if #available(macOS 14, *) {} else {
+                SidebarSearchField(text: account.searchText, prompt: "Search rooms") { account.searchText = $0 }
+                    .frame(height: 28)
+                    .padding(.horizontal, 8)
+            }
+        })
+        .modifier(ListInset(edge: .bottom) {
             VStack(spacing: 0) {
                 let verification = account.verificationFlow
                 if verification.step == .incoming, !verification.isShown, let request = verification.requestSummary {
@@ -77,7 +82,7 @@ struct RoomListView: View {
                     CallStrip(call: call)
                 } }
             }
-        }
+        })
         .onChanged(of: account.asksForNewSection) { _, asks in
             guard asks else { return }
             account.asksForNewSection = false
@@ -517,13 +522,13 @@ struct VoiceOverOnlyActions<Actions: View>: ViewModifier {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverIsOn
     @ViewBuilder let actions: () -> Actions
 
-    func body(content: Content) -> some View {
+    func body(content: Content) -> some View { WithPerceptionTracking {
         if voiceOverIsOn || DevHooks.accessibilityActions {
             content.accessibilityActions(actions)
         } else {
             content
         }
-    }
+    } }
 }
 
 /// A room in the list, with its menu: read state, where it's kept, and its space.
@@ -791,7 +796,7 @@ private struct RoomRow: View {
     /// whether they're around), its name, a room's with its "#", and its badges. No newest
     /// message or time: VoiceOver says the newest message all the same.
     private var compact: some View {
-        HStack(spacing: 7) {
+        HStack(alignment: .level, spacing: 7) {
             AvatarView(media: media, url: room.avatarURL, name: room.name, seed: room.avatarSeed,
                        size: Self.compactIcon)
                 .overlay { avatarRing(lineWidth: 1.5) }
@@ -800,6 +805,7 @@ private struct RoomRow: View {
             name
                 .lineLimit(1)
                 .accessibilityValue(typing ?? preview)
+                .level()
             Spacer(minLength: 4)
             if typing != nil {
                 // Someone writing there: the conversation's dots, small, in the colour the
@@ -864,19 +870,18 @@ private struct RoomRow: View {
                 .accessibilityLabel("Accept the invitation to \(room.name)")
         }
         .controlSize(.small)
+        .compatSmallButtonFont()
         .fixedSize()
     }
 
     private static let compactIcon: CGFloat = 18
 
-    /// A ring at the picture's edge, inside it, on every row: the open room's picture keeps its
-    /// outline on the selection, where a room's colour near the accent's own (Element's blue)
-    /// melted into the row the list draws in it; and on every row alike, so it isn't the open
-    /// one alone that changes. A shade of the text's colour; white on the accent colour, as the
-    /// row's text turns (`AvatarRing`, in Compat.swift). The presence dot's cutout cuts it too.
+    /// A ring on every row: the open room's picture keeps its outline on the selection, where a
+    /// room's colour near the accent's own (Element's blue) melted into the row the list draws in
+    /// it; and on every row alike, so it isn't the open one alone that changes. White on the
+    /// accent colour, as the row's text turns.
     private func avatarRing(lineWidth: CGFloat) -> some View {
         AvatarRing(lineWidth: lineWidth)
-            .accessibilityHidden(true)
     }
 
     /// A reminder come due in the room: the title bar's alarm clock, in its dot's orange. Its
@@ -891,6 +896,41 @@ private struct RoomRow: View {
     /// How strong a room's "#" is beside its name.
     private static let markOpacity = 0.5
 
+    /// What a row's second line says: who's typing, the draft, or the newest message.
+    @ViewBuilder private var secondLineText: some View {
+        if let typing {
+            // In colour, as it's news; on the open room's row, as the row's own text
+            // is, since that row may be in the accent colour itself.
+            Text(typing)
+                .font(.callout)
+                .foregroundStyle(isSelected ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.accentColor))
+                .lineLimit(1)
+        } else if let draftLine {
+            draftLine
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        } else {
+            Text(preview)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    /// The marks at a row's second line's end, before its badge: a reminder come due, muted.
+    @ViewBuilder private var secondLineMarks: some View {
+        if hasDueReminder { reminderMark }
+        if room.isMuted {
+            Image(systemName: "bell.slash.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+                .frame(width: Self.badgeWidth)
+                .help("Muted")
+                .accessibilityLabel("Muted")
+        }
+    }
+
     private var standard: some View {
         HStack(spacing: 10) {
             AvatarView(media: media, url: room.avatarURL, name: room.name, seed: room.avatarSeed, size: 36)
@@ -899,9 +939,10 @@ private struct RoomRow: View {
                 .help(presence?.description ?? "")
                 .accessibilityValue(presence?.description ?? "")
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .level) {
                     name
                         .lineLimit(1)
+                        .level()
                     Spacer(minLength: 4)
                     if room.hasCall {
                         // A call going on in the room.
@@ -915,42 +956,38 @@ private struct RoomRow: View {
                         Text(timestamp.roomListLabel)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .level(.caption1)
                     }
                 }
-                HStack(alignment: .center) {
-                    if let typing {
-                        // In colour, as it's news; on the open room's row, as the row's own text
-                        // is, since that row may be in the accent colour itself.
-                        Text(typing)
-                            .font(.callout)
-                            .foregroundStyle(isSelected ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.accentColor))
-                            .lineLimit(1)
-                    } else if let draftLine {
-                        draftLine
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    } else {
-                        Text(preview)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                if let invitation {
+                    // Accept and Decline beside what it says where they fit; under it, on a line
+                    // of their own as Element X has them, where they'd leave "Invited by Alice"
+                    // as "…" (a narrow sidebar, scroll bars showing).
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .center) {
+                            secondLineText
+                            Spacer(minLength: 4)
+                            secondLineMarks
+                            invitationButtons(invitation)
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .center) {
+                                secondLineText
+                                Spacer(minLength: 4)
+                                secondLineMarks
+                            }
+                            invitationButtons(invitation)
+                        }
                     }
-                    Spacer(minLength: 4)
-                    if hasDueReminder { reminderMark }
-                    if room.isMuted {
-                        Image(systemName: "bell.slash.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
-                            .frame(width: Self.badgeWidth)
-                            .help("Muted")
-                            .accessibilityLabel("Muted")
-                    }
-                    if let invitation {
-                        invitationButtons(invitation)
-                    } else {
+                } else {
+                    HStack(alignment: .level) {
+                        secondLineText.level(.callout)
+                        Spacer(minLength: 4)
+                        secondLineMarks
                         badge
                     }
+                    // As if there were always a badge, for both lines to be as high from one row to the next.
+                    .frame(height: Self.badgeHeight, alignment: Alignment(horizontal: .center, vertical: .level))
                 }
             }
         }
@@ -995,6 +1032,7 @@ private struct RoomRow: View {
 
     /// Every badge is at least this wide, so they line up down the list's right edge.
     private static let badgeWidth: CGFloat = 20
+    private static let badgeHeight: CGFloat = 18
 
     private func pill(_ text: Text, color: Color, padding: CGFloat = 4) -> some View {
         text
@@ -1002,7 +1040,7 @@ private struct RoomRow: View {
             .monospacedDigit()
             .foregroundStyle(.white)
             .padding(.horizontal, padding)
-            .frame(minWidth: Self.badgeWidth, minHeight: 18)
+            .frame(minWidth: Self.badgeWidth, minHeight: Self.badgeHeight)
             .background(color, in: Capsule())
     }
 }
@@ -1063,12 +1101,26 @@ private struct RoomListFilters: View {
     @Binding var filter: RoomListFilter
     @Binding var sort: RoomListSort
 
-    var body: some View {
+    var body: some View { WithPerceptionTracking {
+        // The filters in full whatever the width (Unread, not "Un…"); the sort order's name
+        // where there's room for it, and the arrows alone where there isn't (a narrow sidebar,
+        // scroll bars showing).
+        ViewThatFits(in: .horizontal) {
+            row(namingOrder: true)
+            row(namingOrder: false)
+        }
+        .padding(.top, 2)
+        .listRowSeparator(.hidden)
+    } }
+
+    private func row(namingOrder: Bool) -> some View {
         HStack(spacing: 6) {
             FilterChip(title: "Unread", accessibilityLabel: "Show only unread rooms", isOn: isOn(.unread))
                 .help(filter == .unread ? "Show all rooms (⌥⌘U)" : "Show only unread rooms (⌥⌘U)")
+                .fixedSize()
             FilterChip(title: "Mentions", accessibilityLabel: "Show only rooms mentioning you", isOn: isOn(.mentions))
                 .help(filter == .mentions ? "Show all rooms" : "Show only rooms where you’re mentioned")
+                .fixedSize()
             Spacer(minLength: 0)
             Menu {
                 Picker("Sort Rooms By", selection: $sort) {
@@ -1083,7 +1135,7 @@ private struct RoomListFilters: View {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.up.arrow.down")
                         .font(.system(size: 11, weight: .medium))
-                    Text(sort.title)
+                    if namingOrder { Text(sort.title) }
                 }
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -1099,8 +1151,6 @@ private struct RoomListFilters: View {
             .accessibilityLabel("Room list options")
             .accessibilityValue("Sorted by \(sort.title.lowercased())")
         }
-        .padding(.top, 2)
-        .listRowSeparator(.hidden)
     }
 
     /// A chip's state: on while it's the filter; turned on, it's the filter, another one going off.
@@ -1201,4 +1251,23 @@ extension Date {
         }
         return formatted(date: .numeric, time: .omitted)
     }
+}
+
+/// Something above or below a list. As part of its safe area, for the list to scroll under it, except
+/// on macOS 13, where the search field is above it as well (`SidebarSearchField`).
+private struct ListInset<Inset: View>: ViewModifier {
+    let edge: VerticalEdge
+    @ViewBuilder let inset: () -> Inset
+
+    func body(content: Content) -> some View { WithPerceptionTracking {
+        if #available(macOS 14, *) {
+            content.safeAreaInset(edge: edge, spacing: 0) { inset() }
+        } else {
+            VStack(spacing: 0) {
+                if edge == .top { inset() }
+                content
+                if edge == .bottom { inset() }
+            }
+        }
+    } }
 }

@@ -521,15 +521,17 @@ private struct MediaListRow: View {
 
     var body: some View { WithPerceptionTracking {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .level, spacing: 6) {
                 Text(item.message.senderName)
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(NameColors.shared.color(for: item.message.sender, inRoom: nameColorRoom))
                     .lineLimit(1)
+                    .level(.callout)
                 Spacer(minLength: 4)
                 Text(item.message.date.roomListLabel)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .level(.caption1)
                     .help(item.message.date.formatted(date: .long, time: .shortened))
             }
             switch item.content {

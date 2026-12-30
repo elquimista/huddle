@@ -12,7 +12,7 @@ extension AnyTransition {
     }
 }
 
-private struct FadeEffect: ViewModifier, Animatable {
+struct FadeEffect: ViewModifier, Animatable {
     var opacity: Double
 
     var animatableData: Double {

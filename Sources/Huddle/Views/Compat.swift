@@ -7,19 +7,22 @@ import SwiftUI
 
 // MARK: - Avatar rims
 
-/// The ring inside a room's picture in the room list (RoomListView's `avatarRing`): a shade of
+/// The ring at a room's picture's edge, inside it, in the room list and the title bar: a shade of
 /// the text's colour, white on the open room's row in the accent colour, which macOS 14 tells
 /// (`backgroundProminence`). On macOS 13, the text's tertiary style, which such a row turns
-/// light as it turns its text.
+/// light as it turns its text. The presence dot's cutout cuts it too.
 struct AvatarRing: View {
     let lineWidth: CGFloat
 
     var body: some View {
-        if #available(macOS 14, *) {
-            ProminenceAvatarRing(lineWidth: lineWidth)
-        } else {
-            Circle().strokeBorder(.tertiary, lineWidth: lineWidth)
+        Group {
+            if #available(macOS 14, *) {
+                ProminenceAvatarRing(lineWidth: lineWidth)
+            } else {
+                Circle().strokeBorder(.tertiary, lineWidth: lineWidth)
+            }
         }
+        .accessibilityHidden(true)
     }
 }
 
@@ -328,17 +331,117 @@ extension AppSetting {
     }
 }
 
+// MARK: - The sidebar's search field
+
+extension View {
+    /// `searchable` in the sidebar. On macOS 13 the room list has a field of its own instead
+    /// (`SidebarSearchField`).
+    @ViewBuilder
+    func compatSidebarSearchable(text: Binding<String>, prompt: String) -> some View {
+        if #available(macOS 14, *) {
+            searchable(text: text, placement: .sidebar, prompt: prompt)
+        } else {
+            self
+        }
+    }
+}
+
+/// The search field over a room list on macOS 13. SwiftUI's own is a row of every list in the
+/// sidebar there, those kept out of sight too: once there was a second one, a click on the field
+/// had them take the keyboard from each other without end, and Huddle hung.
+struct SidebarSearchField: NSViewRepresentable {
+    let text: String
+    let prompt: String
+    let onChange: (String) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.controlSize = .large
+        field.placeholderString = prompt
+        field.sendsSearchStringImmediately = true
+        field.delegate = context.coordinator
+        // The button that clears it.
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.changed)
+        return field
+    }
+
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        context.coordinator.onChange = onChange
+        if field.stringValue != text { field.stringValue = text }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var onChange: (String) -> Void = { _ in }
+
+        @objc func changed(_ field: NSSearchField) { onChange(field.stringValue) }
+
+        func controlTextDidChange(_ note: Notification) {
+            if let field = note.object as? NSSearchField { changed(field) }
+        }
+
+        /// Esc: the search over, the keyboard elsewhere.
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+            guard command == #selector(NSResponder.cancelOperation), let field = control as? NSSearchField else { return false }
+            field.stringValue = ""
+            changed(field)
+            field.window?.makeFirstResponder(nil)
+            return true
+        }
+    }
+}
+
+// MARK: - Frame by frame
+
+/// Calls back with each frame a view's display draws, until it's told to stop or says false: a
+/// display link, which macOS 14 brought; before that, a timer as often as most displays draw.
+@MainActor
+final class FrameLink: NSObject {
+    private var stop: () -> Void = {}
+    private let step: @MainActor () -> Bool
+
+    init(_ view: NSView, step: @escaping @MainActor () -> Bool) {
+        self.step = step
+        super.init()
+        if #available(macOS 14.0, *) {
+            let link = view.displayLink(target: self, selector: #selector(move))
+            link.add(to: .main, forMode: .common)
+            stop = { link.invalidate() }
+        } else {
+            let timer = Timer(timeInterval: 1 / 60, target: self, selector: #selector(move), userInfo: nil, repeats: true)
+            RunLoop.main.add(timer, forMode: .common)
+            stop = { timer.invalidate() }
+        }
+    }
+
+    func invalidate() { stop() }
+
+    @objc private func move() { if !step() { stop() } }
+}
+
 // MARK: - Small things
 
 extension View {
     /// A symbol changing in place, as `.contentTransition(.symbolEffect(.replace))` does on macOS 14.
-    @ViewBuilder func symbolReplaceTransition() -> some View {
-        if #available(macOS 14, *) { contentTransition(.symbolEffect(.replace)) } else { self }
+    /// Before that, the one shrinks away as the other grows in.
+    @ViewBuilder func symbolReplaceTransition(_ symbol: String) -> some View {
+        if #available(macOS 14, *) {
+            contentTransition(.symbolEffect(.replace))
+        } else {
+            ZStack {
+                id(symbol).transition(.scale(scale: 0.4).combined(with: .opacity))
+            }
+            .animation(Motion.isReduced ? nil : .easeInOut(duration: 0.2), value: symbol)
+        }
     }
 
-    /// A symbol bouncing as `value` changes, on macOS 14.
+    /// A symbol bouncing as `value` changes: SwiftUI's own on macOS 14, and before that a swell
+    /// and back.
     @ViewBuilder func symbolBounce<V: Equatable>(value: V) -> some View {
-        if #available(macOS 14, *) { symbolEffect(.bounce, value: value) } else { self }
+        if #available(macOS 14, *) { symbolEffect(.bounce, value: value) } else { modifier(Swell(value: value)) }
     }
 
     /// Where a scroll view starts, on macOS 14. On macOS 13 it starts at the top, and the
@@ -347,16 +450,43 @@ extension View {
         if #available(macOS 14, *) { defaultScrollAnchor(anchor) } else { self }
     }
 
+    /// A small button's own text size: on macOS 13 one in a list's row keeps the row's, too large
+    /// for it.
+    @ViewBuilder func compatSmallButtonFont() -> some View {
+        if #available(macOS 14, *) { self } else { font(.system(size: NSFont.systemFontSize(for: .small))) }
+    }
+
     /// No focus ring, on macOS 14.
     @ViewBuilder func noFocusEffect() -> some View {
         if #available(macOS 14, *) { focusEffectDisabled() } else { self }
     }
 
-    /// A list row that can be dragged, on macOS 14. On macOS 13 a draggable row (`draggable` or
-    /// `onDrag` alike) takes the click meant to select it, so there it can't be dragged: its menu
-    /// moves it instead.
-    @ViewBuilder func listRowDraggable<T: Transferable, Preview: View>(_ payload: T, @ViewBuilder preview: () -> Preview) -> some View {
-        if #available(macOS 14, *) { draggable(payload, preview: preview) } else { self }
+    /// A list row that can be dragged. Before macOS 14 a draggable row (`draggable` or `onDrag`
+    /// alike) takes the click meant to select it, so there the list drags it itself.
+    @ViewBuilder func listRowDraggable<Preview: View>(_ payload: String, @ViewBuilder preview: () -> Preview) -> some View {
+        if #available(macOS 14, *) {
+            draggable(payload, preview: preview)
+        } else {
+            itemProvider { NSItemProvider(object: payload as NSString) }
+        }
+    }
+}
+
+/// `symbolBounce` before macOS 14.
+private struct Swell<V: Equatable>: ViewModifier {
+    let value: V
+    @State private var isSwollen = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(isSwollen ? 1.18 : 1)
+            .onChanged(of: value) {
+                guard !Motion.isReduced else { return }
+                withAnimation(.easeOut(duration: 0.12)) { isSwollen = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.5)) { isSwollen = false }
+                }
+            }
     }
 }
 

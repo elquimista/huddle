@@ -7,7 +7,12 @@ import SwiftUI
 enum ConversationItem: Equatable, Identifiable {
     /// The spinner above the first row drawn, while there's more history to draw or load.
     case historyEdge
-    case row(TimelineRow)
+    /// With a thin line over it, or not (`isRuled`).
+    case row(TimelineRow, isRuled: Bool = false)
+    /// Pictures sent one after another, side by side.
+    case pictures(PictureBurst, in: MessageLayout)
+    /// In the IRC layout, a message or pictures side by side, and yours beside them.
+    case line(IRCLine)
     /// In a thread, between the root message and its replies.
     case repliesDivider(count: Int)
     /// Reminders come due in the room.
@@ -17,10 +22,41 @@ enum ConversationItem: Equatable, Identifiable {
     var id: String {
         switch self {
         case .historyEdge: "conversation-history-edge"
-        case .row(let row): row.id
+        case .row(let row, _): row.id
+        case .pictures(let burst, _): burst.id
+        case .line(let line): line.id
         case .repliesDivider: "conversation-replies-divider"
         case .reminders: "conversation-due-reminders"
         case .typing: "conversation-typing"
+        }
+    }
+
+    /// The timeline's rows it shows, its own ID first: several where messages are side by side.
+    var rowIDs: [String] {
+        switch self {
+        case .row(let row, _): [row.id]
+        case .pictures(let burst, _): burst.rows.map(\.id)
+        case .line(let line): line.rowIDs
+        default: [id]
+        }
+    }
+
+    /// The message whose read receipts it shows, if it's of messages.
+    var receiptMessage: MessageRow? {
+        switch self {
+        case .row(let row, _): row.message
+        case .pictures(let burst, _): burst.receiptMessage
+        case .line(let line): line.receiptMessage
+        default: nil
+        }
+    }
+
+    /// Whether a thin line goes between it and the one above, in the IRC layout.
+    var isRuled: Bool {
+        switch self {
+        case .row(_, let isRuled): isRuled
+        case .line(let line): line.isRuled
+        default: false
         }
     }
 }
@@ -36,6 +72,9 @@ enum ConversationTableSwitch {
 /// Where the end of the conversation is: in view, within a few points of it (the reader's nudge,
 /// or a jump that landed short), or out of sight.
 enum ConversationEnd: Equatable { case atEnd, nearEnd, away }
+
+/// Where the "New" line is, from the part of the conversation in view; or that it isn't drawn.
+enum NewLinePlace: Equatable { case above, inView, below, notDrawn }
 
 /// The conversation in an AppKit table: each row's SwiftUI view in a cell of its own, only those
 /// near the view made, and the table told every row's height. Whatever changes (rows arriving
@@ -71,8 +110,16 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     private var transaction = Transaction()
     /// The conversation's environment, which views hosted in the table's cells don't inherit.
     private var environment = EnvironmentValues()
+    /// Told by a row's view as what it shows is opened, or cut short.
+    let rowOpening = RowOpening()
     /// A guess at an item's height, for rows not drawn yet.
     var estimate: (ConversationItem, CGFloat) -> CGFloat = { _, _ in 44 }
+
+    /// Whether an item new to the table comes in from the composer (`SentArrival`): the rows above
+    /// then move up to make room for it, rather than be there at once.
+    var comesIn: (ConversationItem) -> Bool = { _ in false }
+    /// Until when they're on their way, and the last of them.
+    private var gliding: (row: String, until: Date)?
 
     /// Each row's height as it last told it, at `width`.
     private var heights: [String: CGFloat] = [:]
@@ -102,6 +149,15 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         case center
         /// At the foot of the view, above the composer.
         case bottom
+    }
+    /// A row to go to that isn't here yet: only just loaded or drawn, it comes with the next change.
+    private var awaited: Awaited?
+    private struct Awaited {
+        let id: String
+        let place: Place
+        let seconds: TimeInterval
+        let animated: Bool
+        let until: Date
     }
     private var lastReaderInput = Date.distantPast
     private var isLiveScrolling = false
@@ -134,8 +190,9 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     /// How far each cell's view reaches up over the row above: the hover bar rides the top edge
     /// of its message, its upper half over the one above, and it must be both drawn and clickable there.
     static let overhang: CGFloat = 40
-    /// Whether a row is showing its hover bar, which then takes clicks over the row above.
-    var showsHoverBar: (String) -> Bool = { _ in false }
+    /// The hover bars showing, by message, each where it is in its row (`MessageHoverState.bars`):
+    /// they take the clicks over the rows above.
+    var hoverBars: () -> [String: CGRect] = { [:] }
 
     /// Told when which message the pointer is on (`messagePointedAt`) may have changed: it moved
     /// over the conversation or left it, the rows moved under it, or something over them has gone.
@@ -145,6 +202,9 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     /// points' slack) or into view, or leaves.
     var onEndChange: ((ConversationEnd) -> Void)?
     var onHistoryEdgeChange: ((_ onScreen: Bool, _ inView: Bool) -> Void)?
+    /// Told when the "New" line goes out of view, comes into it, or is there no more.
+    var onNewLineChange: ((NewLinePlace) -> Void)?
+    private var reportedNewLine = NewLinePlace.notDrawn
     private var reportedEnd: ConversationEnd?
     private var reportedEdge: (Bool, Bool)?
     private var reportPending = false
@@ -291,6 +351,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
 
         let itemsMayHaveChanged = itemsRevision == nil || itemsRevision != lastItemsRevision || newItems.count != items.count
         lastItemsRevision = itemsRevision
+        var glidesFrom: CGFloat?
         if itemsMayHaveChanged {
             let oldIDs = items.map(\.id)
             let newIDs = newItems.map(\.id)
@@ -299,6 +360,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
                 items = newItems
                 reindex()
                 let difference = newIDs.difference(from: oldIDs)
+                if case .end = place { glidesFrom = noteGlide(old, difference) }
                 table.beginUpdates()
                 for case let .remove(offset, _, _) in difference.removals.reversed() {
                     table.removeRows(at: [offset], withAnimation: [])
@@ -321,6 +383,13 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         if reconfigures, !didReconfigureForWidth { reconfigureAll() }
         orderRowViews()
         restore(place)
+        glide(from: glidesFrom)
+        if let awaited, indexes[awaited.id] != nil || Date() > awaited.until {
+            self.awaited = nil
+            if Date() < awaited.until {
+                show(awaited.id, at: awaited.place, holdFor: awaited.seconds, animated: awaited.animated)
+            }
+        }
         refreshReceipts(force: true)
         looked = nil
         reportSoon()
@@ -333,8 +402,10 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         fflush(stdout)
     }
 
+    /// Where each of the timeline's rows is, several at one place where messages are side by side.
     private func reindex() {
-        indexes = Dictionary(items.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        indexes = Dictionary(items.enumerated().flatMap { index, item in item.rowIDs.map { ($0, index) } },
+                             uniquingKeysWith: { first, _ in first })
     }
 
     // MARK: Heights
@@ -343,7 +414,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         if let height = heights[item.id] { return height }
         if let earlier = earlierHeights[item.id], earlier.width > 0, width > 0 {
             // Text re-wraps about in proportion; pictures and the rest keep their height.
-            guard case .row(let row) = item, row.isMessage else { return earlier.height }
+            guard item.receiptMessage != nil else { return earlier.height }
             return max(24, (earlier.height * min(2, earlier.width / width)).rounded())
         }
         return estimate(item, width)
@@ -403,6 +474,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
             return
         }
         let place = currentPlace()
+        let top = glidingTop()
         heights[id] = height
         earlierHeights[id] = nil
         NSAnimationContext.runAnimationGroup { context in
@@ -410,8 +482,64 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
             table.noteHeightOfRows(withIndexesChanged: [index])
         }
         restore(place)
+        glide(from: top)
         refreshReceipts(force: true)
         reportSoon()
+    }
+
+    // MARK: Making room for a message just sent
+
+    /// If one of the items coming in is such a message: where the row before it is in the view, by
+    /// which to tell how far they all move. The table still has the old rows.
+    private func noteGlide(_ old: [ConversationItem], _ difference: CollectionDifference<String>) -> CGFloat? {
+        gliding = nil
+        let new = difference.insertions.lazy.compactMap { change -> Int? in
+            guard case .insert(let offset, _, _) = change, self.comesIn(self.items[offset]) else { return nil }
+            return offset
+        }.first
+        guard let new, isShown, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              let before = old.lastIndex(where: { indexes[$0.id].map { $0 < new } ?? false }) else { return nil }
+        // The new one's height is known a moment after it's put in.
+        gliding = (old[before].id, Date().addingTimeInterval(0.15))
+        return table.rect(ofRow: before).minY - clip.bounds.minY
+    }
+
+    /// Where that row is in the view.
+    private func glidingTop() -> CGFloat? {
+        guard let gliding, Date() < gliding.until, let index = indexes[gliding.row] else { return nil }
+        return table.rect(ofRow: index).minY - clip.bounds.minY
+    }
+
+    /// The rows are where they belong already, for the pointer and for Accessibility: only what's
+    /// drawn moves there, from where it was. One on top of another, if they move again meanwhile.
+    private func glide(from top: CGFloat?) {
+        guard let top, let now = glidingTop(), let layer = overlay.layer else { return }
+        let distance = top - now
+        if Self.traces { trace("glide by \(distance)") }
+        guard abs(distance) > 0.5, abs(distance) < visibleRect.height else { return }
+        let glide = CASpringAnimation()
+        // Settling with no bounce, as `Motion.sent` does, near enough: there's no telling it so before macOS 14.
+        glide.mass = 1
+        glide.stiffness = pow(2 * .pi / Motion.sentDuration, 2)
+        glide.damping = 4 * .pi / Motion.sentDuration
+        glide.keyPath = "position.y"
+        glide.isAdditive = true
+        glide.fromValue = distance
+        glide.toValue = 0
+        glide.duration = glide.settlingDuration
+        glide.speed = Float(1 / Motion.slowdown)
+        glides += 1
+        layer.add(glide, forKey: "\(Self.glideKey)\(glides)")
+    }
+
+    private static let glideKey = "glide "
+    private var glides = 0
+
+    /// How far the rows are drawn from where they belong as they set off, for tests.
+    var glideDistance: CGFloat {
+        guard let layer = overlay.layer else { return 0 }
+        return (layer.animationKeys() ?? []).filter { $0.hasPrefix(Self.glideKey) }
+            .compactMap { (layer.animation(forKey: $0) as? CABasicAnimation)?.fromValue as? CGFloat }.reduce(0, +)
     }
 
     private func noteAllHeights() {
@@ -488,8 +616,16 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
                 guard let self, let view, takeReceipts(of: view) else { return }
                 refreshReceipts(force: true)
             }
+            // A picture has moved within its burst: the pointer may be on another now, and one
+            // gone to is put in its place by where it is, not the whole row.
+            view.picturePlaces.changed = { [weak self, weak view] in
+                guard let self, let view, let id = view.itemID, let index = indexes[id], speaks(for: id, at: index, view) else { return }
+                if let held, indexes[held.id] == index { restore(currentPlace()) }
+                onPointerOrRowsMoved?()
+            }
             view.host.rootView = AnyView(ConversationCell(cell: cell, laidOut: view.laidOut,
-                                                          receiptPlacement: view.receiptPlacement) { [weak self, weak view] id, height in
+                                                          receiptPlacement: view.receiptPlacement,
+                                                          picturePlaces: view.picturePlaces) { [weak self, weak view] id, height in
                 guard let self, let view else { return }
                 rowReported(id, height: height, by: view)
             })
@@ -504,6 +640,8 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         let animation = transaction.disablesAnimations || view.itemID != item.id ? nil : transaction.animation
         withTransaction(Transaction(animation: animation)) {
             view.itemID = item.id
+            view.receiptPlacement.item = item.id
+            view.picturePlaces.item = item.id
             cell.id = item.id
             cell.view = content(item)
             cell.environment = environment
@@ -526,20 +664,32 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         table.enumerateAvailableRowViews { view, row in (view as? ConversationRowView)?.order(CGFloat(row)) }
     }
 
-    /// Whether a click at this point in a row (its own coordinates) is for the row below's hover
-    /// bar, which reaches up over it.
-    fileprivate func pointBelongsBelow(_ view: ConversationRowView, atRowY y: CGFloat) -> Bool {
-        guard y > view.bounds.height - Self.overhang else { return false }
+    /// The row whose hover bar is at a point of the table's, to take a click there: one can reach
+    /// over two rows above it, where they're a line of text each.
+    func rowOfHoverBar(at point: NSPoint) -> Int? {
+        let bars = hoverBars()
+        return bars.keys.compactMap { id in place(of: id, in: bars).flatMap { $0.frame.contains(point) ? $0.row : nil } }.max()
+    }
+
+    /// Where a message's hover bar is on the table, and the message's row.
+    private func place(of id: String, in bars: [String: CGRect]) -> (row: Int, frame: CGRect)? {
+        guard let bar = bars[id], let row = indexes[MessageHoverState.rowID(of: id)] else { return nil }
+        return (row, bar.offsetBy(dx: 0, dy: table.rect(ofRow: row).minY))
+    }
+
+    /// Whether a click at a point of a row's view (its overhang included) is the row's to take.
+    fileprivate func takesClick(_ view: ConversationRowView, at point: NSPoint) -> Bool {
         let row = table.row(for: view)
-        guard row >= 0, row + 1 < items.count else { return false }
-        return showsHoverBar(items[row + 1].id)
+        guard row >= 0 else { return point.y >= Self.overhang }
+        let place = NSPoint(x: point.x, y: table.rect(ofRow: row).minY + point.y - Self.overhang)
+        return rowOfHoverBar(at: place).map { $0 == row } ?? (point.y >= Self.overhang)
     }
 
     // MARK: The place
 
     private var insets: NSEdgeInsets { scrollView.contentInsets }
     /// The part of the conversation in view, clear of the banners and the composer, in the table's coordinates.
-    private var visibleRect: NSRect {
+    var visibleRect: NSRect {
         let bounds = clip.bounds
         return NSRect(x: 0, y: bounds.minY + insets.top, width: bounds.width,
                       height: max(0, bounds.height - insets.top - insets.bottom))
@@ -559,8 +709,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
             candidates.append(middle + offset)
         }
         for index in candidates where items.indices.contains(index) {
-            let id = items[index].id
-            guard ids?.contains(id) ?? true else { continue }
+            guard let id = items[index].rowIDs.first(where: { ids?.contains($0) ?? true }) else { continue }
             return (id, table.rect(ofRow: index).minY - visible.minY)
         }
         return nil
@@ -568,8 +717,25 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
 
     /// Where a row is, from the top of the view; nil if it isn't drawn.
     func frame(of id: String) -> CGRect? {
+        rect(of: id)?.offsetBy(dx: 0, dy: -visibleRect.minY)
+    }
+
+    /// Where a message is in the table: its row, or its own part of one it shares, once that has
+    /// been laid out.
+    private func rect(of id: String) -> NSRect? {
         guard let index = indexes[id] else { return nil }
-        return table.rect(ofRow: index).offsetBy(dx: 0, dy: -visibleRect.minY)
+        let row = table.rect(ofRow: index)
+        guard items[index].rowIDs.count > 1,
+              let view = table.rowView(atRow: index, makeIfNecessary: false) as? ConversationRowView,
+              let frame = view.picturePlaces.frame(of: id, in: items[index].id) else { return row }
+        return NSRect(x: row.minX, y: row.minY + frame.minY, width: row.width, height: frame.height)
+    }
+
+    /// Where a row's place in the view is told from: a picture gone to, wherever in its burst it
+    /// is; else the top of its row, as the row in the middle of the view is told (`middleRow`).
+    private func rect(of id: String, at place: Place) -> NSRect? {
+        if case .top = place { return indexes[id].map { table.rect(ofRow: $0) } }
+        return rect(of: id)
     }
 
     func isFullyVisible(_ id: String) -> Bool {
@@ -599,8 +765,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         case .end:
             scroll(toY: contentHeight + insets.bottom - clip.bounds.height)
         case .row(let id, let place):
-            guard let index = indexes[id] else { return }
-            let rect = table.rect(ofRow: index)
+            guard let rect = rect(of: id, at: place) else { return }
             scroll(toY: rect.minY - top(of: rect, at: place) - insets.top)
         case .none:
             break
@@ -642,18 +807,24 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     func scrollToEnd() {
         if Self.traces { trace("scrollToEnd from y=\(Int(clip.bounds.origin.y))") }
         held = nil
+        awaited = nil
+        stopPaging()
         scroll(toY: contentHeight + insets.bottom - clip.bounds.height)
         reportSoon()
     }
 
     /// A row to a place in the view, held there for a while as the rows around it settle
-    /// (until the reader scrolls).
+    /// (until the reader scrolls). One that isn't here yet, as soon as it is.
     func show(_ id: String, at place: Place, holdFor seconds: TimeInterval = 0, animated: Bool = false) {
-        guard indexes[id] != nil else { return }
+        stopPaging()
+        guard indexes[id] != nil else {
+            awaited = Awaited(id: id, place: place, seconds: seconds, animated: animated, until: Date().addingTimeInterval(2))
+            return
+        }
+        awaited = nil
         held = seconds > 0 ? Held(id: id, place: place, since: Date(), until: Date().addingTimeInterval(seconds)) : nil
         if animated {
-            guard let index = indexes[id] else { return }
-            let rect = table.rect(ofRow: index)
+            guard let rect = rect(of: id, at: place) else { return }
             scroll(toY: rect.minY - top(of: rect, at: place) - insets.top, animated: true)
         } else {
             restore(.row(id, place))
@@ -661,13 +832,98 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         reportSoon()
     }
 
-    /// The reader scrolled, dragged or paged: nothing held is held any longer.
-    func readerMoved() {
-        lastReaderInput = Date()
+    // MARK: Paging
+
+    /// How much of one page shows on the next as well, for finding the place again: about two lines.
+    static let pageOverlap: CGFloat = 44
+    /// How much of a page is still to go, on its way there, and what moves it on with each frame.
+    private(set) var pageLeft: CGFloat = 0
+    private var pageLink: FrameLink?
+    private var pageMovedAt: CFTimeInterval = 0
+    /// How long it has been waiting at the edge of what's loaded, for more to come in; and how long it does.
+    private var pageWaited: TimeInterval = 0
+    static let longestPageWait: TimeInterval = 2
+    /// Whether newer messages are still to be loaded, past the last one here (around an old one).
+    var hasMoreNewer: () -> Bool = { false }
+    /// Told when a page that waited goes on: it's the reader's scrolling, however long ago the key was pressed.
+    var onPageGoingOn: ((_ towardNewest: Bool) -> Void)?
+
+    /// A screenful back, or on. Pressed again on the way there, the next one follows on from it.
+    func page(towardNewest: Bool, animated: Bool) {
+        let screen = visibleRect.height
+        let step = max(screen - Self.pageOverlap, screen / 2) * (towardNewest ? 1 : -1)
         held = nil
+        awaited = nil
+        // The other way, what was left is no longer wanted. The key held down, it goes on at a
+        // speed to be seen, and stops soon after it's let go: a page on, once more has come in.
+        let before = pageLeft * step > 0 ? pageLeft : 0
+        let most = abs(step) * (pageWaited > 0 ? 1 : 2)
+        pageLeft = max(-most, min(most, before + step))
+        guard animated else { return movePage(after: .infinity) }
+        guard pageLink == nil else { return }
+        pageMovedAt = CACurrentMediaTime()
+        pageLink = FrameLink(scrollView) { [weak self] in
+            guard let self else { return false }
+            let now = CACurrentMediaTime()
+            self.movePage(after: now - self.pageMovedAt)
+            self.pageMovedAt = now
+            return true
+        }
     }
 
-    @objc private func liveScrollStarted() { isLiveScrolling = true; held = nil }
+    /// On towards where the page goes, fast at first, then easing in. From wherever the view is by
+    /// now: rows that turn out taller or shorter than guessed, above it, move it too, and history
+    /// that comes in there.
+    func movePage(after seconds: TimeInterval) {
+        let pixel = 1 / (scrollView.window?.backingScaleFactor ?? 2)
+        let share = max(abs(pageLeft) * (1 - exp(-seconds / 0.07)), pixel)
+        let move = (min(abs(pageLeft), share) / pixel).rounded() * pixel * (pageLeft < 0 ? -1 : 1)
+        var bounds = clip.bounds
+        bounds.origin.y += move
+        let short = clip.constrainBoundsRect(bounds).origin.y - bounds.origin.y
+        scroll(toY: bounds.origin.y)
+        pageLeft -= move
+        if abs(short) >= pixel {
+            // At the conversation's start or end; or only at the edge of what's loaded, where the
+            // rest of the page is gone once more has come in.
+            let hasMore = move < 0 ? indexes[ConversationItem.historyEdge.id] != nil : hasMoreNewer()
+            pageWaited += seconds
+            guard hasMore, pageWaited < Self.longestPageWait else { return stopPaging() }
+            pageLeft -= short
+        } else {
+            if pageWaited > 0 { onPageGoingOn?(move > 0) }
+            pageWaited = 0
+            if abs(pageLeft) < pixel { stopPaging() }
+        }
+    }
+
+    private func stopPaging() {
+        pageLink?.invalidate()
+        pageLink = nil
+        pageLeft = 0
+        pageWaited = 0
+    }
+
+    /// Keeps a row's top where it is for a while, as the row is about to change height.
+    /// - Parameter inView: at the top of the view, if it's above that.
+    func hold(_ id: String, inView: Bool, for seconds: TimeInterval) {
+        guard let index = indexes[id] else { return }
+        let top = table.rect(ofRow: index).minY - visibleRect.minY
+        awaited = nil
+        // Whether or not the reader has just scrolled.
+        held = Held(id: id, place: .top(inView ? max(8, top) : top), since: Date(), until: Date().addingTimeInterval(seconds))
+    }
+
+    /// The reader scrolled, dragged or paged: nothing held is held any longer.
+    /// Nor is a page still on its way, unless it's another page that's asked for.
+    func readerMoved(paging: Bool = false) {
+        lastReaderInput = Date()
+        held = nil
+        awaited = nil
+        if !paging { stopPaging() }
+    }
+
+    @objc private func liveScrollStarted() { isLiveScrolling = true; held = nil; awaited = nil; stopPaging() }
     @objc private func liveScrollEnded() { isLiveScrolling = false }
 
     // MARK: The pointer
@@ -691,24 +947,53 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     @objc private func uncovered() { lookAgain() }
 
     /// The message the pointer is on, if it's on one: the message whose hover bar it's on, `active`'s
-    /// before another's, even over the row above; else the one whose row it's on.
+    /// before another's, even over the row above, or on its way to `active`'s; else the one whose
+    /// row it's on.
     func messagePointedAt(active: String?, bars: [String: CGRect]) -> String? {
-        pointer.flatMap { message(at: $0, active: active, bars: bars) }
+        aimCheck?.cancel()
+        guard let pointer else { return nil }
+        let found = message(at: pointer, active: active, bars: bars)
+        guard let active, found != active, let bar = place(of: active, in: bars)?.frame,
+              aim.isHeading(for: bar, at: pointer, now: ProcessInfo.processInfo.systemUptime) else {
+            aim.isOnMessage(at: pointer)
+            return found
+        }
+        // If it stops there, nothing else says so.
+        let check = DispatchWorkItem { [weak self] in self?.onPointerOrRowsMoved?() }
+        aimCheck = check
+        DispatchQueue.main.asyncAfter(deadline: .now() + HoverAim.patience + 0.02, execute: check)
+        return active
     }
+
+    private var aim = HoverAim()
+    private var aimCheck: DispatchWorkItem?
 
     /// The message at a point of the table's (`messagePointedAt`).
     func message(at point: NSPoint, active: String?, bars: [String: CGRect]) -> String? {
         func isOnBar(_ id: String) -> Bool {
-            guard let bar = bars[id], let index = indexes[id] else { return false }
-            return bar.offsetBy(dx: 0, dy: table.rect(ofRow: index).minY).contains(point)
+            place(of: id, in: bars)?.frame.contains(point) == true
         }
         if let active, isOnBar(active) { return active }
         if let other = bars.keys.first(where: isOnBar) { return other }
         guard point.x >= Self.margin, point.x < width - Self.margin else { return nil }
         // By its height alone: the table's own width follows a panel's slide, the rows' doesn't.
         let index = table.row(at: NSPoint(x: 1, y: point.y))
-        guard items.indices.contains(index), case .row(let row) = items[index], row.isMessage else { return nil }
-        return row.id
+        guard items.indices.contains(index) else { return nil }
+        let places = (table.rowView(atRow: index, makeIfNecessary: false) as? ConversationRowView)?.picturePlaces
+        let spot = CGPoint(x: point.x, y: point.y - table.rect(ofRow: index).minY)
+        switch items[index] {
+        case .row(let row, _):
+            return row.isMessage ? row.id : nil
+        case .pictures(let burst, _):
+            // The picture that the point is on.
+            return places.map { $0.member(at: spot, in: burst) } ?? burst.id
+        case .line(let line):
+            if let answer = places?.answer(at: spot, of: line.id) { return answer }
+            guard case .burst(let burst) = line.first else { return line.id }
+            return places.map { $0.member(at: spot, in: burst) } ?? burst.id
+        default:
+            return nil
+        }
     }
 
     /// Where the pointer is on the table; nil when it's off the conversation, or on something over it.
@@ -766,10 +1051,10 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         let rows = table.rows(in: page)
         if rows.length > 0 {
             for index in rows.location..<min(items.count, rows.location + rows.length) {
-                guard case .row(let row) = items[index], let message = row.message,
-                      let frame = receiptFrames[row.id] else { continue }
+                let item = items[index]
+                guard let frame = receiptFrames[item.id], let message = item.receiptMessage else { continue }
                 let rowTop = table.rect(ofRow: index).minY
-                placed.append(PlacedReceipt(id: row.id, message: message,
+                placed.append(PlacedReceipt(id: item.id, message: message,
                                             frame: frame.offsetBy(dx: 0, dy: rowTop - page.minY)))
             }
         }
@@ -794,6 +1079,15 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         return visible.maxY + 24 >= height ? .nearEnd : .away
     }
 
+    private var newLine: NewLinePlace {
+        let visible = visibleRect
+        // Not laid out yet, nothing is anywhere.
+        guard let index = indexes[NewLine.id], visible.height > 0 else { return .notDrawn }
+        let rect = table.rect(ofRow: index)
+        if rect.midY < visible.minY { return .above }
+        return rect.midY > visible.maxY ? .below : .inView
+    }
+
     @objc private func scrolled() {
         refreshReceipts(force: false)
         reportSoon()
@@ -811,6 +1105,11 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
             if current != reportedEnd {
                 reportedEnd = current
                 onEndChange?(current)
+            }
+            let newLine = self.newLine
+            if newLine != reportedNewLine {
+                reportedNewLine = newLine
+                onNewLineChange?(newLine)
             }
             var edge = (false, false)
             if let index = indexes[ConversationItem.historyEdge.id] {
@@ -837,6 +1136,7 @@ struct ConversationCell: View {
     let laidOut: LaidOutSize
     /// Its row's (`ConversationRowView.receiptPlacement`).
     let receiptPlacement: ReceiptPlacement
+    let picturePlaces: PicturePlaces
     let reportHeight: (String, CGFloat) -> Void
 
     var body: some View { WithPerceptionTracking {
@@ -849,6 +1149,7 @@ struct ConversationCell: View {
             // item, so nothing of one item's view (a picker it had open) carries over to the next.
             VStack(spacing: 0) { view }
                 .environment(\.receiptPlacement, receiptPlacement)
+                .environment(\.picturePlaces, picturePlaces)
                 .id(id)
                 .fixedSize(horizontal: false, vertical: true)
                 .coordinateSpace(name: Self.space)
@@ -921,14 +1222,26 @@ final class ReceiptsLayout {
 /// that came after the last layout's with an earlier one's (from a pass at the row's old height),
 /// and nothing came after. Written in layout and read after it, both on the main thread.
 final class ReceiptPlacement: @unchecked Sendable {
+    /// The layout the row was last drawn in: what's laid out in another is of a view on its way
+    /// out, or an earlier pass, and isn't noted. Set as the row is drawn; not watched, so setting
+    /// it draws nothing again.
+    var layout: MessageLayout?
+    /// The item the row shows now. The one it showed before can be laid out once more after it,
+    /// on its way out, and isn't noted either: it would leave the row's own receipts nowhere.
+    var item: String?
+    /// The message whose receipts are the row's, of those on it (or its first picture): set as they're
+    /// drawn, as the layout is. As yours joins another's row, in the IRC layout, the other's are laid
+    /// out once more on their way out, with nobody's among them.
+    var message: String?
     /// The item and where, in the row's own coordinates (`ConversationCell.space`).
     fileprivate(set) var laidOut: (id: String, frame: CGRect)?
     /// Told soon after they move, once the layout is done.
     fileprivate var changed: @MainActor () -> Void = {}
     private var isPending = false
 
-    func note(_ id: String, _ frame: CGRect) {
-        guard laidOut?.id != id || laidOut?.frame != frame else { return }
+    func note(_ id: String, _ frame: CGRect, of message: String, in layout: MessageLayout) {
+        guard layout == self.layout, message == self.message, id == item,
+              laidOut?.id != id || laidOut?.frame != frame else { return }
         laidOut = (id, frame)
         guard !isPending else { return }
         isPending = true
@@ -990,6 +1303,8 @@ final class ConversationRowView: NSTableRowView {
     let laidOut = LaidOutSize()
     /// Where its hosted view's row laid its read receipts out, for the table to take as this view's.
     let receiptPlacement = ReceiptPlacement()
+    /// Where the pictures of a burst are in it.
+    let picturePlaces = PicturePlaces()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1064,21 +1379,15 @@ final class ConversationRowView: NSTableRowView {
 }
 
 /// A row's SwiftUI view, on the overlay over its row and the strip above it (`ConversationRowView`).
-/// It takes clicks on its own row, but for where the row below's hover bar reaches up over it;
-/// and over the row above, only where its own hover bar shows.
+/// It takes clicks on its own row, but for where the hover bar of a row below reaches up over it;
+/// and over the rows above, only on its own hover bar.
 final class ConversationHostView: NSHostingView<AnyView> {
     weak var row: ConversationRowView?
     weak var controller: ConversationTableController?
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        guard bounds.contains(local), let row, let controller else { return nil }
-        let overhang = ConversationTableController.overhang
-        if local.y >= overhang {
-            if controller.pointBelongsBelow(row, atRowY: local.y - overhang) { return nil }
-            return super.hitTest(point)
-        }
-        guard let id = row.itemID, controller.showsHoverBar(id) else { return nil }
+        guard bounds.contains(local), let row, let controller, controller.takesClick(row, at: local) else { return nil }
         return super.hitTest(point)
     }
 
@@ -1215,7 +1524,33 @@ final class ConversationTableView: NSTableView {
 
 /// Holds a conversation's table, made only when first asked for: SwiftUI makes a view's state
 /// anew each time the view is made, and keeps only the first.
+///
+/// The table is let go once it's no longer shown (`ConversationTableHost`). What draws its rows,
+/// and what it tells of its changes, hold the conversation's view, whose state holds this: with
+/// the table still here, none of them would ever go, and each room opened stayed in memory whole.
 @MainActor
 final class ConversationTableBox {
-    lazy var controller = ConversationTableController()
+    private var held: ConversationTableController?
+    /// How many views show it: two for a moment, should one be made anew before the old one goes.
+    private var hosts = 0
+
+    var controller: ConversationTableController {
+        if let held { return held }
+        let made = ConversationTableController()
+        held = made
+        return made
+    }
+
+    func shown(_ controller: ConversationTableController) {
+        hosts += 1
+        held = controller
+    }
+
+    /// A turn later: the conversation, going too, still asks it where it was being read.
+    func takenDown() {
+        hosts -= 1
+        DispatchQueue.main.async { [self] in
+            if hosts == 0 { held = nil }
+        }
+    }
 }

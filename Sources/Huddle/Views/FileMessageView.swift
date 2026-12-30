@@ -17,16 +17,20 @@ struct FileMessageView: View {
     @State private var isHovering = false
     @State private var failure: String?
 
-    /// Wide enough for most names, and the same for every file, so they line up.
+    /// Wide enough for most names, and the same for every file, so they line up; narrower where
+    /// there isn't that much room.
     private static let width: CGFloat = 300
+    @Environment(\.messageContentWidth) private var contentWidth
+    /// So narrow that the name needs all the room it can get.
+    private var isNarrow: Bool { contentWidth < 220 }
 
     var body: some View { WithPerceptionTracking {
         VStack(alignment: .leading, spacing: 4) {
             Button(action: open) {
-                HStack(spacing: 10) {
+                HStack(spacing: isNarrow ? 8 : 10) {
                     Image(nsImage: file.icon)
                         .resizable()
-                        .frame(width: 36, height: 36)
+                        .frame(width: isNarrow ? 28 : 36, height: isNarrow ? 28 : 36)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(file.filename)
@@ -38,14 +42,16 @@ struct FileMessageView: View {
                             .monospacedDigit()
                             .lineLimit(1)
                     }
-                    Spacer(minLength: 4)
+                    Spacer(minLength: isNarrow ? 0 : 4)
                     // Room for what sits over the right end: the spinner or the stop button.
-                    Color.clear.frame(width: 22, height: 22)
+                    if !isNarrow || isOpening || sendState == .sending || sendState == .waiting {
+                        Color.clear.frame(width: 22, height: 22)
+                    }
                 }
-                .padding(.leading, 10)
-                .padding(.trailing, 12)
+                .padding(.leading, isNarrow ? 8 : 10)
+                .padding(.trailing, isNarrow ? 0 : 12)
                 .padding(.vertical, 8)
-                .frame(width: Self.width, alignment: .leading)
+                .frame(width: min(Self.width, contentWidth), alignment: .leading)
                 .background(Color.primary.opacity(isHovering && canOpen ? 0.08 : 0.05),
                             in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay {
@@ -63,7 +69,7 @@ struct FileMessageView: View {
             .onHoverInFrontWindow { isHovering = $0 }
             // Over the tile, not inside it, so the stop button is a control of its own.
             .overlay(alignment: .trailing) {
-                trailing.padding(.trailing, 12)
+                trailing.padding(.trailing, isNarrow ? 4 : 12)
             }
             if let failure {
                 Text(failure)

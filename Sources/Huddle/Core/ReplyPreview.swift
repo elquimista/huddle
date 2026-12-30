@@ -21,6 +21,8 @@ struct ReplyPreview: Equatable {
     var text = ""
     /// An SF Symbol for what the message is, when it isn't plain text.
     var icon: String?
+    /// The picture or sticker it is, if it's one.
+    var image: ImageAttachment?
 
     /// From a reply in the timeline: what the SDK knows about the message it answers.
     /// `contactName` gives the user's own names for people, for mentions in it.
@@ -39,6 +41,7 @@ struct ReplyPreview: Equatable {
             self.sender = sender
             senderName = profile.name(fallback: sender)
             (text, icon) = Self.describe(content, senderName: senderName, contactName: contactName)
+            image = Self.image(in: content)
         }
     }
 
@@ -58,6 +61,7 @@ struct ReplyPreview: Equatable {
             text = "* \(message.senderName) "
                 + MessageFormatter.plainText(text: body, formatted: formatted, contactName: contactName)
         case .image(let image):
+            self.image = image
             (text, icon) = image.isSticker
                 ? (Self.stickerLine(image.filename), "face.smiling")
                 : (AttachmentText.line(name: image.filename, caption: image.caption, kind: "Image"), "photo")
@@ -83,6 +87,20 @@ struct ReplyPreview: Equatable {
     private static func stickerLine(_ body: String) -> String {
         let name = AttachmentText.stickerName(body)
         return name.isEmpty ? "Sticker" : name
+    }
+
+    /// The picture a message is, or its sticker.
+    private static func image(in content: TimelineItemContent) -> ImageAttachment? {
+        guard case .msgLike(let message) = content else { return nil }
+        switch message.kind {
+        case .message(let content):
+            guard case .image(let image) = content.msgType else { return nil }
+            return ImageAttachment(image)
+        case .sticker(let body, let info, let source):
+            return ImageAttachment(sticker: source, info: info, name: AttachmentText.stickerName(body))
+        default:
+            return nil
+        }
     }
 
     /// One line of plain text for a message's content, and an SF Symbol for what it is when it

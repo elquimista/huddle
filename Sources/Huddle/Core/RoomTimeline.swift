@@ -8,11 +8,14 @@ struct TimelineRow: Identifiable, Equatable {
         case message(MessageRow)
         case notice(String)
         case dateDivider(Date)
-        case readMarker
+        /// The "New" line; in the IRC layout, with the day that starts there on it (`IRCLine.items`).
+        case readMarker(day: Date? = nil)
     }
 
     let id: String
     var kind: Kind
+    /// When what a notice says happened.
+    var noticeDate: Date?
 
     /// The server's ID for the message in this row, if it is one that has been sent.
     var eventID: String? {
@@ -70,6 +73,9 @@ struct MessageRow: Equatable {
         var name: String
         var avatarURL: String?
         var date: Date?
+        /// Where messages on one row share their receipts: what they've read up to, when it isn't the
+        /// last of them.
+        var upTo: String?
     }
 
     struct ReactionChip: Equatable, Identifiable {
@@ -109,6 +115,13 @@ struct MessageRow: Equatable {
     var threadRootID: String?
     /// Read receipts placed on this message, as the SDK reports them. Resolved into `readers`.
     var receipts: [RawReceipt] = []
+
+    /// Those of the people whose faces go beside it, of the receipts it has: not its sender's. That
+    /// they've read what they wrote goes without saying, and in the IRC layout, where yours can be
+    /// beside it on its row, it would look as if they'd read yours.
+    func shownReceipts(_ receipts: [RawReceipt]) -> [RawReceipt] {
+        receipts.filter { $0.userID != sender }
+    }
     /// The sender's HTML formatting for a text message, if their client sent any.
     var html: String?
     var mentionsRoom = false
@@ -264,6 +277,8 @@ final class RoomTimeline {
     /// Set for a timeline around one message far back in the room, opened to show it without
     /// loading everything since: that message's event ID.
     let focusedEvent: String?
+    /// Whether that's the first there is, for a view that opens at the very start of the room.
+    let isAtStart: Bool
     /// The room's own conversation as it is now, rather than a thread, the pinned messages, or
     /// a stretch around an older message.
     var isLive: Bool { threadRoot == nil && !isPinnedList && !isMediaList && focusedEvent == nil }
@@ -275,6 +290,129 @@ final class RoomTimeline {
     /// Set when the user marks the room unread while it is open: it stays unread (nothing is
     /// marked read, here or on leaving) until it is opened again or they write in it.
     @PerceptionIgnored var holdsUnread = false
+    /// Since when the user has been watching the end of the conversation: it's in front of them,
+    /// following its newest message. Nil while they aren't.
+    @PerceptionIgnored private var watchedSince: Date?
+    @PerceptionIgnored private var newLine = NewLine()
+    /// The event the account has read the room up to (`m.fully_read`). Around an older message, had
+    /// read it up to as it was opened: going there from the newest message reads the room.
+    @PerceptionIgnored private(set) var fullyReadEventID: String?
+
+    /// What's new to the user in the room, under its "New" line.
+    private(set) var newMessages: NewLine.Messages?
+    /// The first message of those the user has been to the start of, or doesn't care to be taken to.
+    private(set) var newMessagesSeen: NewLine.Messages?
+    /// Whether the room had unread messages as it was opened; until the message it was read up to
+    /// turns out to be loaded, which says where they start.
+    @PerceptionIgnored private var hasUnreadBeforeLoaded = false
+    /// Where the event read up to is, when the SDK's marker is here without it. The SDK holds more
+    /// messages than it has told of, and its marker can be among those told of, too low, before the
+    /// event it belongs under is: then it's no use. It is where the event isn't one that shows (a
+    /// reaction, say).
+    private enum ReadEvent: Equatable { case above(String?), notShown(String?) }
+    @PerceptionIgnored private var readEvent: ReadEvent?
+    @PerceptionIgnored private var isLookingForReadEvent = false
+    @PerceptionIgnored private var hasLookedForNew = false
+    /// Where the unread messages start is being looked for, up the history, as the room opens.
+    private(set) var isLookingForNew = false
+    /// Whether it's known where in the loaded messages the room has been read up to.
+    @PerceptionIgnored private var hasReadEvent = false
+
+    /// What's new that the user hasn't been to the start of.
+    var unseenNew: NewLine.Messages? {
+        if let newMessagesSeen, newMessagesSeen.first == newMessages?.first { return nil }
+        return newMessages
+    }
+
+    func markNewSeen() { newMessagesSeen = newMessages }
+
+    /// The room has come up on screen, with unread messages.
+    func openedUnread() {
+        guard isLive, !hasReadEvent else { return }
+        hasUnreadBeforeLoaded = true
+        hasLookedForNew = false
+        // Not the ones dismissed on an earlier visit, whose start wasn't loaded either.
+        if newMessagesSeen?.first == nil { newMessagesSeen = nil }
+        updateNewMessages()
+        Task { await askForReadEvent() }
+    }
+
+    /// Asks which event the room has been read up to: the room's news doesn't always say when it
+    /// changes, or as it first comes, for a room just joined.
+    private func askForReadEvent() async {
+        guard let info = try? await room.roomInfo() else { return }
+        apply(info)
+    }
+
+    private func lookForReadEvent() {
+        guard !isLookingForReadEvent else { return }
+        isLookingForReadEvent = true
+        Task {
+            await askForReadEvent()
+            let id = fullyReadEventID
+            var isAbove = false
+            if let id, let timeline { isAbove = (try? await timeline.getEventTimelineItemByEventId(eventId: id)) != nil }
+            isLookingForReadEvent = false
+            readEvent = isAbove ? .above(id) : .notShown(id)
+            rebuildRows()
+        }
+    }
+
+    private func updateNewMessages() {
+        guard isLive else { return }
+        var new = NewLine.messages(in: rows)
+        if hasReadEvent {
+            hasUnreadBeforeLoaded = false
+        } else if new == nil, hasUnreadBeforeLoaded, fullyReadEventID != nil, hasMoreHistory, timeline != nil,
+                  rows.contains(where: \.isMessage) {
+            new = .init(first: nil, count: rows.count { $0.message?.isOwn == false })
+        }
+        // Dismissed before where they start was known: it's the same ones.
+        if let seen = newMessagesSeen, seen.first == nil, new?.first != nil { newMessagesSeen = new }
+        if new != newMessages { newMessages = new }
+        // Looked for as the room opens, so it can be said how many there are, and going there
+        // takes no wait; as far as it takes no time to speak of.
+        if let unseenNew, unseenNew.first == nil, !hasLookedForNew {
+            hasLookedForNew = true
+            isLookingForNew = true
+            Task {
+                _ = await loadToNew(within: 150, quietly: true)
+                isLookingForNew = false
+            }
+        }
+    }
+
+    /// Loads older messages until those new to the user start, if that's within so many.
+    func loadToNew(within limit: Int = 500, quietly: Bool = false) async -> Bool {
+        let before = rows.count
+        // A page can bring only a few: the SDK's own store gives them as it has them.
+        var requests = limit / 10
+        while newMessages != nil, newMessages?.first == nil, hasMoreHistory, rows.count - before < limit, requests > 0 {
+            guard !isPaginating else {
+                // Something else is loading a page: not another as well.
+                try? await Task.sleep(for: .milliseconds(50))
+                continue
+            }
+            requests -= 1
+            let count = rows.count
+            guard await loadOlder(quietly: quietly) else { break }
+            // What was loaded reaches `rows` through the update stream, a moment later and a few
+            // dozen at a time (if there's anything in it that shows): all of it, before asking for
+            // more.
+            var last = count
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(50))
+                if newMessages?.first != nil || rows.count == last && last != count { break }
+                last = rows.count
+            }
+        }
+        return newMessages?.first != nil
+    }
+
+    /// Whether the user is watching the end of the conversation, so what arrives isn't "New".
+    func setWatched(_ isWatched: Bool) {
+        watchedSince = isWatched ? watchedSince ?? .now : nil
+    }
     /// Changes whenever a name is learned, so text naming people by their ID is drawn again.
     @PerceptionIgnored private(set) var nameVersion = 0
     /// Goes up whenever `rows` or `typists` are rebuilt, so the conversation table can skip `O(N)`
@@ -299,6 +437,10 @@ final class RoomTimeline {
     /// A message another view wants this one to go to and light up, such as one picked from
     /// the pinned messages in the side panel. Cleared once it has been dealt with.
     var requestedJump: String?
+    /// The way to what's new, asked for from the menu. Cleared once it has been dealt with.
+    var isAskedForNew = false
+    /// An end of its history to go to (Home, End). Cleared once it has been dealt with.
+    var requestedEnd: HistoryEnd?
     /// Where a view of this timeline opens instead of at the newest message: where the room
     /// was left, up its history. The view takes it as it opens.
     @PerceptionIgnored var returnSpot: ReadingSpot?
@@ -399,13 +541,17 @@ final class RoomTimeline {
     @PerceptionIgnored private var typingNotice: Task<Void, Never>?
 
     init(room: Room, threadRoot: String? = nil, isPinnedList: Bool = false, isMediaList: Bool = false,
-         focusedOn focusedEvent: String? = nil) {
+         focusedOn focusedEvent: String? = nil, isAtStart: Bool = false) {
         self.room = room
         roomID = room.id()
+        ownSide = OwnSide(known: OwnSides.shared.isLeft(in: room.id()))
+        putsOwnAtLeft = ownSide.isLeft
+        nameColumn = NameColumnFit(start: IRCNameWidths.shared.longestName(in: room.id()), own: room.ownUserId())
         self.threadRoot = threadRoot
         self.isPinnedList = isPinnedList
         self.isMediaList = isMediaList
         self.focusedEvent = focusedEvent
+        self.isAtStart = isAtStart
         ownUserID = room.ownUserId()
         updatesTask = Task { [weak self] in await self?.run() }
         infoTask = Task { [weak self] in await self?.followRoomInfo() }
@@ -535,8 +681,12 @@ final class RoomTimeline {
         }
         if encryption != self.encryption { self.encryption = encryption }
         let permissions = info.powerLevels.map(TimelinePermissions.init) ?? self.permissions
-        guard info.pinnedEventIds != pinnedEventIDs || permissions != self.permissions else { return }
+        var readUpTo = fullyReadEventID
+        if isLive || focusedEvent != nil && readUpTo == nil { readUpTo = info.fullyReadEventId }
+        guard info.pinnedEventIds != pinnedEventIDs || permissions != self.permissions
+            || readUpTo != fullyReadEventID else { return }
         pinnedEventIDs = info.pinnedEventIds
+        fullyReadEventID = readUpTo
         self.permissions = permissions
         rebuildRows()
     }
@@ -724,7 +874,11 @@ final class RoomTimeline {
         let newFirst = rows.first(where: \.isMessage)?.id
         let addsAbove = oldFirst != nil && oldFirst != newFirst && rows.contains(where: { $0.id == oldFirst })
         if addsAbove { willAddAbove?() }
+        justSent.note(rows, takesOver: handover != nil)
         self.rows = rows
+        updateNameColumn()
+        updateOwnSide()
+        updateNewMessages()
         forgetDeletedHiddenMedia()
         if isLive { updateLatestReaction() }
         if addsAbove, let oldFirst {
@@ -733,6 +887,53 @@ final class RoomTimeline {
         }
         fetchMissingReplyDetails()
         if PerfLog.isOn, isLive { PerfLog.rebuilt(items: items.count, rows: rows.count, converted: converted, started: started) }
+    }
+
+    @PerceptionIgnored private var ownSide: OwnSide
+
+    /// Whether yours go at the left in the IRC layout, as everyone's (`OwnSide`): not in a chat
+    /// between two, where there's always someone across.
+    private(set) var putsOwnAtLeft: Bool
+
+    /// The widest there has been at the right end of a row since it was opened, of the reactions
+    /// that are there where yours are at the left (`BesideWordsLayout.chipsAtEnd`).
+    @PerceptionIgnored var widestReactions: CGFloat = 0
+
+    /// Whether a message is at the right in the IRC layout, the other way round.
+    func isAtRight(_ message: MessageRow) -> Bool { message.isOwn && !putsOwnAtLeft }
+
+    func ircSide(of message: MessageRow, names: CGFloat, ownNames: CGFloat) -> IRCSide {
+        IRCSide(isAtRight: isAtRight(message), names: names, ownNames: ownNames, ownAtLeft: putsOwnAtLeft)
+    }
+
+    /// The conversation comes into sight, or goes out of it, when it may change sides.
+    func cameIntoSight() { ownSide.opened() }
+
+    func wentOutOfSight() {
+        ownSide.left()
+        updateOwnSide()
+    }
+
+    private func updateOwnSide() {
+        guard isLive, ownSide.note(rows, isAll: !hasMoreHistory) else { return }
+        let isLeft = ownSide.isLeft && !isOneToOne
+        OwnSides.shared.set(isLeft, in: roomID)
+        // Told of only when it changes: every row is drawn again.
+        if isLeft != putsOwnAtLeft { putsOwnAtLeft = isLeft }
+    }
+
+    /// The messages just sent from here, which come in from the composer.
+    @PerceptionIgnored var justSent = JustSent()
+
+    /// How wide the names in it need their column to be, in the IRC layout.
+    private(set) var nameColumn: NameColumnFit
+
+    private func updateNameColumn() {
+        var fit = nameColumn
+        if fit.note(rows) { nameColumn = fit }
+        if isLive, let longest = fit.toRemember(rowsLoaded: rows.count, isAll: !hasMoreHistory) {
+            IRCNameWidths.shared.setLongestName(longest, in: roomID)
+        }
     }
 
     /// The rows for the items, from what's kept of them where they haven't changed, and how
@@ -766,6 +967,11 @@ final class RoomTimeline {
         // aren't shown themselves.
         // Rows of this account's own doing, which a read marker isn't about.
         var ownRows: Set<String> = []
+        // The row under what the account has read: after the event it's read up to, if that's
+        // loaded. The SDK's own marker is off by some messages when the last ones load first and
+        // the rest above them, a few at a time: it's put above the ones there then, for good.
+        var marker: Int?
+        var sdkMarker: Int?
         let callOutcomes = CallHistory.outcomes(of: readings.compactMap { reading in
             guard let event = reading.event, let kind = reading.callKind, kind != .invite else { return nil }
             return callEvent(kind, event)
@@ -773,6 +979,11 @@ final class RoomTimeline {
         for index in readings.indices {
             let id = readings[index].id
             if let event = readings[index].event {
+                defer {
+                    if let fullyReadEventID, case .eventId(fullyReadEventID) = event.eventOrTransactionId {
+                        marker = rows.count
+                    }
+                }
                 if event.isOwn { ownRows.insert(id) }
                 if let kind = readings[index].callKind {
                     guard kind == .invite else { continue }
@@ -781,7 +992,7 @@ final class RoomTimeline {
                     rows.append(TimelineRow(id: id, kind: .notice(CallHistory.line(
                         for: invite, outcome: invite.callID.flatMap { callOutcomes[$0] },
                         callerName: contactName(event.sender) ?? event.senderProfile.name(fallback: event.sender), isOwn: event.isOwn,
-                        ownUserID: ownUserID))))
+                        ownUserID: ownUserID)), noticeDate: Date(matrixTimestamp: event.timestamp)))
                     continue
                 }
                 if case .rtcNotification(_, let declinedBy, let activeMembers, _, _) = event.content {
@@ -789,7 +1000,7 @@ final class RoomTimeline {
                     rows.append(TimelineRow(id: id, kind: .notice(CallHistory.line(
                         callerName: contactName(event.sender) ?? event.senderProfile.name(fallback: event.sender), isOwn: event.isOwn,
                         isOneToOne: hasTwoPeople, declinedBy: declinedBy, activeMembers: activeMembers,
-                        ownUserID: ownUserID))))
+                        ownUserID: ownUserID)), noticeDate: Date(matrixTimestamp: event.timestamp)))
                     continue
                 }
                 switch kind(at: index, event) {
@@ -810,12 +1021,12 @@ final class RoomTimeline {
                 case .notice(let text)?:
                     previous = nil
                     // Pinning several messages in a row reads as one line: "pinned 3 messages".
-                    if let pin = PinNotice(text), let last = rows.last, case .notice(let lastText) = last.kind,
+                    if let pin = PinNotice(text), marker != rows.count, let last = rows.last, case .notice(let lastText) = last.kind,
                        let earlier = PinNotice(lastText), earlier.who == pin.who, earlier.verb == pin.verb {
                         rows[rows.count - 1].kind = .notice(PinNotice(who: pin.who, verb: pin.verb,
                                                                       count: earlier.count + pin.count).text)
                     } else {
-                        rows.append(TimelineRow(id: id, kind: .notice(text)))
+                        rows.append(TimelineRow(id: id, kind: .notice(text), noticeDate: Date(matrixTimestamp: event.timestamp)))
                     }
                 case let other?:
                     previous = nil
@@ -824,17 +1035,28 @@ final class RoomTimeline {
                     break
                 }
             } else if let virtual = readings[index].virtual {
-                previous = nil
                 switch virtual {
                 case .dateDivider(let ts):
+                    previous = nil
                     rows.append(TimelineRow(id: id, kind: .dateDivider(Date(matrixTimestamp: ts))))
                 case .readMarker:
-                    rows.append(TimelineRow(id: id, kind: .readMarker))
+                    sdkMarker = rows.count
                 case .timelineStart:
+                    previous = nil
                     hasMoreHistory = false
                 }
             }
         }
+        // Around an older message, only under the event itself: the SDK's marker turned up among the
+        // first messages of a room just read to its end.
+        if marker == nil, focusedEvent == nil, let sdkMarker {
+            if !isLive || readEvent == .notShown(fullyReadEventID) {
+                marker = sdkMarker
+            } else if readEvent != .above(fullyReadEventID) {
+                lookForReadEvent()
+            }
+        }
+        hasReadEvent = marker != nil
         appendQueuedImages(to: &rows, after: previous)
         // What's kept is what's in the timeline now: items gone from it go.
         self.readings = Dictionary(readings.map { (ObjectIdentifier($0.item), $0) }, uniquingKeysWith: { _, last in last })
@@ -844,15 +1066,23 @@ final class RoomTimeline {
            case .message(let message) = first.kind, message.eventID == threadRoot {
             hasMoreHistory = false
         }
-        // A read marker with nothing new under it is noise. What followed it may be hidden here
-        // (thread replies, reactions, a call's end), leaving only date dividers, nothing at all,
-        // or only what this account did itself.
-        if let marker = rows.lastIndex(where: { if case .readMarker = $0.kind { true } else { false } }),
-           !rows[(marker + 1)...].contains(where: { row in
-               if case .dateDivider = row.kind { return false }
-               return !ownRows.contains(row.id)
-           }) {
-            rows.remove(at: marker)
+        // The "New" line, if there is anything new to the user: not what this account did itself,
+        // nor what they saw arrive. (What follows the marker may also be hidden here: thread
+        // replies, reactions, a call's end.)
+        if let marker, let place = newLine.place(
+            in: rows, marker: marker, own: ownRows,
+            isShown: self.rows.contains { if case .readMarker = $0.kind { true } else { false } },
+            watchedSince: isLive && !holdsUnread && NewLine.isSomeoneThere ? watchedSince : nil) {
+            // Whoever wrote on both sides of it is named again under it.
+            if case .message(var message) = rows[place].kind, !message.showsHeader {
+                message.showsHeader = true
+                rows[place].kind = .message(message)
+                if place > 0, case .message(var last) = rows[place - 1].kind {
+                    last.endsRun = true
+                    rows[place - 1].kind = .message(last)
+                }
+            }
+            rows.insert(TimelineRow(id: NewLine.id, kind: .readMarker()), at: place)
         }
         // A date with nothing under it, every event of that day being one not shown (a call's
         // end just after midnight, say).
@@ -1034,7 +1264,7 @@ final class RoomTimeline {
             message.readDate = message.isOwn && readByOthers ? evidenceDate : nil
             message.readDateIsExact = !others.isEmpty
 
-            message.readers = isOneToOne ? [] : others.map(reader(for:))
+            message.readers = isOneToOne ? [] : message.shownReceipts(others).map(reader(for:))
 
             if !message.isOwn || message.sendState == .failed {
                 message.delivery = nil
@@ -1088,8 +1318,10 @@ final class RoomTimeline {
 
     // MARK: Actions
 
-    func loadOlder() async {
-        guard let timeline, hasMoreHistory, !isPaginating else { return }
+    /// `quietly`, for what the user didn't ask for, says nothing if it can't. Returns whether it could.
+    @discardableResult
+    func loadOlder(quietly: Bool = false) async -> Bool {
+        guard let timeline, hasMoreHistory, !isPaginating else { return false }
         isPaginating = true
         defer {
             isPaginating = false
@@ -1099,9 +1331,23 @@ final class RoomTimeline {
             if try await timeline.paginateBackwards(numEvents: 40) {
                 hasMoreHistory = false
             }
+            return true
         } catch {
-            self.error = error.actionMessage
+            if !quietly { self.error = error.actionMessage }
+            return false
         }
+    }
+
+    /// Loads the rest of what's older, a thread's say, until told to stop. Returns whether there
+    /// is no more.
+    func loadToStart(while goesOn: () -> Bool) async -> Bool {
+        while hasMoreHistory, goesOn(), !Task.isCancelled {
+            // Not while something else asks for the same: once that's done.
+            if !isPaginating, await !loadOlder() { return false }
+            // What's loaded reaches `rows` through the update stream, a moment later.
+            try? await Task.sleep(for: .milliseconds(120))
+        }
+        return !hasMoreHistory
     }
 
     /// Focused timeline: loads the next newer messages. Returns true once the present is reached.

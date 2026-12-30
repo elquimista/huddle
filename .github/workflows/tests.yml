@@ -6,6 +6,8 @@
 # same key. A cache made here, on main, is one every branch and tag can use, releases included; the
 # first run after the SDK changes takes far longer than the rest.
 #
+# The runner: the release's (the MACOS_RUNNER repository variable, else GitHub's macos-15).
+#
 # Nothing here is secret, and nothing is published: its token can only read.
 name: Tests
 
@@ -22,7 +24,7 @@ concurrency:
 jobs:
   scripts:
     name: Release and build scripts
-    runs-on: macos-15
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-15' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -33,7 +35,7 @@ jobs:
 
   app:
     name: App
-    runs-on: macos-15
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-15' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -41,9 +43,11 @@ jobs:
           persist-credentials: false
       - name: Use the newest stable Xcode
         run: |
-          xcode="$(ls -d /Applications/Xcode_*.app | grep -vi -e beta -e rc | sort -V | tail -1)"
-          sudo xcode-select -s "$xcode"
-          swift --version
+          # For this job only, leaving the Mac's own choice alone: it may not be GitHub's.
+          xcode="$(ls -d /Applications/Xcode*.app | grep -vi -e beta -e rc | sort -V | tail -1)"
+          [ -n "$xcode" ] || { echo "::error::No Xcode in /Applications."; exit 1; }
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$xcode/Contents/Developer" swift --version
 
       - name: Restore the Matrix SDK
         id: sdk
@@ -58,6 +62,7 @@ jobs:
       - name: Build the Matrix SDK
         if: steps.sdk.outputs.cache-hit != 'true'
         run: |
+          export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"
           rustup default stable
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           Scripts/build-sdk.sh

@@ -15,10 +15,28 @@ struct RenderedMessage {
     let links: [MessageLinks.Link]
     let previewableLink: URL?
     let isOnlyEmoji: Bool
+    /// How wide it is in one line (`LineWidth`), once that's been asked.
+    let widths = LineWidth.Known()
 
     init(_ attributed: AttributedString) {
+        self.init(attributed, segments: MessageSegments.split(attributed))
+    }
+
+    /// Some of a message's pieces (`LongText`).
+    init(segments: [MessageSegments.Segment]) {
+        var attributed = AttributedString()
+        for segment in segments {
+            switch segment {
+            case .text(let text), .code(let text, _, _): attributed += text
+            case .table(let table): table.rows.joined().forEach { attributed += $0 }
+            }
+            attributed += AttributedString("\n")
+        }
+        self.init(attributed, segments: segments)
+    }
+
+    private init(_ attributed: AttributedString, segments: [MessageSegments.Segment]) {
         self.attributed = attributed
-        let segments = MessageSegments.split(attributed)
         self.segments = segments
         var perSegment: [[String]] = []
         perSegment.reserveCapacity(segments.count)
