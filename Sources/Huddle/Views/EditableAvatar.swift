@@ -70,13 +70,10 @@ struct EditableAvatar<Picture: View>: View {
         .help(isEnabled ? "Change the picture" : "")
         .accessibilityLabel(isEnabled ? "Change picture" : "Picture")
         // The menu's choices, straight from VoiceOver's actions.
-        .compatAccessibilityActions {
-            if isEnabled {
-                if let showLarge { Button("View Picture", action: showLarge) }
-                Button("Choose Picture") { pick() }
-                if hasPicture { Button("Remove Picture") { remove() } }
-            }
-        }
+        .compatAccessibilityActions(!isEnabled ? [] :
+            (showLarge.map { [VoiceOverAction("View Picture", perform: $0)] } ?? [])
+            + [VoiceOverAction("Choose Picture") { pick() }]
+            + (hasPicture ? [VoiceOverAction("Remove Picture") { remove() }] : []))
     }
 
     private func open() {

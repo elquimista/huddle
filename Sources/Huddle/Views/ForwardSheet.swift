@@ -133,6 +133,7 @@ struct ForwardSheet: View {
             case nil:
                 Button("Send") { send(to: room) }
                     .controlSize(.small)
+                    .compatSmallButtonFont()
                     .accessibilityLabel("Send to \(room.name)")
             case .sending:
                 ProgressView()
@@ -146,6 +147,7 @@ struct ForwardSheet: View {
             case .failed(let message):
                 Button("Try Again") { send(to: room) }
                     .controlSize(.small)
+                    .compatSmallButtonFont()
                     .foregroundStyle(.red)
                     .help(message)
                     .accessibilityLabel("Try sending to \(room.name) again")

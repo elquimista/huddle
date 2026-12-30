@@ -567,14 +567,12 @@ private struct LinkActions: ViewModifier {
 
     func body(content: Content) -> some View {
         if !links.isEmpty, voiceOverIsOn || DevHooks.accessibilityActions {
-            content.compatAccessibilityActions {
-                // Last first: SwiftUI lists actions back to front, and VoiceOver should read them
-                // in the message's order.
-                ForEach(links.reversed()) { link in
-                    // A mention shows the person's card; a collapsible section's summary opens or shuts it.
-                    Button(Self.title(of: link)) { openURL(link.url) }
-                }
-            }
+            // Last first: SwiftUI lists actions back to front, and VoiceOver should read them
+            // in the message's order.
+            content.compatAccessibilityActions(links.reversed().map { link in
+                // A mention shows the person's card; a collapsible section's summary opens or shuts it.
+                VoiceOverAction(Self.title(of: link)) { openURL(link.url) }
+            })
         } else {
             content
         }

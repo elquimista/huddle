@@ -773,8 +773,18 @@ private struct ImageViewerTapHover: ViewModifier {
                 .onHover(perform: onPointing)
         } else {
             content
-                .onTapGesture { clickZoom(.zero) }
+                .onTapGesture { clickZoom(clicked) }
                 .onHover(perform: onPointing)
         }
+    }
+
+    /// Where the click was, from the picture's middle: macOS 12's tap doesn't say, so it's asked
+    /// of the event it came with. VoiceOver's press comes with none, and is about the middle.
+    private var clicked: CGPoint {
+        guard let event = NSApp.currentEvent, event.type == .leftMouseUp || event.type == .leftMouseDown,
+              let view = event.window?.contentView else { return .zero }
+        let place = view.convert(event.locationInWindow, from: nil)
+        return CGPoint(x: place.x - container.midX,
+                       y: (view.isFlipped ? place.y : view.bounds.height - place.y) - container.midY)
     }
 }

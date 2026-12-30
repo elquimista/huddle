@@ -478,8 +478,7 @@ struct CustomizeQuickReactionsButton: View {
             Button("Customize Quick Reactions…") {
                 UserDefaults.standard.set(SettingsView.Tab.appearance.rawValue, forKey: SettingsView.tabKey)
                 before()
-                // macOS 13's way to Settings: the app menu's own command.
-                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+                NSApp.openSettingsWindow()
             }
         }
     } }

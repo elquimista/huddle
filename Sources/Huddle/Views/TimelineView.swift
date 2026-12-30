@@ -1951,7 +1951,7 @@ struct TimelineView: View {
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: records ? 17 : 24, weight: records ? .medium : .regular))
-                .symbolReplaceTransition()
+                .symbolReplaceTransition(symbol)
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
         }
@@ -4892,11 +4892,8 @@ struct MessageView: View {
                 opened.spoilers.insert(spoiler)
                 return .handled
             })
-            .compatAccessibilityActions {
-                if spoilerCount > shownSpoilers.count {
-                    Button("Show Spoilers") { opened.spoilers = Set(0..<spoilerCount) }
-                }
-            }
+            .compatAccessibilityActions(spoilerCount > shownSpoilers.count
+                ? [VoiceOverAction("Show Spoilers") { opened.spoilers = Set(0..<spoilerCount) }] : [])
     }
 
     /// How many spoilers the message has: at most, as many as its HTML names.
@@ -5124,7 +5121,7 @@ private struct CommandSuggestions: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView {
+            ScrollView(.vertical, showsIndicators: commands.count > Self.mostShown) {
                 VStack(spacing: 0) {
                     ForEach(Array(commands.enumerated()), id: \.element.id) { index, command in
                         Button { onPick(command) } label: {
@@ -6112,6 +6109,9 @@ enum Motion {
     static let slowdown: Double = AppEnvironment.isDev
         ? max(1, ProcessInfo.processInfo.environment["HUDDLE_DEV_SLOW_ANIMATIONS"].flatMap(Double.init) ?? 1) : 1
 
+    /// Whether Accessibility ▸ Display ▸ Reduce motion is on.
+    static var isReduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
     /// A reader's avatar moving on: unhurried, settling without a bounce.
     static let receipt = Animation.spring(duration: 0.45, bounce: 0.12).speed(1 / slowdown)
 
@@ -6417,11 +6417,9 @@ private struct MessageActionsMenus: ViewModifier {
             let built = sections()
             menu
                 .accessibilityElement(children: .contain)
-                .compatAccessibilityActions {
-                    ForEach(built.flatMap { $0 }.flatMap(\.accessibilityActions)) { item in WithPerceptionTracking {
-                        Button(item.title.replacingOccurrences(of: "…", with: ""), action: item.action)
-                    } }
-                }
+                .compatAccessibilityActions(built.flatMap { $0 }.flatMap(\.accessibilityActions).map { item in
+                    VoiceOverAction(item.title.replacingOccurrences(of: "…", with: ""), perform: item.action)
+                })
         } else {
             menu
         }

@@ -335,13 +335,22 @@ extension AppSetting {
 
 extension View {
     /// A symbol changing in place, as `.contentTransition(.symbolEffect(.replace))` does on macOS 14.
-    @ViewBuilder func symbolReplaceTransition() -> some View {
-        if #available(macOS 14, *) { contentTransition(.symbolEffect(.replace)) } else { self }
+    /// Before that, the one shrinks away as the other grows in.
+    @ViewBuilder func symbolReplaceTransition(_ symbol: String) -> some View {
+        if #available(macOS 14, *) {
+            contentTransition(.symbolEffect(.replace))
+        } else {
+            ZStack {
+                id(symbol).transition(.scale(scale: 0.4).combined(with: .opacity))
+            }
+            .animation(Motion.isReduced ? nil : .easeInOut(duration: 0.2), value: symbol)
+        }
     }
 
-    /// A symbol bouncing as `value` changes, on macOS 14.
+    /// A symbol bouncing as `value` changes: SwiftUI's own on macOS 14, and before that a swell
+    /// and back.
     @ViewBuilder func symbolBounce<V: Equatable>(value: V) -> some View {
-        if #available(macOS 14, *) { symbolEffect(.bounce, value: value) } else { self }
+        if #available(macOS 14, *) { symbolEffect(.bounce, value: value) } else { modifier(Swell(value: value)) }
     }
 
     /// Where a scroll view starts, on macOS 14. On macOS 13 it starts at the top, and the
@@ -355,11 +364,32 @@ extension View {
         if #available(macOS 14, *) { focusEffectDisabled() } else { self }
     }
 
-    /// A list row that can be dragged, on macOS 14. On macOS 13 a draggable row (`draggable` or
-    /// `onDrag` alike) takes the click meant to select it, so there it can't be dragged: its menu
-    /// moves it instead.
+    /// A list row that can be dragged. Before macOS 14 a draggable row (`draggable` or `onDrag`
+    /// alike) takes the click meant to select it, so there the list drags it itself.
     @ViewBuilder func listRowDraggable<Preview: View>(_ payload: String, @ViewBuilder preview: () -> Preview) -> some View {
-        if #available(macOS 14, *) { draggable(payload, preview: preview) } else { self }
+        if #available(macOS 14, *) {
+            draggable(payload, preview: preview)
+        } else {
+            itemProvider { NSItemProvider(object: payload as NSString) }
+        }
+    }
+}
+
+/// `symbolBounce` before macOS 14.
+private struct Swell<V: Equatable>: ViewModifier {
+    let value: V
+    @State private var isSwollen = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(isSwollen ? 1.18 : 1)
+            .onChanged(of: value) {
+                guard !Motion.isReduced else { return }
+                withAnimation(.easeOut(duration: 0.12)) { isSwollen = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.5)) { isSwollen = false }
+                }
+            }
     }
 }
 
@@ -396,6 +426,16 @@ extension NSApplication {
     /// Comes to the front: `activate()` on macOS 14, which asks politely, and the older way before.
     func activateApp() {
         if #available(macOS 14, *) { activate() } else { activate(ignoringOtherApps: true) }
+    }
+
+    /// Opens Settings before macOS 14 has a way to (`openSettings`): by the app menu's own command,
+    /// which is still Preferences' on macOS 12.
+    func openSettingsWindow() {
+        if #available(macOS 13, *) {
+            sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        } else {
+            sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+        }
     }
 }
 

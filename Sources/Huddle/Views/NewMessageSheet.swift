@@ -153,6 +153,9 @@ struct NewMessageSheet: View {
 
     /// The height of a row in the To field: a chip's.
     private static let rowHeight: CGFloat = 20
+    /// The width it has for chips (macOS 12): a little less than the sheet leaves it beside "To:".
+    private static let toFieldWidth: CGFloat = 362
+    @Environment(\.self) private var environment
 
     var body: some View { WithPerceptionTracking {
         let people = people
@@ -255,16 +258,17 @@ struct NewMessageSheet: View {
                             .frame(minWidth: 120, minHeight: Self.rowHeight)
                     }
                 } else {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if !chosen.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 4) {
-                                    ForEach(chosen) { person in WithPerceptionTracking {
-                                        PersonChip(account: account, person: person) { remove(person) }
-                                    } }
-                                }
-                            }
-                        }
+                    let widths = chosen.map { person in
+                        ViewMeasure(PersonChip(account: account, person: person) {}, in: environment).laid(in: nil).size.width
+                    }
+                    let places = ChipPlaces(widths: widths, width: Self.toFieldWidth, rowHeight: Self.rowHeight)
+                    ZStack(alignment: .topLeading) {
+                        ForEach(Array(zip(chosen, places.chips)), id: \.0.id) { person, place in WithPerceptionTracking {
+                            PersonChip(account: account, person: person) { remove(person) }
+                                .frame(maxWidth: Self.toFieldWidth, alignment: .leading)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .offset(x: place.x, y: place.y)
+                        } }
                         CommandTextField(text: $query, placeholder: chosen.isEmpty ? "Name or Matrix ID" : "",
                                          focusRequest: focusRequest,
                                          onSubmit: { submit(people) },
@@ -273,8 +277,11 @@ struct NewMessageSheet: View {
                                              if let last = chosen.last { remove(last) }
                                          },
                                          accessibilityLabel: "To")
-                            .frame(minWidth: 120, minHeight: Self.rowHeight)
+                            .frame(width: Self.toFieldWidth - places.field.x, height: Self.rowHeight)
+                            .offset(x: places.field.x, y: places.field.y)
                     }
+                    .frame(width: Self.toFieldWidth, height: places.field.y + Self.rowHeight, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
             }
         }
@@ -599,6 +606,27 @@ private struct PersonRow: View {
         if isHighlighted { return AnyShapeStyle(Color.accentColor.opacity(0.14)) }
         if isHovering { return AnyShapeStyle(.quaternary.opacity(0.6)) }
         return AnyShapeStyle(.clear)
+    }
+}
+
+/// Where the chips and the text field after them go on macOS 12, as `FlowLayout` puts them.
+struct ChipPlaces {
+    static let spacing: CGFloat = 4
+    /// The least the text field makes do with before it takes a row of its own.
+    static let narrowestField: CGFloat = 120
+
+    private(set) var chips: [CGPoint] = []
+    let field: CGPoint
+
+    init(widths: [CGFloat], width: CGFloat, rowHeight: CGFloat) {
+        var next = CGPoint.zero
+        func place(_ wide: CGFloat) -> CGPoint {
+            if next.x > 0, next.x + wide > width { next = CGPoint(x: 0, y: next.y + rowHeight + Self.spacing) }
+            defer { next.x += wide + Self.spacing }
+            return next
+        }
+        chips = widths.map { place(min($0, width)) }
+        field = place(Self.narrowestField)
     }
 }
 

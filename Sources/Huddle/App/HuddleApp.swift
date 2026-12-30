@@ -154,7 +154,7 @@ struct MainView: View {
         }
         // The window's, once, for the account shown (each account's list kept drawn would
         // otherwise add its own).
-        .searchable(text: $account.searchText, placement: .sidebar, prompt: "Search rooms")
+        .compatSidebarSearchable(text: $account.searchText, prompt: "Search rooms")
         .navigationTitle(account.displayName ?? account.userID)
     }
 

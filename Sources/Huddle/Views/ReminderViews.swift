@@ -437,12 +437,12 @@ struct RemindersSheet: View {
                     List(selection: $selection) {
                         if !due.isEmpty {
                             Section("Due") {
-                                ForEach(due) { ReminderRow(reminder: $0, isDue: true, account: account).tag($0.id) }
+                                ForEach(due) { row($0, isDue: true) }
                             }
                         }
                         if !coming.isEmpty {
                             Section("Upcoming") {
-                                ForEach(coming) { ReminderRow(reminder: $0, isDue: false, account: account).tag($0.id) }
+                                ForEach(coming) { row($0, isDue: false) }
                             }
                         }
                     }
@@ -484,6 +484,12 @@ struct RemindersSheet: View {
         // One done with, or gone, is no longer selected.
         .onChanged(of: account.reminders.map(\.id)) { _, ids in selection.formIntersection(ids) }
     } }
+
+    private func row(_ reminder: Reminder, isDue: Bool) -> some View {
+        ReminderRow(reminder: reminder, isDue: isDue, account: account)
+            .compatListRow(reminder.id, selection: selection)
+            .tag(reminder.id)
+    }
 
     @ViewBuilder private func menu(for ids: Set<UUID>, now: Date) -> some View {
         let chosen = account.reminders.filter { ids.contains($0.id) }
@@ -566,9 +572,9 @@ private struct ReminderRow: View {
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
         .accessibilityElement(children: .combine)
-        .compatAccessibilityActions {
-            Button("Go to Message") { account.openReminder(reminder) }
-            Button(isDue ? "Done" : "Remove Reminder") { account.removeReminder(reminder.id) }
-        }
+        .compatAccessibilityActions([
+            VoiceOverAction("Go to Message") { account.openReminder(reminder) },
+            VoiceOverAction(isDue ? "Done" : "Remove Reminder") { account.removeReminder(reminder.id) },
+        ])
     }
 }

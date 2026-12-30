@@ -121,9 +121,121 @@ extension View {
     }
 }
 
+// MARK: - The sidebar's search field (macOS 12 compat)
+
+extension View {
+    /// `searchable` in the sidebar. On macOS 12 the room list has a field of its own instead
+    /// (`SidebarSearchField`).
+    @ViewBuilder
+    func compatSidebarSearchable(text: Binding<String>, prompt: String) -> some View {
+        if #available(macOS 13.0, *) {
+            searchable(text: text, placement: .sidebar, prompt: prompt)
+        } else {
+            self
+        }
+    }
+}
+
+/// The search field over a room list on macOS 12. SwiftUI's own is a row of every list in the
+/// sidebar there, and those of the lists kept out of sight take the keyboard from the one showing
+/// at each letter: it comes back with its text selected, for the next letter to replace.
+struct SidebarSearchField: NSViewRepresentable {
+    let text: String
+    let prompt: String
+    let onChange: (String) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.controlSize = .large
+        field.placeholderString = prompt
+        field.sendsSearchStringImmediately = true
+        field.delegate = context.coordinator
+        // The button that clears it.
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.changed)
+        return field
+    }
+
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        context.coordinator.onChange = onChange
+        if field.stringValue != text { field.stringValue = text }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var onChange: (String) -> Void = { _ in }
+
+        @objc func changed(_ field: NSSearchField) { onChange(field.stringValue) }
+
+        func controlTextDidChange(_ note: Notification) {
+            if let field = note.object as? NSSearchField { changed(field) }
+        }
+
+        /// Esc: the search over, the keyboard elsewhere.
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+            guard command == #selector(NSResponder.cancelOperation), let field = control as? NSSearchField else { return false }
+            field.stringValue = ""
+            changed(field)
+            field.window?.makeFirstResponder(nil)
+            return true
+        }
+    }
+}
+
+// MARK: - ViewThatFits (macOS 12 compat)
+
+/// `ViewThatFits(in: .horizontal)` with two to choose from: the first where there's width for it,
+/// else the second. On macOS 12 the first is measured out of sight, beside the width there is.
+struct FirstThatFitsAcross<Wide: View, Narrow: View>: View {
+    private let wide: Wide
+    private let narrow: Narrow
+    @State private var needed: CGFloat = 0
+    @State private var given: CGFloat = 0
+
+    init(@ViewBuilder wide: () -> Wide, @ViewBuilder narrow: () -> Narrow) {
+        self.wide = wide()
+        self.narrow = narrow()
+    }
+
+    var body: some View {
+        if #available(macOS 13.0, *), !MeasuredLayout.isNeeded {
+            ViewThatFits(in: .horizontal) {
+                wide
+                narrow
+            }
+        } else {
+            // Half a point for rounding.
+            Group { if given > 0, needed > given + 0.5 { narrow } else { wide } }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .compatOnGeometryChange(for: CGFloat.self, of: \.size.width) { given = $0 }
+                .background(alignment: .leading) {
+                    wide
+                        .fixedSize()
+                        .compatOnGeometryChange(for: CGFloat.self, of: \.size.width) { needed = $0 }
+                        .hidden()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+        }
+    }
+}
+
 // MARK: - Small SwiftUI modifier shims (macOS 12 compat)
 
 extension View {
+    /// A small button's own text size: on macOS 12 one in a list's row keeps the row's, too large
+    /// for it, and high in it.
+    @ViewBuilder
+    func compatSmallButtonFont() -> some View {
+        if #available(macOS 13.0, *) {
+            self
+        } else {
+            font(.system(size: NSFont.systemFontSize(for: .small)))
+        }
+    }
+
     /// A calendar at its own size: on macOS 12 it takes all the width it's offered, and draws its
     /// days at the left of it.
     @ViewBuilder
@@ -154,12 +266,15 @@ extension View {
         }
     }
 
+    /// What VoiceOver offers to do with this, besides pressing it.
     @ViewBuilder
-    func compatAccessibilityActions<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    func compatAccessibilityActions(_ actions: [VoiceOverAction]) -> some View {
         if #available(macOS 13.0, *) {
-            accessibilityActions(content)
+            accessibilityActions {
+                ForEach(actions) { action in Button(action.title, action: action.perform) }
+            }
         } else {
-            self
+            modifier(NamedActions(actions: actions))
         }
     }
 
@@ -233,16 +348,7 @@ extension View {
         if #available(macOS 13.0, *) {
             transition(.push(from: .bottom))
         } else {
-            transition(.opacity)
-        }
-    }
-
-    @ViewBuilder
-    func compatFontWeight(_ weight: Font.Weight) -> some View {
-        if #available(macOS 13.0, *) {
-            fontWeight(weight)
-        } else {
-            self
+            transition(.asymmetric(insertion: .move(edge: .bottom), removal: .move(edge: .top)).combined(with: .opacity))
         }
     }
 
@@ -250,6 +356,14 @@ extension View {
     func compatLineLimit(_ number: Int, reservesSpace: Bool) -> some View {
         if #available(macOS 13.0, *) {
             lineLimit(number, reservesSpace: reservesSpace)
+        } else if reservesSpace {
+            // Drawn over as many lines, which take the room.
+            ZStack(alignment: .topLeading) {
+                Text(verbatim: Array(repeating: " ", count: number).joined(separator: "\n"))
+                    .hidden()
+                    .accessibilityHidden(true)
+                lineLimit(number)
+            }
         } else {
             lineLimit(number)
         }
@@ -268,7 +382,19 @@ extension View {
                 contextMenu(forSelectionType: itemType, menu: menu)
             }
         } else {
+            environment(\.listMenu, ListMenu(menu: { ids in AnyView(menu(ids.base as? Set<Item> ?? [])) },
+                                             open: primaryAction.map { open in { ids in open(ids.base as? Set<Item> ?? []) } }))
+        }
+    }
+
+    /// A row of a list with `compatContextMenu`: on macOS 12, which has that menu only for a view of
+    /// its own, each row has it, for the rows selected if it's one of them and else for itself.
+    @ViewBuilder
+    func compatListRow<Item: Hashable>(_ id: Item, selection: Set<Item>) -> some View {
+        if #available(macOS 13.0, *) {
             self
+        } else {
+            modifier(MenuListRow(ids: selection.contains(id) ? selection : [id], id: id))
         }
     }
 
@@ -301,6 +427,98 @@ extension View {
                 }
                 return !providers.isEmpty
             }
+        }
+    }
+}
+
+/// Something VoiceOver offers to do.
+struct VoiceOverAction: Identifiable {
+    let title: String
+    let perform: () -> Void
+    var id: String { title }
+
+    init(_ title: String, perform: @escaping () -> Void) {
+        self.title = title
+        self.perform = perform
+    }
+}
+
+/// `accessibilityActions` (macOS 13), one action at a time. Only while VoiceOver is on: how many
+/// there are is part of what the view is, so it would start afresh as they change.
+private struct NamedActions: ViewModifier {
+    let actions: [VoiceOverAction]
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverIsOn
+
+    func body(content: Content) -> some View {
+        if voiceOverIsOn || DevHooks.accessibilityActions {
+            actions.reduce(AnyView(content)) { view, action in
+                AnyView(view.accessibilityAction(named: action.title, action.perform))
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// A list's menu and what a double-click does, for its rows on macOS 12 (`compatListRow`).
+struct ListMenu {
+    let menu: (AnyHashable) -> AnyView
+    let open: ((AnyHashable) -> Void)?
+}
+
+extension EnvironmentValues {
+    @Entry var listMenu: ListMenu? = nil
+}
+
+private struct MenuListRow<Item: Hashable>: ViewModifier {
+    let ids: Set<Item>
+    let id: Item
+    @Environment(\.listMenu) private var list
+
+    func body(content: Content) -> some View {
+        // Read now: the menu is made as it opens, when the environment can't be.
+        let list = list
+        content
+            .contextMenu { list?.menu(ids) }
+            .background { DoubleClickArea { list?.open?(AnyHashable(Set([id]))) } }
+    }
+}
+
+/// Does something as what it's behind is double-clicked, told by the clicks themselves: on macOS 12
+/// a tap gesture on a list's row takes every click, and the row is no longer selected by one.
+private struct DoubleClickArea: NSViewRepresentable {
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> ClickedView { ClickedView() }
+    func updateNSView(_ view: ClickedView, context: Context) { view.action = action }
+
+    final class ClickedView: NSView {
+        private static let all = NSHashTable<ClickedView>.weakObjects()
+        private static var monitor: Any?
+        var action: (() -> Void)?
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            Self.all.add(self)
+            guard Self.monitor == nil else { return }
+            Self.monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+                if event.clickCount == 2, let view = Self.all.allObjects.first(where: { $0.isUnder(event) }) {
+                    // Once the list is done with the click.
+                    DispatchQueue.main.async { [weak view] in view?.action?() }
+                }
+                return event
+            }
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        private func isUnder(_ event: NSEvent) -> Bool {
+            event.window === window && window != nil && window?.attachedSheet == nil && !isHiddenOrHasHiddenAncestor
+                && visibleRect.contains(convert(event.locationInWindow, from: nil))
+                // Two clicks on a button in it are the button's.
+                && !(window?.contentView?.hitTest(event.locationInWindow) is NSButton)
         }
     }
 }

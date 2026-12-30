@@ -46,14 +46,19 @@ struct RoomListView: View {
                     .keptDrawn(shown: key == account.shownSpaceKey, tellsContent: false)
             } }
         }
-        // Its search field is the window's, for the account shown (`MainView`).
+        // Its search field is the window's, for the account shown (`MainView`), except on macOS 12.
         .overlay { RoomListEmptyState(account: account, filter: $filter) }
-        .safeAreaInset(edge: .top, spacing: 0) {
+        .modifier(ListInset(edge: .top) {
             if let space = account.selectedSpaceID {
                 SpaceListHeader(account: account, spaceID: space)
             }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if #available(macOS 13, *) {} else {
+                SidebarSearchField(text: account.searchText, prompt: "Search rooms") { account.searchText = $0 }
+                    .frame(height: 28)
+                    .padding(.horizontal, 8)
+            }
+        })
+        .modifier(ListInset(edge: .bottom) {
             VStack(spacing: 0) {
                 let verification = account.verificationFlow
                 if verification.step == .incoming, !verification.isShown, let request = verification.requestSummary {
@@ -77,7 +82,7 @@ struct RoomListView: View {
                     CallStrip(call: call)
                 } }
             }
-        }
+        })
         .onChanged(of: account.asksForNewSection) { _, asks in
             guard asks else { return }
             account.asksForNewSection = false
@@ -227,6 +232,7 @@ private struct RoomListSection: View {
                 ForEach(section.rooms) { room in WithPerceptionTracking {
                     RoomListRow(account: account, room: room, actions: actions)
                 } }
+                .onInsert(of: [.plainText]) { _, dragged in RoomDropDestination.rooms(from: dragged) { _ = drop($0) } }
             }
             if section.rooms.isEmpty {
                 let emptyHint = Text("Drag rooms here, or use a room’s Move To menu.")
@@ -236,7 +242,7 @@ private struct RoomListSection: View {
                 if #available(macOS 13.0, *) {
                     emptyHint.dropDestination(for: String.self) { roomIDs, _ in drop(roomIDs) }
                 } else {
-                    emptyHint
+                    emptyHint.modifier(RoomDropDestination(drop: drop))
                 }
             }
         } header: {
@@ -277,7 +283,29 @@ private struct RoomListSection: View {
         .modifier(RoomDropDestination(drop: drop))
         .contextMenu { WithPerceptionTracking { headerMenu } }
         .accessibilityElement(children: .combine)
-        .modifier(VoiceOverOnlyActions { headerMenu })
+        .modifier(VoiceOverOnlyActions { headerActions })
+    }
+
+    /// The heading's menu, for VoiceOver: what of it can be done now.
+    private var headerActions: [VoiceOverAction] {
+        var offered: [VoiceOverAction] = []
+        if let orderTag = section.orderTag {
+            if section.kind == .custom { offered.append(VoiceOverAction("Rename") { actions.rename(section) }) }
+            if account.canMoveSection(orderTag, by: -1) {
+                offered.append(VoiceOverAction("Move Up") { actions.moveSection(section, -1) })
+            }
+            if account.canMoveSection(orderTag, by: 1) {
+                offered.append(VoiceOverAction("Move Down") { actions.moveSection(section, 1) })
+            }
+        }
+        if section.kind != .invites && section.kind != .elsewhere {
+            if section.rooms.contains(where: AccountSession.isUnread) {
+                offered.append(VoiceOverAction("Mark All as Read") { account.markAllRead(in: section) })
+            }
+            offered.append(VoiceOverAction("New Section") { actions.newSection(nil) })
+        }
+        if section.kind == .custom { offered.append(VoiceOverAction("Delete Section") { actions.delete(section) }) }
+        return offered
     }
 
     @ViewBuilder private var headerMenu: some View {
@@ -518,17 +546,17 @@ extension EnvironmentValues {
 
 /// Attaches accessibility actions only while VoiceOver (or Dev accessibility testing) is on, as
 /// `MessageActionsMenus` does for conversation rows.
-struct VoiceOverOnlyActions<Actions: View>: ViewModifier {
+struct VoiceOverOnlyActions: ViewModifier {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverIsOn
-    @ViewBuilder let actions: () -> Actions
+    let actions: () -> [VoiceOverAction]
 
-    func body(content: Content) -> some View {
+    func body(content: Content) -> some View { WithPerceptionTracking {
         if voiceOverIsOn || DevHooks.accessibilityActions {
-            content.compatAccessibilityActions(actions)
+            content.compatAccessibilityActions(actions())
         } else {
             content
         }
-    }
+    } }
 }
 
 private struct RoomDropDestination: ViewModifier {
@@ -538,7 +566,20 @@ private struct RoomDropDestination: ViewModifier {
         if #available(macOS 13.0, *) {
             content.dropDestination(for: String.self) { roomIDs, _ in drop(roomIDs) }
         } else {
-            content
+            content.onDrop(of: [.plainText], isTargeted: nil) { dragged in
+                Self.rooms(from: dragged) { _ = drop($0) }
+                return true
+            }
+        }
+    }
+
+    /// The rooms dragged, by their IDs, once they've been handed over (macOS 12).
+    static func rooms(from dragged: [NSItemProvider], then drop: @escaping @MainActor ([String]) -> Void) {
+        for item in dragged {
+            _ = item.loadObject(ofClass: String.self) { roomID, _ in
+                guard let roomID else { return }
+                DispatchQueue.main.async { drop([roomID]) }
+            }
         }
     }
 }
@@ -609,15 +650,15 @@ private struct RoomListRow: View {
     }
 
     /// The menu's moves, for VoiceOver (and tests).
-    @ViewBuilder private var placeActions: some View {
-        if !room.isInvite {
-            let place = account.place(of: room)
-            ForEach(destinations.filter { $0.place != place }, id: \.title) { destination in WithPerceptionTracking {
-                Button("Move to \(destination.title)") { actions.move(room.id, destination.place) }
-            } }
-            Button("Move to New Section") { actions.newSection(room.id) }
-            Button(room.isMuted ? "Unmute" : "Mute") { actions.setNotifications(room.id, room.isMuted ? nil : .mute) }
-        }
+    private var placeActions: [VoiceOverAction] {
+        guard !room.isInvite else { return [] }
+        let place = account.place(of: room)
+        return destinations.filter { $0.place != place }.map { destination in
+            VoiceOverAction("Move to \(destination.title)") { actions.move(room.id, destination.place) }
+        } + [
+            VoiceOverAction("Move to New Section") { actions.newSection(room.id) },
+            VoiceOverAction(room.isMuted ? "Unmute" : "Mute") { actions.setNotifications(room.id, room.isMuted ? nil : .mute) },
+        ]
     }
 }
 
@@ -882,6 +923,7 @@ private struct RoomRow: View {
                 .accessibilityLabel("Accept the invitation to \(room.name)")
         }
         .controlSize(.small)
+        .compatSmallButtonFont()
         .fixedSize()
     }
 
@@ -971,11 +1013,25 @@ private struct RoomRow: View {
                     }
                 }
                 if let invitation {
-                    HStack(alignment: .center) {
-                        secondLineText
-                        Spacer(minLength: 4)
-                        secondLineMarks
-                        invitationButtons(invitation)
+                    // Accept and Decline beside what it says where they fit; under it, on a line
+                    // of their own as Element X has them, where they'd leave "Invited by Alice"
+                    // as "…" (a narrow sidebar, scroll bars showing).
+                    FirstThatFitsAcross {
+                        HStack(alignment: .center) {
+                            secondLineText
+                            Spacer(minLength: 4)
+                            secondLineMarks
+                            invitationButtons(invitation)
+                        }
+                    } narrow: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .center) {
+                                secondLineText
+                                Spacer(minLength: 4)
+                                secondLineMarks
+                            }
+                            invitationButtons(invitation)
+                        }
                     }
                 } else {
                     HStack(alignment: .level) {
@@ -1100,27 +1156,40 @@ private struct RoomListFilters: View {
     @Binding var sort: RoomListSort
 
     var body: some View {
-        HStack(spacing: 6) {
-            FilterChip(title: "Unread", accessibilityLabel: "Show only unread rooms", isOn: isOn(.unread))
-                .help(filter == .unread ? "Show all rooms (⌥⌘U)" : "Show only unread rooms (⌥⌘U)")
-            FilterChip(title: "Mentions", accessibilityLabel: "Show only rooms mentioning you", isOn: isOn(.mentions))
-                .help(filter == .mentions ? "Show all rooms" : "Show only rooms where you’re mentioned")
-            Spacer(minLength: 0)
-            options
-                .fixedSize()
-                .help("Sort rooms, and show or hide sections")
-                .accessibilityLabel("Room list options")
-                .accessibilityValue("Sorted by \(sort.title.lowercased())")
+        // The filters in full whatever the width (Unread, not "Un…"); the sort order's name
+        // where there's room for it, and the arrows alone where there isn't (a narrow sidebar,
+        // scroll bars showing).
+        FirstThatFitsAcross {
+            row(namingOrder: true)
+        } narrow: {
+            row(namingOrder: false)
         }
         .padding(.top, 2)
         .compatListRowSeparatorHidden()
     }
 
-    @ViewBuilder private var options: some View {
+    private func row(namingOrder: Bool) -> some View {
+        HStack(spacing: 6) {
+            FilterChip(title: "Unread", accessibilityLabel: "Show only unread rooms", isOn: isOn(.unread))
+                .help(filter == .unread ? "Show all rooms (⌥⌘U)" : "Show only unread rooms (⌥⌘U)")
+                .fixedSize()
+            FilterChip(title: "Mentions", accessibilityLabel: "Show only rooms mentioning you", isOn: isOn(.mentions))
+                .help(filter == .mentions ? "Show all rooms" : "Show only rooms where you’re mentioned")
+                .fixedSize()
+            Spacer(minLength: 0)
+            options(namingOrder: namingOrder)
+                .fixedSize()
+                .help("Sort rooms, and show or hide sections")
+                .accessibilityLabel("Room list options")
+                .accessibilityValue("Sorted by \(sort.title.lowercased())")
+        }
+    }
+
+    @ViewBuilder private func options(namingOrder: Bool) -> some View {
         if #available(macOS 13.0, *) {
             // A button's menu, plain: its label as drawn, the arrows and all, as a borderless
             // menu's isn't (that keeps only the title).
-            optionsMenu
+            optionsMenu(namingOrder: namingOrder)
                 .menuStyle(.button)
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)
@@ -1128,7 +1197,7 @@ private struct RoomListFilters: View {
             // A button's menu can't be plain on macOS 12, but a grey box, wide enough to cut the
             // chips' titles short. So the label is drawn by itself, with a menu over it that has
             // only a blank picture for one. (Making the menu see-through would send clicks past it.)
-            optionsLabel
+            optionsLabel(namingOrder: namingOrder)
                 .accessibilityHidden(true)
                 .overlay {
                     Menu {
@@ -1145,11 +1214,11 @@ private struct RoomListFilters: View {
 
     private static let blank = NSImage(size: NSSize(width: 40, height: 16))
 
-    private var optionsMenu: some View {
+    private func optionsMenu(namingOrder: Bool) -> some View {
         Menu {
             optionsItems
         } label: {
-            optionsLabel
+            optionsLabel(namingOrder: namingOrder)
         }
     }
 
@@ -1164,11 +1233,11 @@ private struct RoomListFilters: View {
         SectionSwitches(account: account)
     }
 
-    private var optionsLabel: some View {
+    private func optionsLabel(namingOrder: Bool) -> some View {
         HStack(spacing: 4) {
             Image(systemName: "arrow.up.arrow.down")
                 .font(.system(size: 11, weight: .medium))
-            Text(sort.title)
+            if namingOrder { Text(sort.title) }
         }
         .font(.callout)
         .foregroundStyle(.secondary)
@@ -1179,6 +1248,26 @@ private struct RoomListFilters: View {
     private func isOn(_ chip: RoomListFilter) -> Binding<Bool> {
         Binding(get: { filter == chip }, set: { filter = $0 ? chip : .all })
     }
+}
+
+/// Something above or below a list. As part of its safe area, for the list to scroll under it, except
+/// on macOS 12: a list there often misses its safe area changing, and a space's name is drawn over
+/// its search field.
+private struct ListInset<Inset: View>: ViewModifier {
+    let edge: VerticalEdge
+    @ViewBuilder let inset: () -> Inset
+
+    func body(content: Content) -> some View { WithPerceptionTracking {
+        if #available(macOS 13, *) {
+            content.safeAreaInset(edge: edge, spacing: 0) { inset() }
+        } else {
+            VStack(spacing: 0) {
+                if edge == .top { inset() }
+                content
+                if edge == .bottom { inset() }
+            }
+        }
+    } }
 }
 
 /// A filter that's on or off: filled in the accent colour while it's on.

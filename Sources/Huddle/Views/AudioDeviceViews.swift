@@ -78,8 +78,7 @@ private struct AudioSettingsButton: View {
         } else {
             Button("Audio Settings…") {
                 UserDefaults.standard.set(SettingsView.Tab.audio.rawValue, forKey: SettingsView.tabKey)
-                // macOS 13's way to Settings: the app menu's own command.
-                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+                NSApp.openSettingsWindow()
             }
         }
     } }

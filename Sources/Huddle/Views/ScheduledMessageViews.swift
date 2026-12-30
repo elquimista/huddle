@@ -159,6 +159,7 @@ struct ScheduledMessagesSheet: View {
                     List(selection: $selection) {
                         ForEach(account.scheduledMessages) { message in
                             ScheduledMessageRow(message: message, account: account) { changing = message }
+                                .compatListRow(message.id, selection: selection)
                                 .tag(message.id)
                         }
                     }
@@ -270,11 +271,11 @@ private struct ScheduledMessageRow: View {
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
         .accessibilityElement(children: .combine)
-        .compatAccessibilityActions {
-            Button("Send Now") { Task { await account.sendScheduledNow(message.id) } }
-            Button("Edit in Composer") { Task { await account.editScheduled(message.id) } }
-            Button("Change Time…", action: changeTime)
-            Button("Delete") { Task { await account.cancelScheduled(message.id) } }
-        }
+        .compatAccessibilityActions([
+            VoiceOverAction("Send Now") { Task { await account.sendScheduledNow(message.id) } },
+            VoiceOverAction("Edit in Composer") { Task { await account.editScheduled(message.id) } },
+            VoiceOverAction("Change Time…", perform: changeTime),
+            VoiceOverAction("Delete") { Task { await account.cancelScheduled(message.id) } },
+        ])
     }
 }

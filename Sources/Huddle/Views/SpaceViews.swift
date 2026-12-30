@@ -534,12 +534,13 @@ struct SpaceBrowserView: View {
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.tertiary)
                 }
-                Button(account.spaceName(id)) {
+                Button {
                     withAnimation(.snappy(duration: 0.25)) { path = Array(path.prefix(index)) }
+                } label: {
+                    Text(account.spaceName(id)).fontWeight(index == path.count ? .semibold : .regular)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(index == path.count ? .primary : .secondary)
-                .compatFontWeight(index == path.count ? .semibold : .regular)
                 .disabled(index == path.count)
             } }
             Spacer()
@@ -996,12 +997,10 @@ private struct SpaceRoomRow: View {
         .accessibilityAction(.default) {
             if opens { open() } else if !isPreview, !isJoined { join() }
         }
-        .compatAccessibilityActions {
-            if !isPreview, !isJoined, !isJoining {
-                Button(room.state == .invited ? "Accept" : "Join", action: join)
-            }
-            if let removal { Button(removal.title, action: removal.perform) }
-        }
+        .compatAccessibilityActions(
+            (!isPreview && !isJoined && !isJoining
+                ? [VoiceOverAction(room.state == .invited ? "Accept" : "Join", perform: join)] : [])
+            + (removal.map { [VoiceOverAction($0.title, perform: $0.perform)] } ?? []))
     } }
 
     private var details: String {

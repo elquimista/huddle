@@ -326,10 +326,8 @@ private struct DeviceRow: View {
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
-        .compatAccessibilityActions {
-            Button("Rename", action: rename)
-            if let signOut { Button("Sign Out", action: signOut) }
-        }
+        .compatAccessibilityActions([VoiceOverAction("Rename", perform: rename)]
+                                    + (signOut.map { [VoiceOverAction("Sign Out", perform: $0)] } ?? []))
     } }
 
     @ViewBuilder private var trust: some View {

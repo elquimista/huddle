@@ -752,21 +752,19 @@ private struct MemberRow: View {
         .preference(key: PanelTakesEscape.self, value: isRenaming)
         .task { if DevHooks.renamesMember == member.userID { startRenaming() } }
         .modifier(VoiceOverOnlyActions {
-            if canName {
-                Button("Set Name", action: startRenaming)
-            }
-            if let verify {
-                Button("Verify \(member.name)", action: verify)
-            }
+            var offered: [VoiceOverAction] = []
+            if canName { offered.append(VoiceOverAction("Set Name", perform: startRenaming)) }
+            if let verify { offered.append(VoiceOverAction("Verify \(member.name)", perform: verify)) }
             if let ignore {
-                Button(ignoreTitle.replacingOccurrences(of: "…", with: ""), action: ignore)
+                offered.append(VoiceOverAction(ignoreTitle.replacingOccurrences(of: "…", with: ""), perform: ignore))
             }
-            ForEach(roles?.filter { $0.isAllowed && !$0.isCurrent } ?? []) { choice in WithPerceptionTracking {
-                Button("Make \(choice.title)") { setRole(choice) }
-            } }
+            for choice in roles ?? [] where choice.isAllowed && !choice.isCurrent {
+                offered.append(VoiceOverAction("Make \(choice.title)") { setRole(choice) })
+            }
             if let remove {
-                Button(member.isInvited ? "Withdraw Invitation" : "Remove from \(noun)", action: remove)
+                offered.append(VoiceOverAction(member.isInvited ? "Withdraw Invitation" : "Remove from \(noun)", perform: remove))
             }
+            return offered
         })
     } }
 

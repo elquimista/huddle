@@ -232,6 +232,9 @@ struct SettingsView: View {
     /// steps when it changes (WindowHeightAnimation).
     @State private var shownHeight: CGFloat?
     @State private var resize = WindowHeightAnimation()
+    /// Whether the window can be any height (macOS 12, from the first change of tab on), for
+    /// `resize` to move: the tab is laid out once and drawn from the top, whatever shows of it.
+    @State private var isWindowFree = false
 
     var body: some View { WithPerceptionTracking {
         TabView(selection: $tab) {
@@ -263,9 +266,19 @@ struct SettingsView: View {
         .environment(\.settingsFormHeight) { height in
             // The first height at once; a new tab's, or a tab growing, in steps.
             guard let from = shownHeight else { shownHeight = height; return }
-            resize.run(from: from, to: height) { shownHeight = $0 }
+            if WindowHeightAnimation.movesWindow {
+                shownHeight = height
+                // Until it's on screen, SwiftUI sizes it.
+                guard isWindowFree || resize.window?.isVisible == true else { return }
+                isWindowFree = true
+                resize.moveWindow(to: height)
+            } else {
+                resize.run(from: from, to: height) { shownHeight = $0 }
+            }
         }
         .frame(height: shownHeight, alignment: .top)
+        .frame(minHeight: isWindowFree ? 0 : nil, maxHeight: isWindowFree ? .infinity : nil, alignment: .top)
+        .background { WindowReader { resize.window = $0 } }
         // Set while the window was closed (by the emoji picker's link to Appearance, say).
         .onAppear { if tab != storedTab { tab = storedTab } }
         .onChanged(of: tab) { if storedTab != tab { storedTab = tab } }
@@ -282,32 +295,62 @@ extension EnvironmentValues {
 /// in and out over a quarter of a second. SwiftUI sizes the window to its content at once, and
 /// a SwiftUI animation only moves what's drawn inside it: so the height is stepped, about once
 /// a screen refresh, each step a size the window takes.
+///
+/// On macOS 12 the steps move the window itself. There a step through SwiftUI measures every row
+/// of the tab again, which the Macs that stop at macOS 12 are too slow to do in time.
 @MainActor
 final class WindowHeightAnimation {
+    static let movesWindow: Bool = {
+        if #available(macOS 13, *) { return false }
+        return true
+    }()
     private static let duration: TimeInterval = 0.25
+    /// The most a step moves the clock: a tab can take longer to build than the whole animation,
+    /// which would then be over before anything of it was drawn.
+    private static let longestStep: TimeInterval = 1 / 30
+
+    weak var window: NSWindow?
     private var task: Task<Void, Never>?
     private var target: CGFloat?
 
-    func run(from start: CGFloat, to end: CGFloat, step: @escaping (CGFloat) -> Void) {
+    func run(from start: CGFloat, to end: CGFloat, isSeen: Bool = true, step: @escaping (CGFloat) -> Void) {
         guard end != target else { return }
         target = end
         task?.cancel()
         // With Reduce Motion, straight there.
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, abs(end - start) > 1 else {
+        guard isSeen, !Motion.isReduced, abs(end - start) > 1 else {
             step(end)
             return
         }
-        let began = Date()
         task = Task { @MainActor in
+            var (elapsed, last) = (TimeInterval(0), Date())
             while !Task.isCancelled {
-                let t = min(1, Date().timeIntervalSince(began) / Self.duration)
-                // Ease in and out: slow to start, quick through the middle, settling at the end.
-                let eased = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
-                step((start + (end - start) * eased).rounded())
-                if t >= 1 { break }
+                let now = Date()
+                elapsed += min(now.timeIntervalSince(last), Self.longestStep)
+                last = now
+                step((start + (end - start) * Self.eased(min(1, elapsed / Self.duration))).rounded())
+                if elapsed >= Self.duration { break }
                 try? await Task.sleep(milliseconds: 8)
             }
         }
+    }
+
+    /// Has the window's content `height` tall, its top edge staying where it is.
+    func moveWindow(to height: CGFloat) {
+        guard let window else { return }
+        run(from: window.contentLayoutRect.height, to: height, isSeen: window.isVisible) { [weak window] height in
+            guard let window else { return }
+            var frame = window.frame
+            let taller = height - window.contentLayoutRect.height
+            frame.origin.y -= taller
+            frame.size.height += taller
+            window.setFrame(frame, display: true)
+        }
+    }
+
+    /// Slow to start, quick through the middle, settling at the end.
+    static func eased(_ t: Double) -> Double {
+        t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
     }
 }
 
@@ -359,9 +402,9 @@ private struct SettingRow<Control: View>: View {
                 Text(title)
                 if let detail {
                     Text(detail)
+                        .compatLineLimit(detailLines ?? .max, reservesSpace: detailLines != nil)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .compatLineLimit(detailLines ?? .max, reservesSpace: detailLines != nil)
                 }
             }
             Spacer(minLength: 8)
