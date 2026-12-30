@@ -2178,9 +2178,16 @@ struct TimelineView: View {
         focusComposer()
     }
 
-    /// Goes to the message a reply answers and lights it up, loading older history if it isn't
-    /// on screen yet.
+    /// Goes to the message a reply answers and lights it up, loading older history if it has to.
+    /// One already in view, all of it, only lights up: moving the conversation would lose the
+    /// reader's place for nothing.
     private func showOriginal(_ reply: ReplyPreview, _ proxy: ScrollViewProxy) {
+        if let row = timeline.rows.first(where: { $0.eventID == reply.eventID }),
+           usesTable ? tableBox.controller.isFullyVisible(row.id) : place.isFullyVisible(row.id) {
+            withAnimation(.easeOut(duration: 0.2)) { highlightedRow = row.id }
+            fadeHighlight(of: row.id)
+            return
+        }
         jump(to: reply.eventID, proxy)
     }
 
@@ -2251,6 +2258,11 @@ struct TimelineView: View {
             jump(proxy, to: rowID, anchor: .center)
             withAnimation(.easeOut(duration: 0.2)) { highlightedRow = rowID }
         }
+        fadeHighlight(of: rowID)
+    }
+
+    /// A row just lit up goes back to how it was, after a moment.
+    private func fadeHighlight(of rowID: String) {
         Task {
             try? await Task.sleep(for: .seconds(1.8))
             if highlightedRow == rowID {
