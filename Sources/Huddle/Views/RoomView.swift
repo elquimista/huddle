@@ -401,12 +401,17 @@ struct RoomTitlePicture: ToolbarContent {
     let isSidebarHidden: Bool
 
     var body: some ToolbarContent {
+        // Xcode before 26 doesn't know it, and what it builds has no such glass on macOS 26 either.
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             // A picture, not a button: none of the glass those stand on there.
             item.sharedBackgroundVisibility(.hidden)
         } else {
             item
         }
+        #else
+        item
+        #endif
     }
 
     private var item: some ToolbarContent {
