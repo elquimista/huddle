@@ -4594,7 +4594,7 @@ struct MessageView: View {
     private func threadOnPicture(_ thread: ThreadInfo, open: @escaping () -> Void) -> some View {
         Button(action: open) {
             HStack(spacing: 3) {
-                Image(systemName: "bubble.left.and.text.bubble.right")
+                Image(systemName: Symbols.threads)
                     .font(.system(size: 10, weight: .medium))
                 Text("\(thread.replyCount)")
                     .font(.system(size: 11.5, weight: .medium))
