@@ -159,6 +159,17 @@ git tag -a v1.4.3 -F notes.txt && git push origin v1.4.3
 
 The workflow compiles the Matrix SDK and caches it, so the first run, and the first after the pinned SDK commit changes, takes much longer than the rest.
 
+### The runner
+
+The Mac jobs (Release and Tests) run on GitHub's own `macos-15` runner, or on your own Mac, as the `MACOS_RUNNER` repository variable says: **Settings › Secrets and variables › Actions › Variables**.
+
+- `self-hosted`: your own runner. With more than one registered, a label only the right one has.
+- `macos-15`, or no variable: GitHub's.
+
+Set it before pushing a tag: a run already waiting may keep the runner it had. The first run after switching can take much longer, as one runner may not find the Matrix SDK the other cached and then builds it again.
+
+On your own, a run waits in the queue until that runner is online. It needs Xcode in `/Applications`, Rust (`rustup`) and the GitHub CLI (`gh`). Whoever can get into that Mac can get at what the release job handles there, the signing certificate and keys included. Use one only while this repository is private: on a public one, anyone could open a pull request that runs their code on it.
+
 ### Signing and notarization
 
 Releases should be signed with a **Developer ID Application** certificate and notarized, so Huddle opens on any Mac without being allowed first, and macOS recognises it as the same app from one launch and update to the next: the Keychain item with your sessions, and the microphone permission, stay allowed. Without a certificate, releases are signed ad hoc, a new identity every build: Gatekeeper turns them away, and the Keychain asks for access again and again.
