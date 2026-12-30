@@ -35,7 +35,7 @@
     <section class="detail-section" id="conversations" aria-labelledby="conversations-title">
       <div class="detail-head">
         <h2 id="conversations-title">Conversations.</h2>
-        <p>Everything a conversation needs, laid out the way a Mac app should: as Modern, as Bubbles, or one line per message, as IRC.</p>
+        <p>Everything a conversation needs, laid out the way a Mac app should: as Modern, as Bubbles, or as IRC, one line per message with yours across from everyone else’s.</p>
       </div>
       <figure class="detail-media reveal">
         <picture>
@@ -44,6 +44,9 @@
         </picture>
       </figure>
       <ul class="detail-list">
+        <li><svg class="icon" aria-hidden="true"><use href="#i-unread"/></svg><h3>Catch up</h3><p>After a busy hour, a pill says how many messages came while you were away. Click it, or press <kbd>⌘J</kbd>, to go to the first of them.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><h3>From end to end</h3><p>Home goes to the very start of a conversation, however far back, and End to its newest message, even while you’re writing.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg><h3>Long messages, cut short</h3><p>A very long message shows its first ten lines, with Show More for the rest, so one message never fills the window.</p></li>
         <li><svg class="icon" aria-hidden="true"><use href="#i-reply"/></svg><h3>Replies</h3><p>Reply to any message from its hover bar or its menu. A reply shows what it answers, and a click on that takes you to the original, loading older history if it has to.</p></li>
         <li><svg class="icon" aria-hidden="true"><use href="#i-smile"/></svg><h3>Reactions</h3><p>Your quick reactions sit in the hover bar; any other emoji is in a searchable picker. Choose the quick ones in Settings ▸ Appearance.</p></li>
         <li><svg class="icon" aria-hidden="true"><use href="#i-at"/></svg><h3>Mentions, rooms and emoji</h3><p>Type <kbd>@</kbd> for people, <kbd>#</kbd> for rooms you’re in, and <kbd>:</kbd> for emoji (“:thu” offers 👍). A mention always names the person it points to, whatever the sender wrote.</p></li>
@@ -140,6 +143,7 @@
       </div>
       <ul class="detail-list">
         <li><svg class="icon" aria-hidden="true"><use href="#i-photo"/></svg><h3>Pictures, as they are</h3><p>At their own size, up to a sensible limit, with a blurred preview while they load. GIFs play in place, unless you’ve asked macOS not to.</p></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-photos"/></svg><h3>Side by side</h3><p>Pictures sent one after another share a row, in every layout. Open one, and the arrow keys go through the rest.</p></li>
         <li><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><h3>Careful with size</h3><p>A picture downloads unasked only up to 20 MB, and draws only up to 64 megapixels. Anything bigger waits for a click.</p></li>
         <li><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><h3>Hide a picture</h3><p>Hide a picture, sticker or video from its menu, on this Mac. A small tile takes its place, nothing downloads while it’s hidden, and a click shows it again.</p></li>
         <li><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg><h3>Send anything</h3><p>Use the + button, drop files on the conversation, or paste them from the Finder. Each waits in the message field with its name and size, then uploads with its progress showing.</p></li>
@@ -188,6 +192,9 @@
         <thead><tr><th scope="col">Keys</th><th scope="col">What they do</th></tr></thead>
         <tbody>
           <tr><td><span class="caps"><span class="cap">⌘</span><span class="cap">K</span></span></td><td>Go to any room, in any account or space</td></tr>
+          <tr><td><span class="caps"><span class="cap">⌘</span><span class="cap">J</span></span></td><td>Up to where the new messages start</td></tr>
+          <tr><td><span class="caps"><span class="cap cap-wide">Home</span></span> <span class="caps"><span class="cap cap-wide">End</span></span></td><td>The beginning of the conversation, and its newest message (<kbd>fn</kbd> with <kbd>←</kbd> and <kbd>→</kbd> on a MacBook)</td></tr>
+          <tr><td><span class="caps"><span class="cap cap-wide">Page Up</span></span> <span class="caps"><span class="cap cap-wide">Page Down</span></span></td><td>A screen back, or on (<kbd>fn</kbd> with <kbd>↑</kbd> and <kbd>↓</kbd>)</td></tr>
           <tr><td><span class="caps"><span class="cap">⌘</span><span class="cap">[</span></span> <span class="caps"><span class="cap">⌘</span><span class="cap">]</span></span></td><td>Back and forward through the rooms you visited</td></tr>
           <tr><td><span class="caps"><span class="cap">⌥</span><span class="cap">↓</span></span> <span class="caps"><span class="cap">⌥</span><span class="cap">↑</span></span></td><td>Next and previous room, as the list shows them</td></tr>
           <tr><td><span class="caps"><span class="cap">⌥</span><span class="cap">⌘</span><span class="cap">↓</span></span> <span class="caps"><span class="cap">⌥</span><span class="cap">⌘</span><span class="cap">↑</span></span></td><td>Next and previous room with something new</td></tr>
