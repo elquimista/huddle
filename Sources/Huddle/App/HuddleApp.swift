@@ -469,6 +469,14 @@ private struct GoCommands: View {
         Button("Jump to New Messages") { NewLine.OpenRoom.shared.goToNew() }
             .keyboardShortcut("j", modifiers: .command)
             .disabled(!NewLine.OpenRoom.shared.hasNew || paused)
+        // The open conversation's two ends. The keys come by way of `NavigationKeys`, which knows
+        // when they're another field's.
+        Button("Jump to Beginning") { ConversationKeys.shared.chosen(.start) }
+            .keyboardShortcut(.home, modifiers: [])
+            .disabled(!ConversationKeys.shared.hasConversation || paused)
+        Button("Jump to Latest") { ConversationKeys.shared.chosen(.newest) }
+            .keyboardShortcut(.end, modifiers: [])
+            .disabled(!ConversationKeys.shared.hasConversation || paused)
         Divider()
         Button("Back") { history.go(-1) }
             .keyboardShortcut("[", modifiers: .command)

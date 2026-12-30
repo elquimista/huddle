@@ -684,7 +684,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
 
     private var insets: NSEdgeInsets { scrollView.contentInsets }
     /// The part of the conversation in view, clear of the banners and the composer, in the table's coordinates.
-    private var visibleRect: NSRect {
+    var visibleRect: NSRect {
         let bounds = clip.bounds
         return NSRect(x: 0, y: bounds.minY + insets.top, width: bounds.width,
                       height: max(0, bounds.height - insets.top - insets.bottom))
@@ -803,6 +803,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         if Self.traces { trace("scrollToEnd from y=\(Int(clip.bounds.origin.y))") }
         held = nil
         awaited = nil
+        stopPaging()
         scroll(toY: contentHeight + insets.bottom - clip.bounds.height)
         reportSoon()
     }
@@ -810,6 +811,7 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     /// A row to a place in the view, held there for a while as the rows around it settle
     /// (until the reader scrolls). One that isn't here yet, as soon as it is.
     func show(_ id: String, at place: Place, holdFor seconds: TimeInterval = 0, animated: Bool = false) {
+        stopPaging()
         guard indexes[id] != nil else {
             awaited = Awaited(id: id, place: place, seconds: seconds, animated: animated, until: Date().addingTimeInterval(2))
             return
@@ -825,6 +827,88 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
         reportSoon()
     }
 
+    // MARK: Paging
+
+    /// How much of one page shows on the next as well, for finding the place again: about two lines.
+    static let pageOverlap: CGFloat = 44
+    /// How much of a page is still to go, on its way there, and what moves it on with each frame.
+    private(set) var pageLeft: CGFloat = 0
+    private var pageLink: CADisplayLink?
+    private var pageMovedAt: CFTimeInterval = 0
+    /// How long it has been waiting at the edge of what's loaded, for more to come in; and how long it does.
+    private var pageWaited: TimeInterval = 0
+    static let longestPageWait: TimeInterval = 2
+    /// Whether newer messages are still to be loaded, past the last one here (around an old one).
+    var hasMoreNewer: () -> Bool = { false }
+    /// Told when a page that waited goes on: it's the reader's scrolling, however long ago the key was pressed.
+    var onPageGoingOn: ((_ towardNewest: Bool) -> Void)?
+
+    /// A screenful back, or on. Pressed again on the way there, the next one follows on from it.
+    func page(towardNewest: Bool, animated: Bool) {
+        let screen = visibleRect.height
+        let step = max(screen - Self.pageOverlap, screen / 2) * (towardNewest ? 1 : -1)
+        held = nil
+        awaited = nil
+        // The other way, what was left is no longer wanted. The key held down, it goes on at a
+        // speed to be seen, and stops soon after it's let go: a page on, once more has come in.
+        let before = pageLeft * step > 0 ? pageLeft : 0
+        let most = abs(step) * (pageWaited > 0 ? 1 : 2)
+        pageLeft = max(-most, min(most, before + step))
+        guard animated else { return movePage(after: .infinity) }
+        guard pageLink == nil else { return }
+        pageMovedAt = CACurrentMediaTime()
+        let link = scrollView.displayLink(target: PageMover(table: self), selector: #selector(PageMover.move))
+        link.add(to: .main, forMode: .common)
+        pageLink = link
+    }
+
+    /// On towards where the page goes, fast at first, then easing in. From wherever the view is by
+    /// now: rows that turn out taller or shorter than guessed, above it, move it too, and history
+    /// that comes in there.
+    func movePage(after seconds: TimeInterval) {
+        let pixel = 1 / (scrollView.window?.backingScaleFactor ?? 2)
+        let share = max(abs(pageLeft) * (1 - exp(-seconds / 0.07)), pixel)
+        let move = (min(abs(pageLeft), share) / pixel).rounded() * pixel * (pageLeft < 0 ? -1 : 1)
+        var bounds = clip.bounds
+        bounds.origin.y += move
+        let short = clip.constrainBoundsRect(bounds).origin.y - bounds.origin.y
+        scroll(toY: bounds.origin.y)
+        pageLeft -= move
+        if abs(short) >= pixel {
+            // At the conversation's start or end; or only at the edge of what's loaded, where the
+            // rest of the page is gone once more has come in.
+            let hasMore = move < 0 ? indexes[ConversationItem.historyEdge.id] != nil : hasMoreNewer()
+            pageWaited += seconds
+            guard hasMore, pageWaited < Self.longestPageWait else { return stopPaging() }
+            pageLeft -= short
+        } else {
+            if pageWaited > 0 { onPageGoingOn?(move > 0) }
+            pageWaited = 0
+            if abs(pageLeft) < pixel { stopPaging() }
+        }
+    }
+
+    private func stopPaging() {
+        pageLink?.invalidate()
+        pageLink = nil
+        pageLeft = 0
+        pageWaited = 0
+    }
+
+    /// Keeps a display link, which keeps what it calls, from keeping the table.
+    @MainActor
+    private final class PageMover: NSObject {
+        private weak var table: ConversationTableController?
+        init(table: ConversationTableController) { self.table = table }
+
+        @objc func move(_ link: CADisplayLink) {
+            guard let table else { return link.invalidate() }
+            let now = CACurrentMediaTime()
+            table.movePage(after: now - table.pageMovedAt)
+            table.pageMovedAt = now
+        }
+    }
+
     /// Keeps a row's top where it is for a while, as the row is about to change height.
     /// - Parameter inView: at the top of the view, if it's above that.
     func hold(_ id: String, inView: Bool, for seconds: TimeInterval) {
@@ -836,13 +920,15 @@ final class ConversationTableController: NSObject, NSTableViewDataSource, NSTabl
     }
 
     /// The reader scrolled, dragged or paged: nothing held is held any longer.
-    func readerMoved() {
+    /// Nor is a page still on its way, unless it's another page that's asked for.
+    func readerMoved(paging: Bool = false) {
         lastReaderInput = Date()
         held = nil
         awaited = nil
+        if !paging { stopPaging() }
     }
 
-    @objc private func liveScrollStarted() { isLiveScrolling = true; held = nil; awaited = nil }
+    @objc private func liveScrollStarted() { isLiveScrolling = true; held = nil; awaited = nil; stopPaging() }
     @objc private func liveScrollEnded() { isLiveScrolling = false }
 
     // MARK: The pointer

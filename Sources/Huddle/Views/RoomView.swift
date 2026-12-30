@@ -61,6 +61,7 @@ struct RoomView: View {
                                          room: RoomContext(live: timeline, pins: bannerPins(timeline), pinIndex: $pinIndex,
                                                            showPinned: { panel = .pinned },
                                                            focus: { focus(on: $0) },
+                                                           focusStart: { focus(on: $0, isStart: true) },
                                                            returnToLive: returnToLive,
                                                            isMarkedUnread: summary?.isMarkedUnread == true,
                                                            hasUnread: summary?.hasNewMessages == true,
@@ -191,9 +192,10 @@ struct RoomView: View {
         timeline.pinnedEventIDs.isEmpty ? nil : account.bannerPins(for: roomID)
     }
 
-    /// Shows a message far back in the room in a view of its own, around it.
-    private func focus(on eventID: String) {
-        guard let timeline = account.focusedTimeline(roomID: roomID, eventID: eventID) else { return }
+    /// Shows a message far back in the room in a view of its own, around it; or the room's very
+    /// start, from its first event on.
+    private func focus(on eventID: String, isStart: Bool = false) {
+        guard let timeline = account.focusedTimeline(roomID: roomID, eventID: eventID, isStart: isStart) else { return }
         let previous = focused
         withAnimation(.easeOut(duration: 0.15)) { focused = timeline }
         previous?.stop()

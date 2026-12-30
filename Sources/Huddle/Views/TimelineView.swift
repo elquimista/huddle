@@ -65,6 +65,12 @@ struct TimelineView: View {
         let since: Date
         let until: Date
     }
+    /// Looking for the start of the history (Home), while the server is asked, and whether it has
+    /// taken long enough to say so.
+    @State private var startTask: Task<Void, Never>?
+    @State private var isGoingToStart = false
+    /// When the start was gone to.
+    @State private var startShown: Date?
     /// The message being looked for after clicking a quote, while older history loads.
     @State private var searchingFor: String?
     /// Images waiting in the composer to be sent.
@@ -318,6 +324,7 @@ struct TimelineView: View {
             // it, the conversation runs on under the panel.
             .overlay(alignment: .topLeading) {
                 VStack(spacing: 0) {
+                    if isGoingToStart { GoingToStartPill() }
                     newMessagesAbove(proxy)
                     newThreadReplies
                 }
@@ -331,6 +338,8 @@ struct TimelineView: View {
                 // After the view has settled on its newest message.
                 DispatchQueue.main.async { goToNew(proxy) }
             })
+            .modifier(ConversationKeysWatch(timeline: room?.live ?? timeline, isThread: room == nil, field: composerField,
+                                       isShown: isShown, page: page) { go(to: $0, proxy) })
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
                     if let room, room.isMarkedUnread {
@@ -420,6 +429,12 @@ struct TimelineView: View {
             }
             // A view around an older message opens on that message, lit up.
             .onChange(of: timeline.rows.count, initial: true) {
+                // Or at the room's very start, whatever is there, nothing lit up.
+                if timeline.isAtStart, !hasShownFocus, !timeline.rows.isEmpty {
+                    hasShownFocus = true
+                    DispatchQueue.main.async { showStart(proxy) }
+                    return
+                }
                 guard let focus = timeline.focusedEvent, !hasShownFocus,
                       let row = timeline.rows.first(where: { $0.eventID == focus }) else { return }
                 hasShownFocus = true
@@ -437,6 +452,11 @@ struct TimelineView: View {
             .onChange(of: timeline.error) { _, error in
                 if error != nil, returnSpot != nil, timeline.focusedEvent != nil, timeline.rows.isEmpty {
                     room?.returnToLive()
+                }
+                // Nor the room's start: as far back as is loaded, then.
+                if error != nil, timeline.isAtStart, timeline.rows.isEmpty, let room {
+                    room.live.requestedEnd = .startOfLoaded
+                    room.returnToLive()
                 }
             }
             .task {
@@ -489,6 +509,9 @@ struct TimelineView: View {
                 // being read, wherever it is in the view.
                 if followsNewest {
                     scrollToBottom(proxy)
+                } else if let start = startShown, Date() < start.addingTimeInterval(3), !input.hasInput(since: start) {
+                    // Gone to the start, and there was more before it: on to that.
+                    DispatchQueue.main.async { showStart(proxy) }
                 } else if let until = centersFocusUntil, Date() < until, !input.isRecent,
                           let focus = timeline.focusedEvent,
                           let row = timeline.rows.first(where: { $0.eventID == focus }) {
@@ -642,9 +665,9 @@ struct TimelineView: View {
                 typeToCompose.pasteText = { pasteFormatted(into: $0) }
                 typeToCompose.start()
             }
-            input.onInput = { [tableBox, usesTable] in
+            input.onInput = { [weak input, tableBox, usesTable] in
                 viewWillMove(for: 0.15)
-                if usesTable { tableBox.controller.readerMoved() }
+                if usesTable { tableBox.controller.readerMoved(paging: input?.lastKind == "key") }
             }
             input.start()
             pasteInterceptor.onImages = { stage($0) }
@@ -710,6 +733,7 @@ struct TimelineView: View {
             // The room's own conversation opens here again, if it was up its history.
             if room != nil { account?.keepReadingSpot(readingSpot, for: timeline.roomID) }
             searchTask?.cancel()
+            stopGoingToStart()
             input.letGo()
             pasteInterceptor.letGo()
             typeToCompose.letGo()
@@ -762,6 +786,7 @@ struct TimelineView: View {
     /// Out of sight, kept drawn: what leaving the room does (`onDisappear`), but for what only
     /// its view going for good needs.
     private func wentOutOfSight() {
+        stopGoingToStart()
         composerFocused = false
         ComposerFormat.shared.composer(draftKey, isFocused: false)
         // The room list says what was being written.
@@ -957,6 +982,8 @@ struct TimelineView: View {
                 historyEdgeChanged(onScreen: onScreen)
                 historyEdgeInView = inView
             }
+            controller.hasMoreNewer = { [weak timeline] in timeline.map { $0.focusedEvent != nil && $0.hasMoreNewer } ?? false }
+            controller.onPageGoingOn = { [weak input] in input?.paged(towardNewest: $0) }
             controller.rowOpening.willChange = { id, opens in rowWillOpen(id, opens) }
             controller.comesIn = { [timeline] item in item.rowIDs.contains { timeline.justSent.contains($0) } }
             controller.hoverBars = { [hoverState] in hoverState.bars }
@@ -2196,6 +2223,7 @@ struct TimelineView: View {
     /// slow, and leave every later moment in the room slow too. A thread is short enough to
     /// page back through.
     private func jump(to eventID: String, _ proxy: ScrollViewProxy) {
+        stopGoingToStart()
         if let row = timeline.rows.first(where: { $0.eventID == eventID }) {
             if drawRow(row.id) {
                 DispatchQueue.main.async { show(row.id, proxy) }
@@ -2590,6 +2618,110 @@ struct TimelineView: View {
             tableBox.controller.show(NewLine.id, at: .top(Self.readAboveNew), holdFor: 3, animated: !reduceMotion)
         } else {
             DispatchQueue.main.async { proxy.scrollTo(NewLine.id, anchor: .top) }
+        }
+    }
+
+    // MARK: Paging (Page Up, Page Down)
+
+    /// A screenful back, or on. Not the view itself, only what it moves: held while it's on screen.
+    private var page: (_ towardNewest: Bool) -> Void {
+        { [weak input, weak tableBox, weak place, usesTable] towardNewest in
+            input?.paged(towardNewest: towardNewest)
+            if usesTable {
+                tableBox?.controller.page(towardNewest: towardNewest,
+                                          animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            } else if towardNewest {
+                place?.scrollView?.scrollPageDown(nil)
+            } else {
+                place?.scrollView?.scrollPageUp(nil)
+            }
+        }
+    }
+
+    // MARK: The two ends (Home, End)
+
+    private func go(to end: HistoryEnd, _ proxy: ScrollViewProxy) {
+        switch end {
+        case .start: goToStart(proxy)
+        case .startOfLoaded: showStart(proxy)
+        case .newest:
+            stopGoingToStart()
+            if timeline.focusedEvent != nil { room?.returnToLive() } else { scrollToBottom(proxy) }
+        }
+    }
+
+    /// To the very start of the room, or thread. Paging back through all of a room would take
+    /// minutes, and leave it slow: unless it's nearly all loaded, the server says what its first
+    /// event is, and the history opens there, in a view of its own (as for a message far back). A
+    /// thread is short enough to page through.
+    private func goToStart(_ proxy: ScrollViewProxy) {
+        guard startTask == nil else { return }
+        guard timeline.hasMoreHistory, !timeline.isAtStart else { return showStart(proxy) }
+        if timeline.focusedEvent != nil, let room, !room.live.hasMoreHistory {
+            // All of it is loaded in the room as it is now: back there, to its start.
+            room.live.requestedEnd = .start
+            room.returnToLive()
+            return
+        }
+        let asked = Date()
+        // Gone on reading instead, the server taking its time: they stay where they are. (Not for
+        // what's left of the scroll the key came in the middle of.)
+        let isWanted = { [input] in !input.hasInput(since: asked.addingTimeInterval(1)) }
+        startTask = Task {
+            let said = Task {
+                try? await Task.sleep(for: .seconds(0.4))
+                if !Task.isCancelled { withAnimation(.snappy(duration: 0.25)) { isGoingToStart = true } }
+            }
+            defer {
+                said.cancel()
+                // Stopped, another may have begun.
+                if !Task.isCancelled { stopGoingToStart() }
+            }
+            var first: String?
+            if let room, let account {
+                async let found = try? account.firstEvent(inRoom: timeline.roomID)
+                // A short room's start may be this near.
+                if timeline.isLive, await timeline.loadOlder(quietly: true) {
+                    try? await Task.sleep(for: .milliseconds(120))
+                }
+                first = await found
+                guard !Task.isCancelled, isWanted() else { return }
+                if timeline.hasMoreHistory, let first { return room.focusStart(first) }
+            } else {
+                _ = await timeline.loadToStart(while: isWanted)
+                guard !Task.isCancelled, isWanted() else { return }
+            }
+            showStart(proxy)
+        }
+    }
+
+    private func stopGoingToStart() {
+        startTask?.cancel()
+        startTask = nil
+        if isGoingToStart { withAnimation(.snappy(duration: 0.25)) { isGoingToStart = false } }
+    }
+
+    /// The first there is, at the top of the view.
+    private func showStart(_ proxy: ScrollViewProxy) {
+        guard let first = timeline.rows.first else { return }
+        // Leaving the newest message on purpose, as for any message gone to (`show`).
+        followsNewest = false
+        place.heldRow = nil
+        settling = nil
+        centersFocusUntil = nil
+        showingRowUntil = Date().addingTimeInterval(0.6)
+        viewWillMove(for: 0.7)
+        startShown = Date()
+        _ = drawRow(first.id)
+        if usesTable {
+            // Now, or as soon as the table has it; and there still as what's under it loads.
+            tableBox.controller.show(first.id, at: .top(0), holdFor: 3)
+        } else {
+            DispatchQueue.main.async { proxy.scrollTo(first.id, anchor: .top) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            // All of it fits in the view, the newest message too: that's followed still.
+            if isAtBottom, timeline.focusedEvent == nil { followsNewest = true }
         }
     }
 
@@ -5325,7 +5457,7 @@ private final class ReadCheck {
     var isPending = false
 }
 
-/// Notes when the user last scrolled (wheel or trackpad, the scroller, paging keys), to
+/// Notes when the user last scrolled (wheel or trackpad, the scroller, Page Up and Down), to
 /// tell their scrolling apart from the content moving by itself.
 @MainActor
 /// Notices the reader scrolling the conversation: only input aimed at it counts. Scrolling the
@@ -5337,12 +5469,12 @@ private final class ScrollInputTracker {
     private var lastInput = Date.distantPast
     /// What it was, for the log.
     private(set) var lastKind = ""
-    /// Whether it went toward the newest message (scrolling down, Page Down, End): that can't
+    /// Whether it went toward the newest message (scrolling down, Page Down): that can't
     /// take the reader away from the end, so the view keeps following it as rows grow meanwhile.
     private(set) var wentTowardNewest = false
 
     /// The reader moved the view recently, away from the end or not knowing which way: a drag of
-    /// the scroll bar, scrolling up, Page Up, Home.
+    /// the scroll bar, scrolling up, Page Up.
     var leftRecently: Bool { isRecent && !wentTowardNewest }
     /// A view covering the conversation, where input has to be to count.
     weak var area: NSView?
@@ -5358,7 +5490,7 @@ private final class ScrollInputTracker {
         guard monitor == nil else { return }
         // Clicks themselves aren't scrolling: a click on a button (a message's actions, the
         // composer's) counted would take the composer growing under it for the user scrolling away.
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseDown, .leftMouseDragged, .keyDown]) { [weak self] event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseDown, .leftMouseDragged]) { [weak self] event in
             self?.note(event)
             return event
         }
@@ -5378,16 +5510,13 @@ private final class ScrollInputTracker {
             if event.scrollingDeltaY != 0, isInside(event), !MessageFieldEditor.takes(event) {
                 counts("scroll", towardNewest: event.scrollingDeltaY < 0)
             }
-        case .keyDown:
-            // Page Up, Page Down, Home, End, with the conversation (or its composer) focused.
-            // Other keys are typing; in the room list these scroll the list.
-            if [116, 121, 115, 119].contains(event.keyCode), focusIsInside(event.window) {
-                counts("key", towardNewest: [121, 119].contains(event.keyCode))
-            }
         default:
             break
         }
     }
+
+    /// Page Up or Page Down, about to move the conversation (`ConversationKeys`).
+    func paged(towardNewest: Bool) { counts("key", towardNewest: towardNewest) }
 
     private func counts(_ kind: String, towardNewest: Bool = false) {
         lastInput = Date()
@@ -5410,13 +5539,6 @@ private final class ScrollInputTracker {
             location = window.convertPoint(fromScreen: event.locationInWindow)
         }
         return area.bounds.contains(area.convert(location, from: nil))
-    }
-
-    private func focusIsInside(_ window: NSWindow?) -> Bool {
-        guard let area, let window, window === area.window, let responder = window.firstResponder as? NSView else {
-            return false
-        }
-        return area.bounds.intersects(area.convert(responder.bounds, from: responder))
     }
 
     func stop() {
@@ -6093,6 +6215,14 @@ final class ComposerFieldRef {
         guard let place = place.view, let window = place.window, field.window === window else { return false }
         return field.convert(field.bounds, to: nil).intersects(place.convert(place.bounds, to: nil))
     }
+
+    /// How far a field in its place is from being laid out just as it is, to tell one from another
+    /// that overlaps it; nil for a field elsewhere.
+    func distance(to field: NSTextField) -> CGFloat? {
+        guard isComposers(field), let place = place.view else { return nil }
+        let (laidOut, own) = (field.convert(field.bounds, to: nil), place.convert(place.bounds, to: nil))
+        return abs(laidOut.minX - own.minX) + abs(laidOut.maxX - own.maxX)
+    }
 }
 
 /// What the composer held when an edit began.
@@ -6149,6 +6279,8 @@ struct RoomContext {
     let showPinned: () -> Void
     /// Shows a message that isn't loaded, in a view of its own around it.
     let focus: (String) -> Void
+    /// Shows the room's very start, from its first event on.
+    let focusStart: (String) -> Void
     /// Back to the room as it is now.
     let returnToLive: () -> Void
     /// Whether the room has been marked unread while it is open.
@@ -6195,6 +6327,60 @@ private struct NewMessagesWatch: ViewModifier {
                 if let live { NewLine.OpenRoom.shared.shows(isShown ? live : nil, in: id) }
             }
             .onDisappear { NewLine.OpenRoom.shared.shows(nil, in: id) }
+    }
+}
+
+/// Goes to an end of the conversation when asked, or a page on (`ConversationKeys`), and says it's
+/// here to be asked.
+private struct ConversationKeysWatch: ViewModifier {
+    /// The thread's, or the room's as it is now, whichever part of it this view shows.
+    let timeline: RoomTimeline
+    let isThread: Bool
+    let field: ComposerFieldRef
+    let isShown: Bool
+    let page: (_ towardNewest: Bool) -> Void
+    let go: (HistoryEnd) -> Void
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            // Also when this view has only just appeared, the room back from an older part of it.
+            .onChange(of: timeline.requestedEnd, initial: true) { _, end in
+                guard let end else { return }
+                timeline.requestedEnd = nil
+                // After the view has settled on its newest message.
+                DispatchQueue.main.async { go(end) }
+            }
+            .onChange(of: isShown, initial: true) { _, isShown in
+                let place = ConversationKeys.Place(id: id, isThread: isThread, field: field) { [weak timeline, page] key in
+                    switch key {
+                    case .end(let end): timeline?.requestedEnd = end
+                    case .page(let towardNewest): page(towardNewest)
+                    }
+                }
+                ConversationKeys.shared.shows(isShown ? place : nil, in: id)
+            }
+            .onDisappear { ConversationKeys.shared.shows(nil, in: id) }
+    }
+}
+
+/// Over the top of the conversation while the start of its history is looked for, once that has
+/// taken a moment. Styled as the pill for new messages is.
+private struct GoingToStartPill: View {
+    var body: some View {
+        HStack(spacing: 6) {
+            ProgressView().controlSize(.mini)
+            Text("Going to the beginning…")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .fixedSize()
+        .font(.callout.weight(.medium))
+        .background(.regularMaterial, in: Capsule())
+        .overlay { Capsule().strokeBorder(.separator) }
+        .padding(.top, 10)
+        .padding(.horizontal, 16)
+        .transition(.move(edge: .top).combined(with: .opacity))
     }
 }
 

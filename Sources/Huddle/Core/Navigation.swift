@@ -74,6 +74,8 @@ final class RoomHistory {
 
 /// Keys that move between accounts and have no menu item of their own: ⌥⌘→ and ⌥⌘←, as well
 /// as Go ▸ Next and Previous Account (⌃Tab, ⌃⇧Tab), which a menu item can show only one of.
+/// And those that move the conversation (`ConversationKeys`): Home and End have menu items, but
+/// aren't the menu's everywhere.
 @MainActor
 final class NavigationKeys {
     static let shared = NavigationKeys()
@@ -91,6 +93,7 @@ final class NavigationKeys {
     }
 
     private func handle(_ event: NSEvent) -> Bool {
+        if let key = ConversationKeys.key(for: event.keyCode, event.modifierFlags) { return press(key, event) }
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function])
         guard modifiers == [.command, .option], let store, !store.navigationPaused,
               event.window?.identifier?.rawValue.hasPrefix(MainWindow.id) == true else { return false }
@@ -99,6 +102,19 @@ final class NavigationKeys {
         case 123: store.selectAccount(step: -1)    // ←
         default: return false
         }
+        return true
+    }
+
+    /// The conversation's keys, where they're its. Elsewhere (Settings, a sheet, a search field)
+    /// they do what they always did: Home and End straight to the window, or the menu, which shows
+    /// them, would take them first.
+    private func press(_ key: ConversationKeys.Key, _ event: NSEvent) -> Bool {
+        guard let window = event.window else { return false }
+        if let store, !store.navigationPaused, window.attachedSheet == nil,
+           window.identifier?.rawValue.hasPrefix(MainWindow.id) == true,
+           ConversationKeys.shared.press(key, in: window) { return true }
+        guard case .end = key else { return false }
+        window.sendEvent(event)
         return true
     }
 }

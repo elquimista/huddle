@@ -56,6 +56,11 @@ enum DateJump {
 }
 
 extension AccountSession {
+    /// The first thing in a room, for Home (`ConversationKeys`): as a rule, someone making it.
+    func firstEvent(inRoom roomID: String) async throws -> String? {
+        try await firstEvent(inRoom: roomID, from: Date(timeIntervalSince1970: 0))
+    }
+
     /// The first event in a room at or after a moment, as the server finds it; nil if nothing
     /// in the room is that late.
     func firstEvent(inRoom roomID: String, from moment: Date) async throws -> String? {

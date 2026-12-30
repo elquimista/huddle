@@ -277,6 +277,8 @@ final class RoomTimeline {
     /// Set for a timeline around one message far back in the room, opened to show it without
     /// loading everything since: that message's event ID.
     let focusedEvent: String?
+    /// Whether that's the first there is, for a view that opens at the very start of the room.
+    let isAtStart: Bool
     /// The room's own conversation as it is now, rather than a thread, the pinned messages, or
     /// a stretch around an older message.
     var isLive: Bool { threadRoot == nil && !isPinnedList && !isMediaList && focusedEvent == nil }
@@ -292,7 +294,8 @@ final class RoomTimeline {
     /// following its newest message. Nil while they aren't.
     @ObservationIgnored private var watchedSince: Date?
     @ObservationIgnored private var newLine = NewLine()
-    /// The event the account has read the room up to (`m.fully_read`).
+    /// The event the account has read the room up to (`m.fully_read`). Around an older message, had
+    /// read it up to as it was opened: going there from the newest message reads the room.
     @ObservationIgnored private(set) var fullyReadEventID: String?
 
     /// What's new to the user in the room, under its "New" line.
@@ -436,6 +439,8 @@ final class RoomTimeline {
     var requestedJump: String?
     /// The way to what's new, asked for from the menu. Cleared once it has been dealt with.
     var isAskedForNew = false
+    /// An end of its history to go to (Home, End). Cleared once it has been dealt with.
+    var requestedEnd: HistoryEnd?
     /// Where a view of this timeline opens instead of at the newest message: where the room
     /// was left, up its history. The view takes it as it opens.
     @ObservationIgnored var returnSpot: ReadingSpot?
@@ -533,7 +538,7 @@ final class RoomTimeline {
     @ObservationIgnored private var typingNotice: Task<Void, Never>?
 
     init(room: Room, threadRoot: String? = nil, isPinnedList: Bool = false, isMediaList: Bool = false,
-         focusedOn focusedEvent: String? = nil) {
+         focusedOn focusedEvent: String? = nil, isAtStart: Bool = false) {
         self.room = room
         roomID = room.id()
         ownSide = OwnSide(known: OwnSides.shared.isLeft(in: room.id()))
@@ -543,6 +548,7 @@ final class RoomTimeline {
         self.isPinnedList = isPinnedList
         self.isMediaList = isMediaList
         self.focusedEvent = focusedEvent
+        self.isAtStart = isAtStart
         ownUserID = room.ownUserId()
         updatesTask = Task { [weak self] in await self?.run() }
         infoTask = Task { [weak self] in await self?.followRoomInfo() }
@@ -672,10 +678,12 @@ final class RoomTimeline {
         }
         if encryption != self.encryption { self.encryption = encryption }
         let permissions = info.powerLevels.map(TimelinePermissions.init) ?? self.permissions
+        var readUpTo = fullyReadEventID
+        if isLive || focusedEvent != nil && readUpTo == nil { readUpTo = info.fullyReadEventId }
         guard info.pinnedEventIds != pinnedEventIDs || permissions != self.permissions
-            || isLive && info.fullyReadEventId != fullyReadEventID else { return }
+            || readUpTo != fullyReadEventID else { return }
         pinnedEventIDs = info.pinnedEventIds
-        if isLive { fullyReadEventID = info.fullyReadEventId }
+        fullyReadEventID = readUpTo
         self.permissions = permissions
         rebuildRows()
     }
@@ -1034,7 +1042,9 @@ final class RoomTimeline {
                 }
             }
         }
-        if marker == nil, let sdkMarker {
+        // Around an older message, only under the event itself: the SDK's marker turned up among the
+        // first messages of a room just read to its end.
+        if marker == nil, focusedEvent == nil, let sdkMarker {
             if !isLive || readEvent == .notShown(fullyReadEventID) {
                 marker = sdkMarker
             } else if readEvent != .above(fullyReadEventID) {
@@ -1321,6 +1331,18 @@ final class RoomTimeline {
             if !quietly { self.error = error.actionMessage }
             return false
         }
+    }
+
+    /// Loads the rest of what's older, a thread's say, until told to stop. Returns whether there
+    /// is no more.
+    func loadToStart(while goesOn: () -> Bool) async -> Bool {
+        while hasMoreHistory, goesOn(), !Task.isCancelled {
+            // Not while something else asks for the same: once that's done.
+            if !isPaginating, await !loadOlder() { return false }
+            // What's loaded reaches `rows` through the update stream, a moment later.
+            try? await Task.sleep(for: .milliseconds(120))
+        }
+        return !hasMoreHistory
     }
 
     /// Focused timeline: loads the next newer messages. Returns true once the present is reached.
